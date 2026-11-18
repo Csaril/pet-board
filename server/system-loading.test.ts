@@ -75,6 +75,7 @@ test('system metadata is trusted, exact and contains no implementation imports',
     'nechronica@1.0.0',
     'nechronica@1.1.0',
     'nechronica@1.2.0',
+    'nechronica@1.3.0',
     'pbta-2d6@1.0.0',
   ]);
   assert.deepEqual(findSystemMetadata('pbta-2d6', '1.0.0'), {
@@ -95,16 +96,16 @@ test('only the exact id@version pair resolves; no implicit upgrade or downgrade'
   assert.equal(findSystemMetadata('nechronica', '1.0.0'), findSystemMetadata('nechronica', '1.0.0'));
   assert.equal(findSystemMetadata('unknown', '1.0.0'), undefined);
   assert.equal(findLatestSystemMetadata('pbta-2d6')?.version, '1.0.0');
-  assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.2.0');
+  assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.3.0');
   assert.equal(findLatestSystemMetadata('nechronica')?.sheetSchemaVersion, 3);
   assert.equal(findLatestSystemMetadata('unknown'), undefined);
   assert.deepEqual(systemMetadataOptions().map((entry) => entry.id).sort(), ['nechronica', 'pbta-2d6']);
-  assert.equal(systemMetadataOptions().find((entry) => entry.id === 'nechronica')?.version, '1.2.0');
+  assert.equal(systemMetadataOptions().find((entry) => entry.id === 'nechronica')?.version, '1.3.0');
 });
 
 test('server loader allowlist loads exact versions and caches a code promise', async () => {
   clearSystemServerCacheForTests();
-  assert.deepEqual([...serverLoaderKeys].sort(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...serverLoaderKeys].sort(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.deepEqual(loadedSystemKeys(), []);
 
   const first = loadSystemServer('pbta-2d6', '1.0.0');
@@ -123,12 +124,17 @@ test('server loader allowlist loads exact versions and caches a code promise', a
   assert.equal(nechronicaNext.version, '1.1.0');
   assert.equal(nechronicaNext.advancedSheet, true);
   assert.equal(nechronicaNext.createRoll, undefined, '1.1.0 must not expose the 1.2.0 roll');
-  const nechronicaLatest = await loadSystemServer('nechronica', '1.2.0');
-  assert.equal(nechronicaLatest.version, '1.2.0');
+  const nechronicaPrevious = await loadSystemServer('nechronica', '1.2.0');
+  assert.equal(nechronicaPrevious.version, '1.2.0');
+  assert.equal(nechronicaPrevious.handlesRollCommand?.('dice:nechronica'), true);
+  assert.equal(nechronicaPrevious.handlesRollCommand?.('dice:reroll'), false, '1.2.0 stays frozen without reroll');
+  const nechronicaLatest = await loadSystemServer('nechronica', '1.3.0');
+  assert.equal(nechronicaLatest.version, '1.3.0');
   assert.equal(nechronicaLatest.advancedSheet, true);
   assert.equal(nechronicaLatest.handlesRollCommand?.('dice:nechronica'), true);
+  assert.equal(nechronicaLatest.handlesRollCommand?.('dice:reroll'), true);
   assert.equal(nechronicaNext.handlesRollCommand?.('dice:nechronica'), undefined);
-  assert.deepEqual(loadedSystemKeys(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual(loadedSystemKeys(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.notEqual(module, nechronica);
 });
 
@@ -147,7 +153,7 @@ test('server loader rejects unknown ids and mismatched versions with a migration
 
 test('client loader allowlist caches the module promise but not a UI instance', async () => {
   clearClientModuleCacheForTests();
-  assert.deepEqual([...clientLoaderKeys].sort(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...clientLoaderKeys].sort(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.equal(isClientModuleCached('pbta-2d6', '1.0.0'), false);
 
   const first = loadSystemClient('pbta-2d6', '1.0.0');
@@ -169,11 +175,16 @@ test('client loader allowlist caches the module promise but not a UI instance', 
   const advanced = nechronicaNext.createClientModule();
   assert.equal(advanced.ownsProfile, true);
   advanced.dispose();
-  const latest = await loadSystemClient('nechronica', '1.2.0');
+  const latest = await loadSystemClient('nechronica', '1.3.0');
   assert.notEqual(nechronicaNext, latest);
   const latestModule = latest.createClientModule();
   assert.equal(latestModule.ownsProfile, true);
   latestModule.dispose();
+  const previous = await loadSystemClient('nechronica', '1.2.0');
+  assert.notEqual(latest, previous);
+  const previousModule = previous.createClientModule();
+  assert.equal(previousModule.ownsProfile, true);
+  previousModule.dispose();
 });
 
 test('client loader reports unsupported versions and never falls back', async () => {

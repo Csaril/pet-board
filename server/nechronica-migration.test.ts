@@ -389,7 +389,7 @@ test('11. the plan lists every room of the system regardless of status and exclu
     });
 
     const plan = await planSystemMigration(dataDir, 'nechronica');
-    assert.equal(plan.targetVersion, '1.2.0');
+    assert.equal(plan.targetVersion, '1.3.0');
     assert.equal(plan.targetSchemaVersion, 3);
     assert.equal(plan.rooms.length, 3);
     assert.deepEqual(plan.rooms.map((room) => room.status).sort(), ['active', 'archived', 'disabled']);
@@ -481,16 +481,16 @@ test('14. applying migrates all statuses, preserves sheet identity and writes ex
     assert.equal(result.roomBackups.length, 3);
 
     for (const [id, directory] of [[activeId, activeDir], [disabledId, disabledDir], [archivedId, archivedDir]] as const) {
-      assert.equal(readRoomVersion(directory), 'nechronica@1.2.0');
+      assert.equal(readRoomVersion(directory), 'nechronica@1.3.0');
       assert.equal(catalogRoom(dataDir, id)?.systemId, 'nechronica');
-      assert.equal(catalogRoom(dataDir, id)?.systemVersion, '1.2.0');
+      assert.equal(catalogRoom(dataDir, id)?.systemVersion, '1.3.0');
     }
     assert.equal(catalogRoom(dataDir, activeId)?.status, 'active');
     assert.equal(catalogRoom(dataDir, disabledId)?.status, 'disabled');
     assert.equal(catalogRoom(dataDir, archivedId)?.status, 'archived');
 
     const row = readRawSheet(activeDir, 's-a');
-    assert.equal(row.system_version, '1.2.0');
+    assert.equal(row.system_version, '1.3.0');
     assert.equal(row.schema_version, 3);
     assert.equal(row.character_name, 'Csarag');
     assert.equal(row.assigned_player_id, player.participantId);
@@ -539,7 +539,7 @@ test('16. a room already on the latest version and schema is reported as up to d
   try {
     const directory = createRoomFixture(dataDir, {
       id: '60606060-6060-4060-8060-606060606060', name: 'Latest', systemId: 'nechronica',
-      systemVersion: '1.2.0', sheets: [{ id: 's-latest', name: 'Ready', schemaVersion: 3, systemData: defaultSheetData() }],
+      systemVersion: '1.3.0', sheets: [{ id: 's-latest', name: 'Ready', schemaVersion: 3, systemData: defaultSheetData() }],
     });
     const before = hashFile(join(directory, 'room.sqlite'));
     const result = await migrateSystem({ dataDir, systemId: 'nechronica', yes: true, skipServerCheck: true });
@@ -775,7 +775,7 @@ test('25. the operation writes a catalog backup, per-room backups and a complete
     };
     assert.equal(journal.status, 'completed');
     assert.equal(journal.systemId, 'nechronica');
-    assert.equal(journal.targetVersion, '1.2.0');
+    assert.equal(journal.targetVersion, '1.3.0');
     assert.equal(journal.roomBackups.length, 1);
     assert.equal(existsSync(journal.roomBackups[0]!.path), true);
     const backups = await listBackups(directory);
@@ -804,7 +804,7 @@ test('26. after apply the exact pair is enforced, isolation holds and triggers a
     assert.equal(result.applied, true);
     const store = new RoomStore(directory, 'Verified');
     try {
-      assert.equal(store.roomSystem.version, '1.2.0');
+      assert.equal(store.roomSystem.version, '1.3.0');
       assert.equal(store.getSheetsFor(gm).length, 1);
       assert.equal(store.getSheetsFor(player).length, 1);
       assert.equal(store.getSheetsByAssignedPlayer(player.participantId).length, 1);
@@ -813,12 +813,12 @@ test('26. after apply the exact pair is enforced, isolation holds and triggers a
       assert.equal(store.getAssetUsage('art-v').some((usage) => usage.kind === 'sheet-portrait'), true);
       assert.throws(() => store.db.prepare('UPDATE room SET system_version = ? WHERE id = 1').run('1.0.0'), /ROOM_SYSTEM_IMMUTABLE/);
     } finally { store.close(); }
-    const module = await loadSystemServer('nechronica', '1.2.0');
+    const module = await loadSystemServer('nechronica', '1.3.0');
     const verifyStore = new RoomStore(directory, 'Verified');
     try {
       const problems = module.verifyRoomSheets?.({
         store: verifyStore,
-        target: { id: 'nechronica', version: '1.2.0', schemaVersion: 3 },
+        target: { id: 'nechronica', version: '1.3.0', schemaVersion: 3 },
       });
       assert.deepEqual(problems, []);
     } finally { verifyStore.close(); }
@@ -858,7 +858,7 @@ test('27. corrupt persisted JSON aborts the whole migration and is not replaced'
 
 test('28. loaders keep exact pairs, the 1.0.0 module has no migration hook and PbtA is unchanged', async () => {
   const legacy = await loadSystemServer('nechronica', '1.0.0');
-  const current = await loadSystemServer('nechronica', '1.2.0');
+  const current = await loadSystemServer('nechronica', '1.3.0');
   const pbta = await loadSystemServer('pbta-2d6', '1.0.0');
   assert.equal(legacy.migrateRoomSheets, undefined);
   assert.ok(current.migrateRoomSheets);
@@ -866,12 +866,13 @@ test('28. loaders keep exact pairs, the 1.0.0 module has no migration hook and P
   assert.equal(pbta.migrateRoomSheets, undefined);
   assert.deepEqual(
     [...clientLoaderKeys].sort(),
-    ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'pbta-2d6@1.0.0'],
+    ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0'],
   );
-  assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.2.0');
+  assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.3.0');
   assert.equal(findSystemMetadata('nechronica', '1.0.0')?.sheetSchemaVersion, 1);
   assert.equal(findSystemMetadata('nechronica', '1.1.0')?.sheetSchemaVersion, 2);
   assert.equal(findSystemMetadata('nechronica', '1.2.0')?.sheetSchemaVersion, 3);
+  assert.equal(findSystemMetadata('nechronica', '1.3.0')?.sheetSchemaVersion, 3);
 });
 
 test('29. a latest-version room with an older sheet schema is migrated, not skipped', async () => {
@@ -879,7 +880,7 @@ test('29. a latest-version room with an older sheet schema is migrated, not skip
   try {
     const roomId = '56565656-5656-4656-8656-565656565656';
     const directory = createRoomFixture(dataDir, {
-      id: roomId, name: 'Schema only', systemId: 'nechronica', systemVersion: '1.2.0',
+      id: roomId, name: 'Schema only', systemId: 'nechronica', systemVersion: '1.3.0',
       sheets: [{ id: 's-old', name: 'Old schema', schemaVersion: 1, systemData: null }],
     });
     const plan = await planSystemMigration(dataDir, 'nechronica');
@@ -890,7 +891,7 @@ test('29. a latest-version room with an older sheet schema is migrated, not skip
     const row = readRawSheet(directory, 's-old');
     assert.equal(row.schema_version, 3);
     assert.equal(parseNechronicaSheetData(JSON.parse(row.system_data_json!)).schemaVersion, 3);
-    assert.equal(readRoomVersion(directory), 'nechronica@1.2.0');
+    assert.equal(readRoomVersion(directory), 'nechronica@1.3.0');
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

@@ -1767,16 +1767,16 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
   }
 
   const descriptionText = reference?.description || '';
-  const description = document.createElement('div'); description.className = 'dice-entry-reference-description';
+  const description = document.createElement('div');
+  description.className = 'dice-entry-reference-description nechronica-longtext';
   description.textContent = descriptionText || 'Без описания';
-  if (descriptionText.length > 220 || descriptionText.includes('\n')) {
-    description.hidden = true;
-    const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'secondary dice-entry-details'; toggle.textContent = 'Подробнее';
+  if (descriptionText.length > 140 || descriptionText.includes('\n')) {
+    const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'secondary dice-entry-details'; toggle.textContent = 'Развернуть';
     toggle.setAttribute('aria-expanded', 'false');
     toggle.addEventListener('click', () => {
-      description.hidden = !description.hidden;
-      toggle.textContent = description.hidden ? 'Подробнее' : 'Свернуть';
-      toggle.setAttribute('aria-expanded', String(!description.hidden));
+      const expanded = description.classList.toggle('is-expanded');
+      toggle.textContent = expanded ? 'Свернуть' : 'Развернуть';
+      toggle.setAttribute('aria-expanded', String(expanded));
     });
     card.append(toggle);
   }
@@ -1799,6 +1799,13 @@ function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
   time.textContent = new Date(roll.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   title.append(heading);
   if (isHistoricalRoll(roll)) appendHistoricalBadge(title);
+  if (roll.rerollOf) {
+    const badge = document.createElement('span');
+    badge.className = 'dice-entry-reroll-badge';
+    badge.textContent = 'Переброс';
+    badge.title = 'Повторный бросок за Безумие';
+    title.append(badge);
+  }
   title.append(time);
 
   const natural = roll.dice[0] ?? roll.total;
@@ -1818,6 +1825,16 @@ function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
     const note = document.createElement('div'); note.className = 'dice-entry-detail dice-entry-nechronica-note';
     note.textContent = `Натуральный результат: ${natural} · Бонус ${bonus > 0 ? '+' : '−'}${Math.abs(bonus)} не применяется`;
     item.append(note);
+  }
+  const canReroll = !isHistoricalRoll(roll)
+    && (roll.authorId === identity?.participantId || roll.actorId === identity?.participantId || identity?.role === 'gm');
+  if (canReroll) {
+    const reroll = document.createElement('button');
+    reroll.type = 'button';
+    reroll.className = 'secondary dice-entry-reroll';
+    reroll.textContent = 'Перебросить за Безумие';
+    reroll.addEventListener('click', () => void runCommand('dice:reroll', { rollId: roll.id }));
+    item.append(reroll);
   }
   return item;
 }

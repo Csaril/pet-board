@@ -519,14 +519,18 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-name-cell { min-width: 104px; }
 .nechronica-reference-link { width: auto; height: auto; max-width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 11px; font-weight: 700; text-align: left; text-overflow: ellipsis; cursor: pointer; }
 .nechronica-reference-link:hover { background: transparent; color: var(--accent-text); text-decoration: underline; }
-.nechronica-effect { min-width: 0; max-width: 260px; }
+.nechronica-effect { width: 100%; min-width: 0; max-width: 400px; margin-inline: auto; text-align: left; }
+.nechronica-effect-cell { min-width: 200px; }
 .nechronica-longtext {
+  min-width: 0;
+  line-height: 1.4;
   min-height: 4.2em;
   max-height: 4.2em;
   overflow-y: auto;
   overscroll-behavior: contain;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  text-align: left;
 }
 .nechronica-longtext.is-expanded,
 .nechronica-effect.is-expanded .nechronica-longtext { min-height: 0; max-height: none; overflow-y: visible; }
@@ -569,7 +573,8 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-memory-list { display: grid; gap: 6px; }
 .nechronica-memory {
   display: grid;
-  grid-template-columns: 34px minmax(90px, 160px) minmax(28px, max-content) minmax(0, 1fr) auto;
+  grid-template-columns: 34px minmax(80px, 140px) max-content minmax(0, 400px) auto;
+  justify-content: center;
   align-items: start;
   gap: 8px;
   padding: 7px 8px;
@@ -581,20 +586,21 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-memory-thumb { width: 30px; height: 30px; object-fit: contain; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-secondary); }
 .nechronica-memory-name { min-width: 0; color: var(--text-primary); font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .nechronica-memory-number { min-width: 24px; padding: 1px 5px; border-radius: 999px; background: var(--surface-secondary); color: var(--text-label); font-size: 10px; font-weight: 700; text-align: center; }
-.nechronica-memory-text { min-width: 0; }
-.nechronica-memory .nechronica-effect { max-width: none; }
+.nechronica-memory-text { min-width: 0; width: 100%; }
+.nechronica-memory .nechronica-effect { max-width: 100%; margin-inline: 0; }
 .nechronica-memory .nechronica-row-actions { align-self: start; }
-@media (max-width: 620px) {
-  .nechronica-memory { grid-template-columns: 34px minmax(0, 1fr) auto; }
-  .nechronica-memory-number { grid-column: 2; justify-self: start; }
-  .nechronica-memory-text { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .nechronica-memory { grid-template-columns: 30px minmax(56px, 100px) max-content minmax(0, 1fr) auto; gap: 6px; }
+  .nechronica-memory .nechronica-row-actions { flex-wrap: wrap; justify-content: flex-start; }
 }
 .dice-entry-reference-card { display: grid; gap: 4px; padding: 7px 8px; border-radius: 7px; background: var(--surface-secondary); }
 .dice-entry-reference-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dice-reference-image { width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .dice-entry-reference-name { min-width: 0; color: var(--text-primary); font-size: 12px; overflow-wrap: anywhere; }
 .dice-entry-reference-meta { display: flex; flex-wrap: wrap; gap: 3px 9px; color: var(--text-secondary); font-size: 10px; }
-.dice-entry-reference-description { color: var(--text-body); font-size: 10px; line-height: 1.5; }
+.dice-entry-reference-description { width: 100%; max-width: 400px; margin-inline: auto; color: var(--text-body); font-size: 10px; line-height: 1.4; }
+.dice-entry-reroll-badge { padding: 1px 6px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 9px; font-weight: 700; white-space: nowrap; }
+.dice-entry-reroll { width: auto; height: 28px; margin: 5px 0 0; padding: 0 10px; font-size: 11px; }
 .dice-entry-nechronica .dice-entry-detail { font-variant-numeric: tabular-nums; }
 .dice-entry-nechronica .dice-entry-result { font-weight: 700; }
 .dice-entry-nechronica.is-failure .dice-entry-result { color: var(--danger); }

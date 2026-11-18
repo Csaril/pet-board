@@ -24,7 +24,7 @@ function withStore(label: string, run: (store: RoomStore) => void | Promise<void
     const dataDir = mkdtempSync(join(tmpdir(), `tabletop-nechronica-${label}-`));
     const store = new RoomStore(dataDir, 'Campaign');
     try {
-      store.initializeSystem('nechronica', '1.2.0');
+      store.initializeSystem('nechronica', '1.3.0');
       await run(store);
     } finally {
       store.close();
@@ -73,19 +73,22 @@ function rollEntry(id: string, overrides: Partial<DiceRollEntry> = {}): DiceRoll
 
 /* ---------- Registration, versioning and schema ---------- */
 
-test('1. nechronica@1.2.0 is the latest registered version with sheet schema 3', async () => {
+test('1. nechronica@1.3.0 is the latest registered version with sheet schema 3', async () => {
   const latest = findLatestSystemMetadata('nechronica');
-  assert.equal(latest?.version, '1.2.0');
+  assert.equal(latest?.version, '1.3.0');
   assert.equal(latest?.sheetSchemaVersion, 3);
-  assert.equal(systemMetadataOptions().find((entry) => entry.id === 'nechronica')?.version, '1.2.0');
-  const module = await loadSystemServer('nechronica', '1.2.0');
+  assert.equal(systemMetadataOptions().find((entry) => entry.id === 'nechronica')?.version, '1.3.0');
+  const module = await loadSystemServer('nechronica', '1.3.0');
   assert.equal(module.advancedSheet, true);
   assert.equal(parseNechronicaSheetData(module.sheetDefaults().systemData).schemaVersion, 3);
   const frozen = await loadSystemServer('nechronica', '1.1.0');
   assert.equal(frozen.advancedSheet, true);
   const frozenRaw = frozen.sheetDefaults().systemData as { schemaVersion?: number };
   assert.equal(frozenRaw.schemaVersion, 2, 'the frozen 1.1.0 module keeps schema 2');
-  assert.equal(parseNechronicaSheetData(frozenRaw).schemaVersion, 3, 'reading schema 2 through 1.2.0 migrates it');
+  assert.equal(parseNechronicaSheetData(frozenRaw).schemaVersion, 3, 'reading schema 2 through 1.3.0 migrates it');
+  const previous = await loadSystemServer('nechronica', '1.2.0');
+  assert.equal(previous.advancedSheet, true);
+  assert.equal(previous.version, '1.2.0');
 });
 
 test('2. nechronica@1.0.0 rooms keep opening with the old placeholder sheet', async () => {
@@ -105,7 +108,7 @@ test('2. nechronica@1.0.0 rooms keep opening with the old placeholder sheet', as
   }
 });
 
-test('3. new Nechronica rooms are created on 1.2.0 by default', async () => {
+test('3. new Nechronica rooms are created on 1.3.0 by default', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-nechronica-create-'));
   try {
     const defaultDir = join(dataDir, 'rooms', 'default');
@@ -115,7 +118,7 @@ test('3. new Nechronica rooms are created on 1.2.0 by default', async () => {
     await initializeDefaultRoom({ dataDir, roomName: 'Default', roomCode: 'OLDCODE2', gmPassword: 'old-password-123' });
     const created = await createRoom({ dataDir, name: 'New Nechronica', systemId: 'nechronica', gmPassword: 'password-12345' });
     assert.equal(created.room.systemId, 'nechronica');
-    assert.equal(created.room.systemVersion, '1.2.0');
+    assert.equal(created.room.systemVersion, '1.3.0');
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
@@ -501,7 +504,7 @@ test('31. ability reference card snapshots the full effect and leaves Used/AP un
     const roll = store.getDiceRolls()[0]!;
     assert.equal(roll.kind, 'sheet-reference');
     assert.equal(roll.systemId, 'nechronica');
-    assert.equal(roll.systemVersion, '1.2.0');
+    assert.equal(roll.systemVersion, '1.3.0');
     assert.equal(roll.reference?.type, 'ability');
     assert.equal(roll.reference?.imageAssetId, 'ability-art');
     assert.equal(roll.reference?.name, 'Long');
@@ -994,8 +997,8 @@ test('54. systemData assets are protected and the 1.1.0 client exposes five tabs
     assert.match(appSource, /renderSheetReferenceEntry/);
   }));
 
-test('55. the 1.2.0 sheet and history expose the reviewed layout and roll UI', () => {
-  const client = readFileSync('src/modules/system/nechronica/client-1.2.0.ts', 'utf8');
+test('55. the 1.3.0 sheet and history expose the reviewed layout and roll UI', () => {
+  const client = readFileSync('src/modules/system/nechronica/client-1.3.0.ts', 'utf8');
   const css = readFileSync('src/styles/global.css', 'utf8');
   const app = readFileSync('src/client/app.ts', 'utf8');
 
@@ -1012,18 +1015,22 @@ test('55. the 1.2.0 sheet and history expose the reviewed layout and roll UI', (
   assert.match(css, /\.nechronica-table tr\.is-destroyed \{/);
   assert.match(css, /\.nechronica-table tr\.is-destroyed td \{[^}]*text-decoration: line-through/);
 
-  // Horizontal memory: image, name, number, description, actions.
-  assert.match(css, /\.nechronica-memory \{[^}]*grid-template-columns: 34px minmax\(90px, 160px\) minmax\(28px, max-content\) minmax\(0, 1fr\) auto/);
+  // Horizontal memory: image, name, number, description, actions, centered.
+  assert.match(css, /\.nechronica-memory \{[^}]*grid-template-columns: 34px minmax\(80px, 140px\) max-content minmax\(0, 400px\) auto/);
+  assert.match(css, /\.nechronica-memory \{[^}]*justify-content: center/);
   assert.match(client, /item\.append\(image, name, number, text, rowActions/);
   assert.match(client, /nechronica-memory-thumb/);
 
-  // One shared long-text component with internal scrolling.
+  // One shared three-line long-text component with internal scrolling.
+  assert.match(css, /\.nechronica-effect \{[^}]*max-width: 400px/);
+  assert.match(css, /\.nechronica-effect \{[^}]*margin-inline: auto/);
   assert.match(css, /\.nechronica-longtext \{[^}]*max-height: 4\.2em/);
   assert.match(css, /\.nechronica-longtext \{[^}]*overflow-y: auto/);
   assert.match(css, /\.nechronica-longtext \{[^}]*overscroll-behavior: contain/);
   assert.match(css, /\.nechronica-longtext \{[^}]*overflow-wrap: anywhere/);
+  assert.match(css, /\.nechronica-longtext \{[^}]*text-align: left/);
   assert.match(client, /nechronica-effect-text nechronica-longtext/);
-  assert.match(app, /dice-entry-reference-description/);
+  assert.match(app, /dice-entry-reference-description nechronica-longtext/);
 
   // The roll card and its image snapshot.
   assert.match(app, /function renderNechronicaEntry/);
@@ -1033,4 +1040,58 @@ test('55. the 1.2.0 sheet and history expose the reviewed layout and roll UI', (
   assert.match(client, /1d10/);
   assert.match(css, /\.dice-entry-nechronica\.is-critical-failure/);
   assert.match(css, /\.dice-entry-nechronica\.is-critical-success/);
+});
+
+test('56. compact three-line descriptions, centered memory and Madness reroll controls are wired', () => {
+  const css = readFileSync('src/styles/global.css', 'utf8');
+  const app = readFileSync('src/client/app.ts', 'utf8');
+  const client = readFileSync('src/modules/system/nechronica/client-1.3.0.ts', 'utf8');
+  const server = readFileSync('server/modules/nechronica/server-1.3.0.ts', 'utf8');
+
+  // Shared description block: bounded, centered as a block, left-aligned text.
+  assert.match(css, /\.nechronica-effect \{ width: 100%; min-width: 0; max-width: 400px; margin-inline: auto; text-align: left; \}/);
+  assert.match(css, /\.nechronica-effect-cell \{ min-width: 200px; \}/);
+  assert.match(css, /\.nechronica-longtext \{[^}]*line-height: 1\.4/);
+  assert.match(css, /\.nechronica-longtext \{[^}]*min-height: 4\.2em/);
+  assert.match(css, /\.nechronica-longtext \{[^}]*max-height: 4\.2em/);
+  assert.match(css, /\.nechronica-longtext \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.nechronica-longtext \{[^}]*overflow-wrap: anywhere/);
+  assert.match(css, /\.nechronica-effect\.is-expanded \.nechronica-longtext/);
+
+  // Memory stays horizontal, compact and centered, and adapts without stacking.
+  assert.match(css, /\.nechronica-memory \{[^}]*grid-template-columns: 34px minmax\(80px, 140px\) max-content minmax\(0, 400px\) auto/);
+  assert.match(css, /\.nechronica-memory \{[^}]*justify-content: center/);
+  assert.match(css, /\.nechronica-memory \.nechronica-effect \{ max-width: 100%; margin-inline: 0; \}/);
+  assert.match(css, /@media \(max-width: 720px\) \{\n  \.nechronica-memory \{ grid-template-columns: 30px minmax\(56px, 100px\) max-content minmax\(0, 1fr\) auto/);
+  assert.match(client, /item\.append\(image, name, number, text, rowActions/);
+  assert.match(client, /makeSheetPortrait\(memory\.imageAssetId/);
+
+  // History reference cards use the same compact component with expansion,
+  // never hidden text.
+  assert.match(app, /description\.className = 'dice-entry-reference-description nechronica-longtext'/);
+  assert.match(app, /description\.classList\.toggle\('is-expanded'\)/);
+  assert.match(css, /\.dice-entry-reference-description \{[^}]*max-width: 400px/);
+
+  // Reroll button only for a current Nechronica event and only for its author,
+  // actor or the GM. Reference cards cannot reach this branch.
+  assert.match(app, /reroll\.textContent = 'Перебросить за Безумие'/);
+  assert.match(app, /runCommand\('dice:reroll', \{ rollId: roll\.id \}\)/);
+  assert.match(app, /!isHistoricalRoll\(roll\)/);
+  assert.match(app, /roll\.authorId === identity\?\.participantId/);
+  assert.match(app, /roll\.actorId === identity\?\.participantId/);
+  assert.match(app, /identity\?\.role === 'gm'/);
+  assert.match(app, /dice-entry-reroll-badge/);
+  const referenceSection = app.slice(app.indexOf('function renderSheetReferenceEntry'), app.indexOf('function renderNechronicaEntry'));
+  assert.doesNotMatch(referenceSection, /Перебросить|dice:reroll|description\.hidden/);
+
+  // The server loads the event, checks its kind, exact system pair and owner,
+  // and never writes sheet data from the reroll branch.
+  assert.match(server, /original = store\.getDiceRolls\(\)\.find/);
+  assert.match(server, /original\.kind !== 'nechronica'/);
+  assert.match(server, /original\.systemId !== activeSystem\.id \|\| original\.systemVersion !== activeSystem\.version/);
+  assert.match(server, /identity\.role !== 'gm' && original\.actorId !== identity\.participantId/);
+  assert.match(server, /bonus = original\.characteristicBonus/);
+  assert.match(server, /rerollOf: original\?\.id \?\? null/);
+  const rollSection = server.slice(server.indexOf('function createRoll'), server.indexOf('const serverModule'));
+  assert.doesNotMatch(rollSection, /saveData|updateSheet|spentMadness|currentAp|maxAp/);
 });

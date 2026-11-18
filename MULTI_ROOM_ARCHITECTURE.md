@@ -155,7 +155,8 @@ Manifest v2 содержит `roomId`, `roomName`, `systemId`, `systemVersion`,
   пользовательских строк.
 - Начальный клиентский чанк (`index…js`, ~293 КБ) содержит оболочку, Konva,
   авторизацию, доску и метаданные, но не реализации. PbtA вынесен в отдельный
-  чанк ~15 КБ, Nechronica 1.0.0 — ~1 КБ, 1.1.0 — ~23 КБ, 1.2.0 — ~24 КБ.
+  чанк ~15 КБ, Nechronica 1.0.0 — ~1 КБ, 1.1.0 — ~23 КБ, 1.2.0 — ~24 КБ,
+  1.3.0 — ~20 КБ.
 - Серверные модули собираются отдельными файлами
   `dist-server/server/modules/pbta-2d6/server.js` и
   `dist-server/server/modules/nechronica/server.js`; клиентский код в
@@ -342,7 +343,7 @@ npm run rooms:delete -- <room-id> [--force] [--yes] [--no-backup]
 ```ts
 interface SystemMetadata {
   id: string;            // 'pbta-2d6' | 'nechronica'
-  version: string;       // '1.0.0' | '1.1.0' | '1.2.0'
+  version: string;       // '1.0.0' | '1.1.0' | '1.2.0' | '1.3.0'
   name: string;          // отображаемое имя
   sheetSchemaVersion: number;
   capabilities: { battleMap: boolean };
@@ -372,8 +373,9 @@ interface SystemClientFactory {
 - `loadSystemClient(id, version)` — явная карта
   `pbta-2d6@1.0.0 → () => import('./system/pbta-2d6/client.js')`,
   `nechronica@1.0.0 → () => import('./system/nechronica/client.js')`,
-  `nechronica@1.1.0 → () => import('./system/nechronica/client-1.1.0.js')` и
-  `nechronica@1.2.0 → () => import('./system/nechronica/client-1.2.0.js')`.
+  `nechronica@1.1.0 → () => import('./system/nechronica/client-1.1.0.js')`,
+  `nechronica@1.2.0 → () => import('./system/nechronica/client-1.2.0.js')` и
+  `nechronica@1.3.0 → () => import('./system/nechronica/client-1.3.0.js')`.
 - Кэшируется **Promise кода**, а не экземпляр UI. Фабрика создаёт новый
   `SystemClientModule` на комнату; состояние комнаты никогда не живёт в
   module-level переменных.
@@ -416,8 +418,9 @@ interface SystemServerModule {
 - `server/system-registry.ts` — явная карта
   `pbta-2d6@1.0.0 → () => import('./modules/pbta-2d6/server.js')`,
   `nechronica@1.0.0 → () => import('./modules/nechronica/server.js')`,
-  `nechronica@1.1.0 → () => import('./modules/nechronica/server-1.1.0.js')` и
-  `nechronica@1.2.0 → () => import('./modules/nechronica/server-1.2.0.js')`.
+  `nechronica@1.1.0 → () => import('./modules/nechronica/server-1.1.0.js')`,
+  `nechronica@1.2.0 → () => import('./modules/nechronica/server-1.2.0.js')` и
+  `nechronica@1.3.0 → () => import('./modules/nechronica/server-1.3.0.js')`.
 - Promise загрузки кэшируется на процесс. Несколько комнат одной системы
   переиспользуют код, но получают независимый `RoomStore`/контекст; глобального
   «текущего store» нет.
@@ -440,7 +443,8 @@ interface SystemServerModule {
 резервной копией (`npm run rooms:migrate-system`, этап 9). Бросок Nechronica
 1d10 выбирает механику по закреплённой паре комнаты: `handlesRollCommand`
 PbtA не принимает `dice:nechronica`, замороженный 1.1.0 не имеет `createRoll`,
-а модуль 1.2.0 дополнительно сверяет `activeSystem`.
+модуль 1.2.0 дополнительно сверяет `activeSystem`, а 1.3.0 принимает ещё и
+`dice:reroll` с серверной загрузкой исходного события.
 
 ---
 
@@ -575,12 +579,14 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
 - Клиентские реализации: `src/modules/system/pbta-2d6/client.ts`,
   `src/modules/system/nechronica/client.ts`,
   `src/modules/system/nechronica/client-1.1.0.ts`,
-  `src/modules/system/nechronica/client-1.2.0.ts`, `src/client/sheet-dom.ts`,
+  `src/modules/system/nechronica/client-1.2.0.ts`,
+  `src/modules/system/nechronica/client-1.3.0.ts`, `src/client/sheet-dom.ts`,
   `src/client/app.ts`, `src/pages/index.astro`.
 - Серверные реализации: `server/modules/pbta-2d6/server.ts`,
   `server/modules/nechronica/server.ts`,
   `server/modules/nechronica/server-1.1.0.ts`,
-  `server/modules/nechronica/server-1.2.0.ts`.
+  `server/modules/nechronica/server-1.2.0.ts`,
+  `server/modules/nechronica/server-1.3.0.ts`.
 - Интеграция: `server/store.ts`, `server/room-manager.ts`,
   `server/room-admin.ts`, `server/sheets.ts`, `server/index.ts`,
   `server/system-migrate.ts`, `server/instance-lock.ts`.
@@ -644,8 +650,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
 
 - Автотесты: все существующие + новые сценарии этапов 2–6; последний полный
   прогон — 352 теста, 0 ошибок. `server/system-loading.test.ts` — 13 тестов
-  этапа 5, `server/nechronica-sheet.test.ts` — 55 сценариев Nechronica 1.2.0,
-  `server/nechronica-roll.test.ts` — 13 сценариев броска 1d10,
+  этапа 5, `server/nechronica-sheet.test.ts` — 56 сценариев Nechronica 1.3.0,
+  `server/nechronica-roll.test.ts` — 23 сценария броска и переброса 1d10,
   `server/production-split.test.ts` — проверка фактического production output.
 - Ручные проверки: live-скрипт на реальном production-сервере с `default` (PbtA)
   и Nechronica; PbtA-бросок с системной парой, отказ PbtA-броска в Nechronica,
@@ -659,7 +665,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   файловых дескрипторов возвращается к базовому. Значения ориентировочные,
   память Node/sqlite освобождается не мгновенно.
 - Production-чанки: entry ~293 КБ, PbtA ~15 КБ, Nechronica 1.0.0 ~1 КБ,
-  Nechronica 1.1.0 ~23 КБ, Nechronica 1.2.0 ~24 КБ; hashed-имена меняются при
+  Nechronica 1.1.0 ~23 КБ, Nechronica 1.2.0 ~24 КБ, Nechronica 1.3.0 ~20 КБ;
+  hashed-имена меняются при
   сборке.
 - `npm run typecheck`, `npm test`, `npm run build` проходят; `npm audit
   --omit=dev` показывает 9 high в транзитивном `picomatch` (build-time цепочка
@@ -674,7 +681,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   `nechronica@1.0.0`. `findLatestSystemMetadata` выбирает старшую semver-версию,
   поэтому на этом этапе новые комнаты создавались на 1.1.0, а старые
   открывались точным загрузчиком без автоматической миграции. С этапа 10
-  актуальна 1.2.0, а 1.1.0 остаётся рабочей замороженной версией.
+  была актуальна 1.2.0, с этапа 11 — 1.3.0; 1.2.0 и 1.1.0 остаются рабочими
+  замороженными версиями.
 - `src/modules/system/nechronica/schema-1.1.0.ts` — замороженная копия схемы 2
   `NechronicaSheetData` с профилем, способностями, четырьмя зонами тела, узами,
   info и памятью. Актуальная схема 3 живёт в `schema.ts`; PbtA-поля не
@@ -780,6 +788,41 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   build-time `picomatch`.
 - Ограничения: только один d10 с бонусом; других кубиков, формул и боевых
   манёвров нет.
+
+### Этап 11. Nechronica 1.3.0 — компактные описания и переброс за Безумие (выполнено)
+
+- Реестр содержит `nechronica@1.3.0` (`sheetSchemaVersion: 3`) рядом с
+  замороженными `1.2.0` (схема 3), `1.1.0` (схема 2) и `1.0.0` (схема 1).
+  Клиент и сервер вынесены в `client-1.3.0.ts`/`server-1.3.0.ts`; схема не
+  менялась, миграция листов не требуется. Новые комнаты создаются на 1.3.0.
+- Описания способностей, частей тела, уз, воспоминаний и справочных карточек
+  используют общий `.nechronica-longtext`: `max-width: 400px`, центрирование
+  блока, текст слева, три строки (`4.2em` при `line-height: 1.4`), внутренняя
+  прокрутка и существующее раскрытие. Память сохраняет горизонтальный порядок
+  `миниатюра → название → номер → описание → действия`, центрируется
+  (`justify-content: center`) и сжимается на 720 px без вертикального стека.
+- `dice:reroll` принимает только `rollId`. Сервер загружает исходное событие из
+  SQLite, проверяет `kind = 'nechronica'`, точную пару комнаты и право
+  автора/актора/GM; клиентские результат, бонус, автор, категория и системная
+  принадлежность отклоняются. Повторный бросок использует сохранённый бонус,
+  сохраняет критические правила натуральных 1/10, записывает новое событие с
+  `rerollOf` и не удаляет исходное. Лучший результат не выбирается.
+- Переброс не пишет лист: Безумие, флажки уз, Current AP и остальные значения
+  не меняются, оплата Безумием выполняется вручную. Кнопка показывается только
+  у неисторического `kind = 'nechronica'` её автору, актору или GM; карточка
+  переброса получает бейдж «Переброс».
+- Изоляция: `1.2.0` не объявляет `dice:reroll` и остаётся замороженной; PbtA
+  отклоняет `dice:reroll`, `sheet-reference` и свободные броски не получают
+  кнопку. Общий лимит истории 10 и `rerollOf` не меняются.
+- Тесты: `server/nechronica-roll.test.ts` — 23 сценария (10 перебросов,
+  включая WebSocket-синхронизацию и неизменность листа),
+  `server/nechronica-sheet.test.ts` — 56 сценариев (включая статическую
+  проверку вёрстки и условий кнопки), обновлены `system-loading`,
+  `production-split`, `room-admin` и `nechronica-battle`. Полный прогон —
+  363 теста, 0 ошибок; typecheck и build проходят, audit показывает 9 high в
+  build-time `picomatch`.
+- Массовая миграция: `rooms:migrate-system` переводит все Nechronica-комнаты
+  (включая `1.1.0`/`1.2.0`) на 1.3.0 с копиями каталога и комнат, staged-проверками и журналом; PbtA не затрагивается.
 
 ---
 

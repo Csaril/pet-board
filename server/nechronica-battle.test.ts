@@ -29,7 +29,7 @@ test('Nechronica is registered as an independent system module', () => {
   const module = findSystemModule('nechronica');
   assert.ok(module);
   assert.equal(module.name, 'Nechronica');
-  assert.equal(module.version, '1.2.0');
+  assert.equal(module.version, '1.3.0');
   assert.equal(module.sheetSchemaVersion, 3);
   assert.notEqual(module.id, pbtaSystemModule.id);
   assert.ok(systemModules.some((entry) => entry.id === 'nechronica'));
