@@ -661,8 +661,10 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
 - Production-чанки: entry ~293 КБ, PbtA ~15 КБ, Nechronica 1.0.0 ~1 КБ,
   Nechronica 1.1.0 ~23 КБ, Nechronica 1.2.0 ~24 КБ; hashed-имена меняются при
   сборке.
-- `npm run typecheck`, `npm test`, `npm run build`, `npm audit --omit=dev`
-  проходят; чек-лист изоляции закрыт.
+- `npm run typecheck`, `npm test`, `npm run build` проходят; `npm audit
+  --omit=dev` показывает 9 high в транзитивном `picomatch` (build-time цепочка
+  Astro/Vite, исправление требует несовместимого изменения Astro); чек-лист
+  изоляции закрыт.
 - Остаётся периодическая визуальная проверка вёрстки, перетаскивания панелей и
   Konva в обычном браузере.
 
@@ -701,8 +703,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   используемого изображения блокируется.
 - Тесты: `server/nechronica-sheet.test.ts` — 55 отдельных сценариев; обновлены
   `system-loading`, `nechronica-battle`, `room-admin` и `production-split`.
-  Последний полный прогон — 352 теста, 0 ошибок; typecheck, build и audit
-  проходят.
+  Последний полный прогон — 352 теста, 0 ошибок; typecheck и build проходят,
+  audit показывает только build-time `picomatch` (см. этап 7).
 - Ограничения: правила бросков, автоматизация AP/эффектов/Broken Heart/
   безумия, справочник частей тела, инициатива, боевые манёвры и взаимодействие
   с боевой картой не реализованы. Меню бросков Nechronica остаётся заглушкой.
@@ -741,8 +743,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   `SIGINT`/`SIGTERM`; устаревший lock удаляется, живой процесс блокирует CLI.
 - Тесты: `server/nechronica-migration.test.ts` — 10 сценариев листа и 21
   сценарий массового обновления/регрессии (включая воспроизведение исходного
-  `SYSTEM_MISMATCH`). Полный прогон — 352 теста, 0 ошибок; typecheck, build и
-  audit проходят.
+  `SYSTEM_MISMATCH`). Полный прогон — 352 теста, 0 ошибок; typecheck и build
+  проходят, audit показывает только build-time `picomatch`.
 - Ограничения: миграция только офлайн, автоматического онлайн-переключения нет;
   очистка старых копий и журналов остаётся ручной.
 
@@ -774,7 +776,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   1.2.0 сверяет `activeSystem`; клиентский `systemId` не учитывается.
 - Тесты: `server/nechronica-sheet.test.ts` — 55 сценариев,
   `server/nechronica-roll.test.ts` — 13 сценариев; полный прогон — 352 теста,
-  0 ошибок; typecheck, production build и audit проходят.
+  0 ошибок; typecheck и production build проходят, audit показывает только
+  build-time `picomatch`.
 - Ограничения: только один d10 с бонусом; других кубиков, формул и боевых
   манёвров нет.
 

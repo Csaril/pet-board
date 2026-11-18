@@ -859,7 +859,7 @@ npm run rooms:migrate-system -- --system nechronica --to 1.2.0
 **Проверки.**
 
 - `server/nechronica-migration.test.ts` — 10 сценариев листа и 21 сценарий массового обновления/регрессии: воспроизведение исходного `SYSTEM_MISMATCH` и его починка, dry-run, отказ, применение по всем статусам, PbtA-изоляция, сохранение id/имени/назначения/портрета/ресурсов, идемпотентность, понижение и неизвестная версия, расхождение каталога, отсутствующая комната, live/stale lock, rollback на staging и после замены, копии и журнал, восстановленные триггеры, изоляция листов и точные загрузчики.
-- Полный прогон: 352 теста, 0 ошибок; `npm run typecheck`, `npm run build`, `npm audit --omit=dev` проходят.
+- Полный прогон: 352 теста, 0 ошибок; `npm run typecheck` и `npm run build` проходят. `npm audit --omit=dev` показывает 9 high в транзитивном `picomatch` (build-time Astro/Vite); исправление потребует несовместимого изменения Astro, runtime сервера не затронут.
 
 **Ограничения.**
 
@@ -905,7 +905,7 @@ npm run rooms:migrate-system -- --system nechronica --to 1.2.0
 
 - `server/nechronica-sheet.test.ts` — 55 сценариев, включая память с изображением, snapshot, Used/Destroyed, статическую проверку вёрстки и защиту исторических ресурсов.
 - `server/nechronica-roll.test.ts` — 13 сценариев: диапазон d10, все категории, критические результаты с игнорированием бонуса, отсутствие ограничения итога, отказ клиентским полям, GM/игрок, изоляция PbtA/1.1.0 и лимит истории.
-- Полный прогон: 352 теста, 0 ошибок; typecheck, production build и `npm audit --omit=dev` проходят.
+- Полный прогон: 352 теста, 0 ошибок; typecheck и production build проходят, audit показывает только build-time `picomatch`.
 
 **Ограничения.**
 
