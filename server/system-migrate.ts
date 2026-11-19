@@ -1,4 +1,3 @@
-import { createInterface } from 'node:readline/promises';
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,6 +12,7 @@ import {
 import { createBackup } from './backup-lib.js';
 import { createCatalogBackup } from './catalog-backup.js';
 import { catalogPath, type CatalogRoom, type RoomStatus } from './catalog.js';
+import { ask } from './cli.js';
 import { loadConfig } from './config.js';
 import { assertServerStopped } from './instance-lock.js';
 import { adminRoomDirectory, openCatalogForAdmin } from './room-admin.js';
@@ -573,16 +573,10 @@ function printPlan(plan: SystemMigrationPlan): void {
 }
 
 async function confirmPlan(plan: SystemMigrationPlan): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
-  const line = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    const answer = (await line.question(
-      `Обновить ${plan.rooms.filter((room) => room.needsMigration).length} комнат(ы) ${plan.systemId} до ${plan.targetVersion}? Введите yes: `,
-    )).trim();
-    return /^yes$/i.test(answer);
-  } finally {
-    line.close();
-  }
+  const answer = await ask(
+    `Обновить ${plan.rooms.filter((room) => room.needsMigration).length} комнат(ы) ${plan.systemId} до ${plan.targetVersion}? Введите yes: `,
+  );
+  return answer !== undefined && /^yes$/i.test(answer);
 }
 
 function printUsage(): void {

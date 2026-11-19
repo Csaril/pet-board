@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { resolve } from 'node:path';
+import { normalizeOrigin } from './origin.js';
 
 export interface AppConfig {
   host: string;
@@ -22,17 +23,6 @@ export interface AppConfig {
   publicOrigins?: string[];
   /** Trust X-Forwarded-* headers. Only enable when the server is reachable exclusively through a local proxy. */
   trustProxy?: boolean;
-}
-
-function normalizeOrigin(value: string): string | undefined {
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
-    if (url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) return undefined;
-    return url.origin.toLowerCase();
-  } catch {
-    return undefined;
-  }
 }
 
 function parsePublicOrigins(raw: string | undefined): string[] {

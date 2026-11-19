@@ -1,41 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import type { BoardFontFamily, BoardImage, BoardScene, CropRect, LayerAudience, StickerBackground, StickerTextColor } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
+import { BoardCommandError } from './errors.js';
 import type { Identity } from './store.js';
 import { RoomStore } from './store.js';
+import { objectValue, owns, text } from './validation.js';
+
+export { BoardCommandError };
 
 export const ROOM_SYSTEM_IMMUTABLE = 'ROOM_SYSTEM_IMMUTABLE';
 export const SYSTEM_MISMATCH = 'SYSTEM_MISMATCH';
 
-export class BoardCommandError extends Error {
-  readonly code?: string;
-  readonly statusCode: number;
-
-  constructor(message: string, options: { code?: string; statusCode?: number } = {}) {
-    super(message);
-    this.name = 'BoardCommandError';
-    this.code = options.code;
-    this.statusCode = options.statusCode ?? 400;
-  }
-}
-
 type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
-const owns = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key);
 const MIN_TEXT_MARKER_WIDTH = 64;
 const MIN_TEXT_MARKER_HEIGHT = 34;
 const MIN_IMAGE_MARKER_SIZE = 24;
 const MAX_MARKER_SIZE = 4000;
 
-function objectValue(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BoardCommandError(`${label} должен быть объектом.`);
-  return value as Record<string, unknown>;
-}
-function text(value: unknown, label: string, maxLength: number): string {
-  if (typeof value !== 'string' || value.trim().length < 1 || value.trim().length > maxLength) {
-    throw new BoardCommandError(`${label}: допустимо от 1 до ${maxLength} символов.`);
-  }
-  return value.trim();
-}
 function number(value: unknown, label: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
     throw new BoardCommandError(`Недопустимое значение ${label}.`);

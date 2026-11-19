@@ -3,9 +3,19 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join, normalize, sep } from 'node:path';
 import Database from 'better-sqlite3';
+import { findSystemMetadata } from '../src/modules/manifest.js';
 import { RoomStore } from './store.js';
 
 export const BACKUP_FORMAT_VERSION = 2;
+
+/**
+ * Sheet schema version of the room's fixed system. Manifest `schemaVersion`
+ * describes the sheet payload, not the backup format or the SQLite schema.
+ */
+export function sheetSchemaVersion(systemId?: string | null, systemVersion?: string | null): number | undefined {
+  if (!systemId || !systemVersion) return undefined;
+  return findSystemMetadata(systemId, systemVersion)?.sheetSchemaVersion;
+}
 
 export interface BackupFile {
   path: string;
@@ -204,7 +214,7 @@ export async function createBackup(
       roomName,
       systemId,
       systemVersion,
-      schemaVersion: metadata.schemaVersion ?? 1,
+      schemaVersion: metadata.schemaVersion ?? sheetSchemaVersion(systemId, systemVersion) ?? 1,
       assetCount: files.filter((file) => file.path.startsWith('assets/')).length,
       databaseBytes,
       files,

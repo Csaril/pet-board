@@ -15,11 +15,13 @@ import { authenticateRoom, sessionCookieName, sessionDigest, SESSION_COOKIE_PREF
 import { executeBoardCommand, BoardCommandError, ROOM_SYSTEM_IMMUTABLE, SYSTEM_MISMATCH } from './board.js';
 import { CatalogNotInitializedError, RoomCatalog, type CatalogRoom } from './catalog.js';
 import { loadConfig, type AppConfig } from './config.js';
+import { normalizeOrigin } from './origin.js';
 import { AssetInUseError, AssetNotFoundError, deleteImageAsset, saveImageAsset, UnsupportedImageError } from './assets.js';
 import { RoomStore, type Identity } from './store.js';
 import type { DiceRollEntry } from '../src/shared/board.js';
 import { findSystemMetadata } from '../src/modules/manifest.js';
 import { rollFreeDice } from '../src/shared/dice.js';
+import { isRoomId } from '../src/shared/room.js';
 import { executeSheetCommand } from './sheets.js';
 import { loadSystemServer } from './system-registry.js';
 import { acquireServerLock } from './instance-lock.js';
@@ -85,15 +87,6 @@ function parseSystemConfig(value: unknown): Record<string, unknown> | undefined 
 function firstHeader(value: string | string[] | undefined): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   return raw?.split(',')[0]?.trim() || undefined;
-}
-
-function normalizeOrigin(value: string): string | undefined {
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
-    if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== '/' && parsed.pathname !== '')) return undefined;
-    return parsed.origin.toLowerCase();
-  } catch { return undefined; }
 }
 
 function requestOrigin(
@@ -806,7 +799,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       return reply.code(404).send({ error: 'Ресурс не найден.' });
     }
     const pathname = request.url.split('?')[0] ?? '';
-    if (pathname.startsWith('/room/') && /^[a-z0-9][a-z0-9-]{0,63}$/.test(pathname.slice('/room/'.length))) {
+    if (pathname.startsWith('/room/') && isRoomId(pathname.slice('/room/'.length))) {
       return reply.sendFile('index.html');
     }
     if (/\.[^/]+$/.test(pathname)) return reply.code(404).type('text/plain; charset=utf-8').send('Ресурс не найден.');

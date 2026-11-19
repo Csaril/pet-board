@@ -7,18 +7,7 @@ import WebSocket from 'ws';
 import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
 import { RoomStore } from './store.js';
-
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label = 'WebSocket response'): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error(`${label} timeout`)); }, 3000);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout); socket.off('message', listener); resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
+import { nextMessage } from './test-helpers.js';
 
 test('dice commands use server randomness, enforce roles, synchronize, reroll and retain only ten persisted records', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-board-dice-'));

@@ -3,5 +3,11 @@ dist/
 dist-server/
 .astro/
 data/
+# Legacy/imported room copies and any real database must never be committed.
+data.*/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 .env
 .DS_Store

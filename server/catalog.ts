@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { ROOM_ID_PATTERN } from '../src/shared/room.js';
 
 /**
  * Catalog of independent game rooms. The catalog itself contains no game data:
@@ -31,8 +32,7 @@ export interface NewCatalogRoom {
 }
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const SHORT_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6,8}$/;
-export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export { ROOM_ID_PATTERN };
 export const CATALOG_VERSION = 1;
 const SECRET_BYTES = 32;
 const PASSWORD_MIN_LENGTH = 10;

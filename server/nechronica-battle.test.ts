@@ -12,6 +12,7 @@ import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
 import { executeSheetCommand } from './sheets.js';
 import { RoomStore, type Identity } from './store.js';
+import { nextMessage } from './test-helpers.js';
 
 const gm: Identity = { participantId: 'gm-1', name: 'Keeper', role: 'gm' };
 const player: Identity = { participantId: 'player-1', name: 'Ari', role: 'player' };
@@ -205,20 +206,6 @@ test('players cannot change the active scene over WebSocket and reconnect return
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
-
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label = 'WebSocket response'): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error(`${label} timeout`)); }, 3000);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout);
-      socket.off('message', listener);
-      resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
 
 test('backup and restore preserve the battle scene, its background and its assets', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-battle-backup-'));

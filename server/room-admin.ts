@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createBackup } from './backup-lib.js';
 import { generateRoomCode, hashRoomPassword, normalizeRoomCode, RoomCatalog, type CatalogRoom } from './catalog.js';
 import { findLatestSystemMetadata } from '../src/modules/manifest.js';
+import { isRoomId } from '../src/shared/room.js';
 import { newRoomId } from './room-manager.js';
 import { RoomStore } from './store.js';
 
@@ -18,7 +19,7 @@ export function roomsRoot(dataDir: string): string {
 }
 
 export function adminRoomDirectory(dataDir: string, roomId: string): string {
-  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(roomId)) throw new RoomAdminError('Некорректный идентификатор комнаты.');
+  if (!isRoomId(roomId)) throw new RoomAdminError('Некорректный идентификатор комнаты.');
   return join(roomsRoot(dataDir), roomId);
 }
 
@@ -174,7 +175,6 @@ export async function archiveRoom(dataDir: string, roomId: string): Promise<{ ro
       roomId: room.id,
       systemId: room.systemId,
       systemVersion: room.systemVersion,
-      schemaVersion: 1,
     });
     const archived = catalog.setStatus(roomId, 'archived');
     return { room: archived, backup: backup.name };
@@ -235,7 +235,6 @@ export async function deleteRoom(options: {
         roomId: room.id,
         systemId: room.systemId,
         systemVersion: room.systemVersion,
-        schemaVersion: 1,
       });
       finalBackup = backup.name;
     }

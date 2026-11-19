@@ -77,6 +77,8 @@ export async function deleteImageAsset(
   if (!asset) throw new AssetNotFoundError('Изображение не найдено.');
   const usage = store.getAssetUsage(assetId);
   if (usage.length > 0) throw new AssetInUseError(usage);
+  // Uploader links are removed by the FK cascade; keep them for compensation.
+  const uploaderIds = store.getAssetUploaders(assetId);
 
   const files = await listAssetFiles(assetsDir, assetId);
   const suffix = `.deleting-${randomUUID()}`;
@@ -123,7 +125,7 @@ export async function deleteImageAsset(
 
   if (failure) {
     try {
-      store.restoreAsset(asset);
+      store.restoreAsset(asset, uploaderIds);
     } catch (error) {
       throw new AssetStorageError(`Не удалось восстановить запись изображения после ошибки файловой системы: ${error instanceof Error ? error.message : 'неизвестная ошибка'}`);
     }

@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { authenticate, sessionDigest } from './auth.js';
+import { authenticate, authenticateRoom, RoomAuthenticationError, sessionDigest } from './auth.js';
 import type { AppConfig } from './config.js';
+import type { CatalogRoom } from './catalog.js';
+import { RoomConfigurationError, RoomUnavailableError, type RoomAccess } from './room-manager.js';
 import { RoomStore } from './store.js';
 
 function fixture() {
@@ -78,4 +80,34 @@ test('room name and session survive reopening the SQLite database', () => {
     assert.equal(currentStore.roomName, 'Test room');
     assert.deepEqual(currentStore.getSession(digest), result.identity);
   } finally { currentStore.close(); rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('known room configuration failures map to safe 404/409 instead of 500', () => {
+  const room: CatalogRoom = {
+    id: 'room-x', name: 'Room X', systemId: 'pbta-2d6', systemVersion: '1.0.0',
+    status: 'active', createdAt: '', updatedAt: '',
+  };
+  const input = { name: 'Ari', role: 'player', roomCode: 'room-code-with-enough-length' };
+  const accessWith = (acquire: RoomAccess['acquire']): RoomAccess => ({
+    legacyCookie: false,
+    findByCode: () => room,
+    getRoom: () => room,
+    verifyGmPassword: () => true,
+    acquire,
+  });
+
+  assert.throws(
+    () => authenticateRoom(input, accessWith(() => { throw new RoomUnavailableError('ROOM_NOT_FOUND'); }), 30),
+    (error: unknown) => error instanceof RoomAuthenticationError && error.statusCode === 404,
+  );
+  assert.throws(
+    () => authenticateRoom(input, accessWith(() => { throw new RoomConfigurationError('internal details'); }), 30),
+    (error: unknown) => error instanceof RoomAuthenticationError && error.statusCode === 409,
+  );
+  const unexpected = new Error('database exploded');
+  assert.throws(
+    () => authenticateRoom(input, accessWith(() => { throw unexpected; }), 30),
+    (error: unknown) => error === unexpected,
+    'unexpected failures are not masked as 404',
+  );
 });

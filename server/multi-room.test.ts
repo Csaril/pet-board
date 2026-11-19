@@ -4,42 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
-import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
 import { RoomCatalog } from './catalog.js';
 import { RoomManager } from './room-manager.js';
 import { createRoom, setRoomStatus } from './room-admin.js';
+import { configFor, nextMessage as waitForMessage } from './test-helpers.js';
 
 const ASSET_ID = '11111111-1111-4111-8111-111111111111';
 
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label: string, timeoutMs = 6000): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error(`${label}: таймаут`)); }, timeoutMs);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout);
-      socket.off('message', listener);
-      resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
-
-function configFor(dataDir: string): AppConfig {
-  return {
-    host: '127.0.0.1',
-    port: 0,
-    dataDir,
-    roomName: '',
-    roomCode: '',
-    gmPassword: '',
-    sessionDays: 30,
-    cookieSecure: false,
-    maxUploadBytes: 25 * 1024 * 1024,
-    maxOpenRooms: 4,
-  };
-}
+const nextMessage = (
+  socket: WebSocket,
+  predicate: (message: Record<string, unknown>) => boolean,
+  label: string,
+  timeoutMs = 6000,
+) => waitForMessage(socket, predicate, label, timeoutMs);
 
 interface Client {
   socket: WebSocket;
@@ -58,7 +36,7 @@ test('two independent rooms work through one server without leaking HTTP or WebS
 
     const catalog = RoomCatalog.open(dataDir);
     const manager = new RoomManager({ dataDir, catalog, maxOpenRooms: 4 });
-    app = await buildServer({ config: configFor(dataDir), roomManager: manager, logger: false });
+    app = await buildServer({ config: configFor(dataDir, { roomName: '', roomCode: '', gmPassword: '', maxOpenRooms: 4 }), roomManager: manager, logger: false });
     const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
     const { host } = new URL(baseUrl);
     const origin = `http://${host}`;
@@ -233,7 +211,7 @@ test('two independent rooms work through one server without leaking HTTP or WebS
     await t.test('7. Restarting the server preserves each room independently', async () => {
       const reopenedCatalog = RoomCatalog.open(dataDir);
       const reopenedManager = new RoomManager({ dataDir, catalog: reopenedCatalog, maxOpenRooms: 4 });
-      const restarted = await buildServer({ config: configFor(dataDir), roomManager: reopenedManager, logger: false });
+      const restarted = await buildServer({ config: configFor(dataDir, { roomName: '', roomCode: '', gmPassword: '', maxOpenRooms: 4 }), roomManager: reopenedManager, logger: false });
       try {
         const pbtaBoard = await restarted.inject({
           method: 'GET', url: `/api/board?roomId=${pbta.room.id}`, headers: { cookie: pbtaGm.cookie },

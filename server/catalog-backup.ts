@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { catalogPath, serverSecretPath } from './catalog.js';
-import { adminRoomDirectory, listRoomDirectories } from './room-admin.js';
+import { adminRoomDirectory } from './room-admin.js';
 
 export interface CatalogBackupManifest {
   version: 1;
@@ -242,8 +242,4 @@ export async function verifyInstallBackup(path: string): Promise<{ rooms: number
     } finally { database.close(); }
   }
   return { rooms, files: manifest.files.length };
-}
-
-export function installedRoomDirectories(dataDir: string): string[] {
-  return listRoomDirectories(dataDir);
 }

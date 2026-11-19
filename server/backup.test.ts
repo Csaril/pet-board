@@ -65,6 +65,20 @@ test('backup, verify, list and restore keep SQLite and images together', async (
   }
 });
 
+test('backup schemaVersion follows the room system sheet schema, not the backup format', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-board-backup-schema-'));
+  try {
+    const store = new RoomStore(dataDir, 'Nechronica room');
+    store.close();
+    const backup = await createBackup(dataDir, 'Nechronica room', 'backup', {
+      roomId: 'room-nechronica', systemId: 'nechronica', systemVersion: '1.3.0',
+    });
+    assert.equal(backup.version, 2, 'the backup format version stays independent');
+    assert.equal(backup.schemaVersion, 3, 'the manifest records the sheet schema of the fixed system');
+    assert.equal((await verifyBackup(backup.path)).schemaVersion, 3);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
 test('invalid backups are rejected before the current room is touched', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-board-broken-backup-'));
   const roomName = 'Campaign';

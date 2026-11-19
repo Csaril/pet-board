@@ -1,8 +1,9 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import type { AppConfig } from './config.js';
 import { RoomCatalog, type CatalogRoom, type RoomStatus } from './catalog.js';
+import { constantTimeEqual } from './crypto.js';
 import { findSystemMetadata } from '../src/modules/manifest.js';
 import { RoomStore } from './store.js';
 
@@ -205,12 +206,6 @@ export class CatalogRoomAccess implements RoomAccess {
   acquire(roomId: string): RoomLease { return this.manager.acquire(roomId); }
 }
 
-function constantTimeEqual(actual: string, expected: string): boolean {
-  const left = Buffer.from(actual);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
 /**
  * Test harness only. Existing tests construct a RoomStore explicitly and pass a
  * legacy room code/password in the config; this adapter keeps that setup working
@@ -260,8 +255,4 @@ export function statusLabel(status: RoomStatus): string {
   if (status === 'active') return 'активна';
   if (status === 'disabled') return 'отключена';
   return 'архивирована';
-}
-
-export function isRoomId(value: string): boolean {
-  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 }

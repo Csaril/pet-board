@@ -1,5 +1,5 @@
-import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
+import { confirm } from './cli.js';
 import { loadConfig } from './config.js';
 import {
   createCatalogBackup,
@@ -10,12 +10,6 @@ import {
   verifyCatalogBackup,
   verifyInstallBackup,
 } from './catalog-backup.js';
-
-async function confirm(prompt: string): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
-  const line = createInterface({ input: process.stdin, output: process.stdout });
-  try { return /^yes$/i.test((await line.question(`${prompt} Введите yes: `)).trim()); } finally { line.close(); }
-}
 
 async function main(): Promise<void> {
   const [command = 'help', name, ...flags] = process.argv.slice(2);

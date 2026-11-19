@@ -5,60 +5,14 @@ import { readFile, unlink as unlinkFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { deflateSync } from 'node:zlib';
 import Database from 'better-sqlite3';
 import WebSocket from 'ws';
-import type { AppConfig } from './config.js';
 import { deleteImageAsset } from './assets.js';
 import { executeBoardCommand } from './board.js';
 import { buildServer } from './index.js';
 import { executeSheetCommand } from './sheets.js';
 import { RoomStore } from './store.js';
-
-function pngFixture(red = 180): Buffer {
-  const crc32 = (bytes: Buffer) => {
-    let crc = 0xffffffff;
-    for (const byte of bytes) { crc ^= byte; for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1; }
-    return (crc ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (name: string, data: Buffer) => {
-    const type = Buffer.from(name); const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
-    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([type, data])));
-    return Buffer.concat([length, type, data, crc]);
-  };
-  const header = Buffer.alloc(13); header.writeUInt32BE(1, 0); header.writeUInt32BE(1, 4); header[8] = 8; header[9] = 6;
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.from([0, red, 45, 60, 255]))), chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-
-function multipart(boundary: string, filename: string, mime: string, data: Buffer): Buffer {
-  return Buffer.concat([
-    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="${filename}"\r\nContent-Type: ${mime}\r\n\r\n`),
-    data,
-    Buffer.from(`\r\n--${boundary}--\r\n`),
-  ]);
-}
-
-function configFor(dataDir: string): AppConfig {
-  return {
-    host: '127.0.0.1', port: 0, dataDir, roomName: 'Campaign', roomCode: 'room-code-with-enough-length',
-    gmPassword: 'gm-password-with-enough-length', sessionDays: 30, cookieSecure: false, maxUploadBytes: 25 * 1024 * 1024,
-  };
-}
-
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label = 'WebSocket message'): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error(`${label} timeout`)); }, 3000);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout); socket.off('message', listener); resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
+import { configFor, multipart, nextMessage, pngFixture } from './test-helpers.js';
 
 const gm = { participantId: 'gm-session', name: 'Keeper', role: 'gm' as const };
 const player = { participantId: 'player-session', name: 'Ari', role: 'player' as const };
@@ -299,6 +253,7 @@ test('scenario 16: a failed file deletion preserves the database record and orig
   const id = randomUUID();
   try {
     store.createAsset({ id, sha256: 'rollback-hash', mimeType: 'image/png', originalName: 'rollback.png', size: 4, width: 1, height: 1 });
+    store.recordAssetUploader(id, 'participant-rollback');
     const path = join(dataDir, 'assets', id);
     mkdirSync(join(dataDir, 'assets'), { recursive: true });
     await writeFile(path, 'data');
@@ -312,6 +267,7 @@ test('scenario 16: a failed file deletion preserves the database record and orig
       /locked/,
     );
     assert.ok(store.getAsset(id));
+    assert.equal(store.isAssetUploadedBy(id, 'participant-rollback'), true, 'uploader links survive a failed file deletion');
     assert.equal(await readFile(path, 'utf8'), 'data');
     await assert.rejects(deleteImageAsset(store, store.assetsDir, '../room.sqlite'), /идентификатор/i);
   } finally { store.close(); rmSync(dataDir, { recursive: true, force: true }); }

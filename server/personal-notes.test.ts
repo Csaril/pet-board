@@ -5,29 +5,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { executeBoardCommand } from './board.js';
-import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
 import { RoomStore } from './store.js';
-
-function configFor(dataDir: string): AppConfig {
-  return {
-    host: '127.0.0.1', port: 0, dataDir, roomName: 'Campaign',
-    roomCode: 'room-code-with-enough-length', gmPassword: 'gm-password-with-enough-length',
-    sessionDays: 30, cookieSecure: false, maxUploadBytes: 25 * 1024 * 1024,
-  };
-}
-
-function nextSocketMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label: string): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', onMessage); reject(new Error(`Timed out waiting for ${label}.`)); }, 3000);
-    const onMessage = (data: WebSocket.RawData) => {
-      const message = JSON.parse(data.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout); socket.off('message', onMessage); resolve(message);
-    };
-    socket.on('message', onMessage);
-  });
-}
+import { configFor, nextMessage as nextSocketMessage } from './test-helpers.js';
 
 test('personal notes: owner and GM access, server filtering, markers and images', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-personal-notes-'));

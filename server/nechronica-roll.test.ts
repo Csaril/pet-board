@@ -17,6 +17,7 @@ import { loadSystemServer } from './system-registry.js';
 import { BoardCommandError, SYSTEM_MISMATCH } from './board.js';
 import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
+import { nextMessage } from './test-helpers.js';
 
 const GM: Identity = { participantId: 'gm-1', name: 'Keeper', role: 'gm' };
 const PLAYER: Identity = { participantId: 'player-1', name: 'Ari', role: 'player' };
@@ -516,18 +517,6 @@ test('reroll: Madness, fetter flags, AP and every other sheet value stay untouch
     assert.equal(data.profile.currentAp, 3);
     assert.deepEqual(data.fetters[0]!.spentMadness, [true, false, false, false]);
   }));
-
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label = 'WebSocket response'): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error(`${label} timeout`)); }, 3000);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout); socket.off('message', listener); resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
 
 test('reroll: the repeated result is broadcast to every client in the room', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-nechronica-reroll-sync-'));

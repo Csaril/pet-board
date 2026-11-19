@@ -5,12 +5,13 @@ import { BOARD_FONT_OPTIONS, canvasFontFamily, cssFontFamily, isBoardFontFamily 
 import { clampRect, cropToDisplayRect, displayRectToCrop, lockTransformScales, transformedSize, type Rect } from '../shared/image-geometry.js';
 import { isImagePickable, isLayerPickable } from '../shared/layer-selection.js';
 import { menuIsWithin, overflowGroupCount, placePopover } from '../shared/menu.js';
+import { isRoomId } from '../shared/room.js';
 import { buildSheetRollContext, canChangeSheetStructure, clampFloatingPosition, DEFAULT_SHEET_PANEL_MODE, readSheetPanelPreference, readSheetRollPanelPreference, toggleSheetMode, writeSheetPanelPreference, writeSheetRollPanelPreference, type SheetPanelMode, type SheetPanelPreference } from '../shared/sheet-ui.js';
 import { SystemHost } from '../modules/client-host.js';
 import { loadSystemClient } from '../modules/client-registry.js';
 import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } from '../modules/manifest.js';
 import type { SheetAssetPickerRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
-import { sheetSection } from './sheet-dom.js';
+import { makeSheetPortrait, sheetInitial, sheetSection } from './sheet-dom.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
 
 const select = <T extends HTMLElement>(selector: string): T => {
@@ -112,8 +113,9 @@ const MAX_ZOOM = 4;
 const MIN_ZOOM = 0.00001;
 
 function roomIdFromLocation(): string | undefined {
-  const match = /^\/room\/([a-z0-9][a-z0-9-]{0,63})\/?$/.exec(location.pathname);
-  return match?.[1];
+  const match = /^\/room\/([^/]+)\/?$/.exec(location.pathname);
+  const id = match?.[1];
+  return id && isRoomId(id) ? id : undefined;
 }
 
 let currentRoomId: string | undefined = roomIdFromLocation();
@@ -458,6 +460,13 @@ function connect() {
         }
       }
       if (!message.ok && !pending) showCanvasMessage(message.error || 'Не удалось применить изменение.', true);
+      return;
+    }
+    if (message.type === 'room:closed') {
+      leaving = true;
+      window.clearTimeout(reconnectTimer);
+      const reason = typeof message.reason === 'string' ? message.reason : '';
+      closeWorkspace(roomClosedMessage(reason));
       return;
     }
     if (message.type === 'session:ended') {
@@ -1687,7 +1696,7 @@ function renderAbilityEntry(roll: DiceRollEntry): HTMLLIElement {
   title.append(time);
 
   const abilityRow = document.createElement('div'); abilityRow.className = 'dice-entry-ability-row';
-  const image = makeSheetPortrait(roll.abilityAssetId, roll.abilityName || 'Способность', 'dice-ability-image');
+  const image = makeSheetPortrait(roll.abilityAssetId, roll.abilityName || 'Способность', 'dice-ability-image', assetUrl);
   const abilityCopy = document.createElement('div'); abilityCopy.className = 'dice-entry-ability-copy';
   const abilityName = document.createElement('strong'); abilityName.className = 'dice-entry-ability-name';
   abilityName.textContent = roll.abilityName || 'Без названия';
@@ -1885,26 +1894,6 @@ function canPrepareSheetRoll(sheet: CharacterSheet): boolean {
   return identity.role === 'gm' ? true : sheet.assignedPlayerId === identity.participantId;
 }
 
-function sheetInitial(name: string): string {
-  return (name.trim()[0] || '?').toUpperCase();
-}
-
-function makeSheetPortrait(assetId: string | null, name: string, className: string): HTMLElement {
-  if (assetId) {
-    const image = document.createElement('img');
-    image.className = className;
-    image.src = assetUrl(assetId);
-    image.alt = `Портрет ${name}`;
-    image.loading = 'lazy';
-    return image;
-  }
-  const fallback = document.createElement('span');
-  fallback.className = `${className} sheet-portrait-fallback`;
-  fallback.textContent = sheetInitial(name);
-  fallback.setAttribute('aria-hidden', 'true');
-  return fallback;
-}
-
 function sheetAssignedLabel(sheet: CharacterSheet): string {
   return sheet.assignedPlayerId ? `Игрок: ${sheet.assignedPlayerName || 'неизвестен'}` : 'Не назначен';
 }
@@ -1941,7 +1930,7 @@ function makeCreateSheetButton(): HTMLButtonElement {
 function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'sheet-catalog-item';
-  const portrait = makeSheetPortrait(sheet.portraitAssetId, sheet.characterName || 'Без имени', 'sheet-catalog-portrait');
+  const portrait = makeSheetPortrait(sheet.portraitAssetId, sheet.characterName || 'Без имени', 'sheet-catalog-portrait', assetUrl);
   const copy = document.createElement('div');
   copy.className = 'sheet-catalog-copy';
   const owner = document.createElement('span');
@@ -2848,6 +2837,13 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Safe, non-revealing text for a server-initiated room closure. */
+function roomClosedMessage(reason: string): string {
+  if (reason === 'disabled') return 'Комната отключена ведущим.';
+  if (reason === 'archived') return 'Комната архивирована.';
+  return 'Комната больше недоступна.';
+}
+
 function closeWorkspace(message: string) {
   systemActivationKey = undefined;
   systemActivation = undefined;
@@ -2856,9 +2852,21 @@ function closeWorkspace(message: string) {
   stage?.destroy(); stage = undefined; boardLayer = undefined; interactionLayer = undefined; transformer = undefined; cropTransformer = undefined; markerTransformer = undefined;
   markerResizeMode = false; markerResizeOriginal = undefined;
   selectedObjectId = undefined; roomState = undefined; imageCache.clear(); renderedObjects.clear();
+  // Room-local state must not leak into the next room the user joins.
+  viewingBattle = false; cropMode = false; lastBoardScene = undefined;
+  selectedStickerId = undefined; selectedMarkerId = undefined; activeLayerId = undefined;
+  renderedStickers.clear(); renderedMarkers.clear();
+  notePlacementId = undefined; openNoteId = undefined; editingNoteId = undefined;
+  noteDialogMode = 'view'; notesPanelMode = 'board'; noteDropDepth = 0; pendingNoteUploads = 0;
+  editingAssetIds = []; selectedMarkerAssetId = undefined; pendingAssetDeleteId = undefined;
+  assetPickerMode = 'attachments'; selectedSheetPortraitAssetId = undefined; selectedAbilityAssetId = undefined;
+  selectedSheetItemAssetId = undefined; sheetAssetPickerRequest = undefined; sheetGeneration += 1;
+  pendingSheetRestoreId = undefined; knownDiceRollIds = undefined; unseenDiceRolls = 0;
+  camera = { x: 0, y: 0, scale: 1 }; hasRestoredCamera = false; panGesture = undefined; openMenuTrigger = undefined;
   closeSheetRollPanel();
   sheetPanel.hidden = true;
   openSheetId = undefined; editingAbilityId = undefined; pendingRollContext = undefined; openOwnSheetAfterCreate = false;
+  sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   uiPreferencesParticipantId = undefined;
   sheetsPanel.hidden = true;
   workspace.hidden = true; loginShell.hidden = false;

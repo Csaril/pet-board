@@ -1,4 +1,4 @@
-import { createInterface } from 'node:readline/promises';
+import { confirm } from './cli.js';
 import { loadConfig } from './config.js';
 import { createBackup, listBackups, resolveBackupDirectory, restoreBackup, verifyBackup } from './backup-lib.js';
 import { adminRoomDirectory, openCatalogForAdmin } from './room-admin.js';
@@ -50,12 +50,6 @@ function parse(args: string[]): Parsed {
   return { command, roomId, name, yes, acceptRoomMismatch };
 }
 
-async function confirm(prompt: string): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
-  const line = createInterface({ input: process.stdin, output: process.stdout });
-  try { return /^yes$/i.test((await line.question(`${prompt} Введите yes: `)).trim()); } finally { line.close(); }
-}
-
 const parsed = parse(process.argv.slice(2));
 const config = loadConfig();
 
@@ -69,7 +63,7 @@ try {
   try { room = catalog.getRoom(parsed.roomId); } finally { catalog.close(); }
   if (!room) throw new Error(`Комната ${parsed.roomId} не найдена в каталоге.`);
   const roomDir = adminRoomDirectory(config.dataDir, room.id);
-  const metadata = { roomId: room.id, systemId: room.systemId, systemVersion: room.systemVersion, schemaVersion: 1 };
+  const metadata = { roomId: room.id, systemId: room.systemId, systemVersion: room.systemVersion };
 
   if (parsed.command === 'create') {
     const backup = await createBackup(roomDir, room.name, 'backup', metadata);

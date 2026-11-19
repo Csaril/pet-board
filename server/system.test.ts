@@ -7,34 +7,13 @@ import Database from 'better-sqlite3';
 import WebSocket from 'ws';
 import type { DiceRollEntry } from '../src/shared/board.js';
 import { createBackup, restoreBackup } from './backup-lib.js';
-import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
 import { executeSheetCommand } from './sheets.js';
 import { RoomStore, type Identity } from './store.js';
+import { configFor, nextMessage } from './test-helpers.js';
 
 const gm: Identity = { participantId: 'gm-system', name: 'Keeper', role: 'gm' };
 const player: Identity = { participantId: 'player-system', name: 'Ari', role: 'player' };
-
-function configFor(dataDir: string): AppConfig {
-  return {
-    host: '127.0.0.1', port: 0, dataDir, roomName: 'Campaign', roomCode: 'room-code-with-enough-length',
-    gmPassword: 'gm-password-with-enough-length', sessionDays: 30, cookieSecure: false, maxUploadBytes: 1024,
-  };
-}
-
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean, label = 'WebSocket response'): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error(`${label} timeout`)); }, 3000);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout);
-      socket.off('message', listener);
-      resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
 
 function tableIds(database: Database.Database, table: string): string[] {
   return (database.prepare(`SELECT id FROM ${table} ORDER BY id`).all() as Array<{ id: string }>).map((row) => row.id);
@@ -245,7 +224,7 @@ test('a controlled version migration may drop the immutable trigger, ordinary wr
 
 test('HTTP and WebSocket allow one system commit and reject every later change', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-system-http-'));
-  const config = configFor(dataDir);
+  const config = configFor(dataDir, { maxUploadBytes: 1024 });
   const store = new RoomStore(dataDir, config.roomName);
   const app = await buildServer({ config, store, logger: false });
   const sockets: WebSocket[] = [];
@@ -343,7 +322,7 @@ test('HTTP and WebSocket allow one system commit and reject every later change',
 
 test('a Nechronica room hides foreign sheets and rejects PbtA mechanics while free rolls work', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-system-nechronica-'));
-  const config = configFor(dataDir);
+  const config = configFor(dataDir, { maxUploadBytes: 1024 });
   const store = new RoomStore(dataDir, config.roomName);
   store.initializeSystem('nechronica', '1.0.0');
   // A sheet left from the previous system remains stored but is isolated.

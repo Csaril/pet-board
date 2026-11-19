@@ -6,25 +6,11 @@ import { BoardCommandError, SYSTEM_MISMATCH } from './board.js';
 import type { RoomStore, Identity } from './store.js';
 import { loadSystemServer } from './system-registry.js';
 import type { SystemServerModule } from './system-contract.js';
+import { objectValue, owns, text } from './validation.js';
 
 type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
-const owns = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key);
 
 const ADVANCED_COMMAND = /^sheet:(?:fate|counter|ability|nechronica):/;
-
-function objectValue(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BoardCommandError(`${label} должен быть объектом.`);
-  return value as Record<string, unknown>;
-}
-
-function text(value: unknown, label: string, maxLength: number, allowEmpty = false): string {
-  if (typeof value !== 'string') throw new BoardCommandError(`${label}: ожидается текст.`);
-  const trimmed = value.trim();
-  if ((!allowEmpty && trimmed.length < 1) || trimmed.length > maxLength) {
-    throw new BoardCommandError(`${label}: допустимо ${allowEmpty ? 'до' : 'от 1 до'} ${maxLength} символов.`);
-  }
-  return trimmed;
-}
 
 function fontFamilyValue(value: unknown): BoardFontFamily {
   if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт. Доступны «Стандартный» и «Caveat».');

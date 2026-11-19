@@ -4,28 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
-import type { AppConfig } from './config.js';
 import { buildServer } from './index.js';
 import { RoomStore } from './store.js';
-
-function configFor(dataDir: string): AppConfig {
-  return {
-    host: '127.0.0.1', port: 0, dataDir, roomName: 'Campaign', roomCode: 'room-code-with-enough-length',
-    gmPassword: 'gm-password-with-enough-length', sessionDays: 30, cookieSecure: false, maxUploadBytes: 1024,
-  };
-}
-
-function nextMessage(socket: WebSocket, predicate: (message: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { socket.off('message', listener); reject(new Error('WebSocket response timeout')); }, 3000);
-    const listener = (raw: WebSocket.RawData) => {
-      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-      if (!predicate(message)) return;
-      clearTimeout(timeout); socket.off('message', listener); resolve(message);
-    };
-    socket.on('message', listener);
-  });
-}
+import { configFor, nextMessage } from './test-helpers.js';
 
 async function command(socket: WebSocket, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   const requestId = String(payload.requestId);
@@ -95,7 +76,7 @@ test('a legacy PbtA room with active battle data returns to the board without de
 
 test('PbtA rejects battle-scene commands over WebSocket and ignores spoofed capabilities', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-cap-ws-'));
-  const config = configFor(dataDir);
+  const config = configFor(dataDir, { maxUploadBytes: 1024 });
   const store = new RoomStore(dataDir, config.roomName);
   store.initializeSystem('pbta-2d6', '1.0.0');
   const app = await buildServer({ config, store, logger: false });

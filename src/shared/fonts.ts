@@ -22,7 +22,3 @@ export function cssFontFamily(font: BoardFontFamily | null | undefined): string 
 export function canvasFontFamily(font: BoardFontFamily | null | undefined): string {
   return font === 'caveat' ? CAVEAT_FONT_FAMILY : DEFAULT_FONT_FAMILY;
 }
-
-export function boardFontClass(font: BoardFontFamily | null | undefined): string {
-  return font === 'caveat' ? 'font-caveat' : '';
-}

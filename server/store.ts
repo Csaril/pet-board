@@ -991,10 +991,19 @@ export class RoomStore {
       return true;
     })();
   }
-  restoreAsset(asset: BoardAsset): void {
-    this.db.prepare(`INSERT INTO assets (id, sha256, mime_type, original_name, size, width, height, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(asset.id, asset.sha256, asset.mimeType, asset.originalName, asset.size, asset.width, asset.height, asset.createdAt);
+  getAssetUploaders(assetId: string): string[] {
+    return (this.db.prepare('SELECT participant_id FROM asset_uploaders WHERE asset_id = ? ORDER BY created_at ASC, participant_id ASC')
+      .all(assetId) as Array<{ participant_id: string }>).map((row) => row.participant_id);
+  }
+  restoreAsset(asset: BoardAsset, uploaderIds: readonly string[] = []): void {
+    this.db.transaction(() => {
+      this.db.prepare(`INSERT INTO assets (id, sha256, mime_type, original_name, size, width, height, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(asset.id, asset.sha256, asset.mimeType, asset.originalName, asset.size, asset.width, asset.height, asset.createdAt);
+      for (const participantId of uploaderIds) {
+        this.db.prepare('INSERT OR IGNORE INTO asset_uploaders (asset_id, participant_id) VALUES (?, ?)').run(asset.id, participantId);
+      }
+    })();
   }
   isAssetUsedByPublicObject(assetId: string, scene: BoardScene = this.activeScene): boolean {
     return Boolean(this.db.prepare(`

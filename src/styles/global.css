@@ -476,7 +476,6 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .sheet-ability-editor { display: grid; gap: 7px; margin-top: 9px; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-secondary); }
 .sheet-portrait-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .sheet-portrait-actions button { width: fit-content; height: 31px; margin: 0; padding: 0 10px; font-size: 11px; }
-.sheet-ability-apply-row { padding: 4px 0 2px; }
 .sheet-ability .sheet-ability-apply { width: fit-content; max-width: 100%; min-width: 0; height: 30px; margin: 0; padding: 0 12px; font-size: 11px; }
 .sheet-ability-header .sheet-ability-apply { flex: 0 0 auto; width: fit-content; max-width: 100%; min-width: 0; height: 27px; padding: 0 9px; font-size: 10px; }
 .dice-entry-ability-row { display: flex; align-items: center; gap: 8px; margin: 1px 0; }

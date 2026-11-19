@@ -1,5 +1,5 @@
-import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
+import { ask, confirm } from './cli.js';
 import { loadConfig } from './config.js';
 import { RoomAdminError, archiveRoom, createRoom, deleteRoom, initializeDefaultRoom, openCatalogForAdmin, setRoomStatus } from './room-admin.js';
 import { statusLabel } from './room-manager.js';
@@ -78,26 +78,10 @@ async function readSecret(label: string): Promise<string> {
   });
 }
 
-async function confirm(prompt: string): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
-  const line = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return /^yes$/i.test((await line.question(`${prompt} Введите yes: `)).trim());
-  } finally {
-    line.close();
-  }
-}
-
 /** Destructive action: the exact room id must be typed unless --yes is used. */
 async function confirmDeletion(roomId: string): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
-  const line = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    const answer = (await line.question(`Удалить комнату ${roomId} безвозвратно? Введите ID комнаты: `)).trim();
-    return answer === roomId;
-  } finally {
-    line.close();
-  }
+  const answer = await ask(`Удалить комнату ${roomId} безвозвратно? Введите ID комнаты: `);
+  return answer === roomId;
 }
 
 function printUsage(): void {

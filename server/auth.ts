@@ -1,8 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { AppConfig } from './config.js';
 import type { CatalogRoom } from './catalog.js';
-import type { RoomAccess } from './room-manager.js';
-import { SingleRoomAccess } from './room-manager.js';
+import { RoomConfigurationError, RoomUnavailableError, SingleRoomAccess, type RoomAccess, type RoomLease } from './room-manager.js';
 import type { Identity, Role, RoomStore } from './store.js';
 
 /** Legacy cookie used by the single-room test harness. */
@@ -10,10 +9,22 @@ export const SESSION_COOKIE = 'tb_session';
 /** Production cookies are scoped by room, so one browser can hold several rooms. */
 export const SESSION_COOKIE_PREFIX = 'tb_session_';
 
-function constantTimeEqual(actual: string, expected: string): boolean {
-  const left = Buffer.from(actual);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
+/** Known room-state failures that must not surface as a generic 500. */
+export class RoomAuthenticationError extends Error {
+  constructor(readonly statusCode: 404 | 409, message: string) {
+    super(message);
+    this.name = 'RoomAuthenticationError';
+  }
+}
+
+function acquireRoom(access: RoomAccess, roomId: string): RoomLease {
+  try {
+    return access.acquire(roomId);
+  } catch (error) {
+    if (error instanceof RoomUnavailableError) throw new RoomAuthenticationError(404, 'Комната больше недоступна.');
+    if (error instanceof RoomConfigurationError) throw new RoomAuthenticationError(409, 'Комната настроена некорректно. Обратитесь к ведущему.');
+    throw error;
+  }
 }
 
 export function sessionCookieName(roomId: string, legacy = false): string {
@@ -51,7 +62,7 @@ export function authenticateRoom(
     if (typeof body.gmPassword !== 'string' || !access.verifyGmPassword(room.id, body.gmPassword)) return undefined;
   }
 
-  const lease = access.acquire(room.id);
+  const lease = acquireRoom(access, room.id);
   try {
     const token = randomBytes(32).toString('base64url');
     const sessionId = sessionDigest(token);
@@ -76,8 +87,4 @@ export function authenticate(
 
 export function sessionDigest(sessionId: string): string {
   return createHash('sha256').update(sessionId).digest('hex');
-}
-
-export function safeEqual(actual: string, expected: string): boolean {
-  return constantTimeEqual(actual, expected);
 }
