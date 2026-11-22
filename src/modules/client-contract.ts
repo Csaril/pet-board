@@ -48,7 +48,8 @@ export interface SheetAssetPickerRequest {
 }
 
 export interface SystemClientServices {
-  command(type: string, data?: Record<string, unknown>): Promise<void>;
+  /** Resolves true only when the server acknowledged the command. */
+  command(type: string, data?: Record<string, unknown>): Promise<boolean>;
   message(text: string, error?: boolean): void;
   getState(): SystemRoomView;
   getIdentity(): SystemIdentity;

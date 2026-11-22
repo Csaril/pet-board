@@ -72,7 +72,7 @@ function stickerFontSize(value: unknown): number {
   return value as number;
 }
 function stickerFontFamily(value: unknown): BoardFontFamily {
-  if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт стикера. Доступны «Стандартный» и «Caveat».');
+  if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт стикера. Доступны «Стандартный», «Caveat» и «Amatic SC».');
   return value;
 }
 function crop(value: unknown): CropRect | null {

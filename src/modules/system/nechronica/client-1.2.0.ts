@@ -1,8 +1,14 @@
-import type { CharacterSheet } from '../../../shared/board.js';
+import type { BoardFontFamily, CharacterSheet } from '../../../shared/board.js';
+import { BOARD_FONT_OPTIONS, isBoardFontFamily } from '../../../shared/fonts.js';
 import type { SystemClientContext, SystemClientModule, SystemSheetRenderOptions } from '../../client-contract.js';
 import { makeRowButton, makeSheetPortrait, makeStepper, sheetSection } from '../../../client/sheet-dom.js';
 import {
   isBrokenHeart,
+  NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
+  NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
+  NECHRONICA_DEFAULT_BODY_NAME_FONT,
+  NECHRONICA_DEFAULT_FETTER_NAME_FONT,
+  NECHRONICA_DEFAULT_MEMORY_FONT,
   NechronicaSheetSchemaError,
   parseNechronicaSheetData,
   type NechronicaAbility,
@@ -60,6 +66,20 @@ function textArea(value: string, maxLength: number, rows: number, onInput: (valu
   return area;
 }
 
+function fontSelect(value: string | undefined, fallback: BoardFontFamily, onChange: (value: BoardFontFamily) => void): HTMLSelectElement {
+  const select = el('select');
+  for (const font of BOARD_FONT_OPTIONS) {
+    const option = el('option', '', font.label);
+    option.value = font.value;
+    select.append(option);
+  }
+  select.value = isBoardFontFamily(value) ? value : fallback;
+  select.addEventListener('change', () => {
+    if (isBoardFontFamily(select.value)) onChange(select.value);
+  });
+  return select;
+}
+
 /**
  * Full Nechronica 1.1.0 sheet.
  *
@@ -77,6 +97,10 @@ export function createClientModule(): SystemClientModule {
   let activeTab: Tab = 'Способности';
   let editor: EditorState | undefined;
   const expandedEffects = new Set<string>();
+  let randomMemoryLoading = false;
+  let awaitingRandomMemory = false;
+  let highlightedMemoryId: string | undefined;
+  let previousMemoryIds: Set<string> | undefined;
 
   const services = () => context!.services;
 
@@ -95,11 +119,12 @@ export function createClientModule(): SystemClientModule {
     rerender();
   }
 
-  function effectCell(text: string, key: string): HTMLElement {
+  function effectCell(text: string, key: string, font?: BoardFontFamily): HTMLElement {
     const wrap = el('div', 'nechronica-effect');
     const long = text.length > 140 || text.includes('\n');
     if (expandedEffects.has(key)) wrap.classList.add('is-expanded');
     const body = el('div', 'nechronica-effect-text nechronica-longtext', text || '—');
+    if (font) services().applyFont(body, font);
     wrap.append(body);
     if (long) {
       const toggle = el('button', 'nechronica-effect-toggle', expandedEffects.has(key) ? 'Свернуть' : 'Развернуть');
@@ -124,25 +149,39 @@ export function createClientModule(): SystemClientModule {
       const ability = item as NechronicaAbility;
       editor = {
         collection, zone, id: ability.id, assetId: ability.imageAssetId,
-        values: { name: ability.name, source: ability.source, type: ability.type, timing: ability.timing, cost: ability.cost, range: ability.range, effect: ability.effect },
+        values: {
+          name: ability.name, source: ability.source, type: ability.type, timing: ability.timing,
+          cost: ability.cost, range: ability.range, effect: ability.effect,
+          nameFontFamily: ability.nameFontFamily ?? NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
+          effectFontFamily: ability.effectFontFamily ?? NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
+        },
       };
     } else if (collection === 'body') {
       const part = item as NechronicaBodyPart;
       editor = {
         collection, zone, id: part.id, assetId: part.imageAssetId,
-        values: { name: part.name, timing: part.timing, cost: part.cost, range: part.range, effect: part.effect },
+        values: {
+          name: part.name, timing: part.timing, cost: part.cost, range: part.range, effect: part.effect,
+          nameFontFamily: part.nameFontFamily ?? NECHRONICA_DEFAULT_BODY_NAME_FONT,
+        },
       };
     } else if (collection === 'fetters') {
       const fetter = item as NechronicaFetter;
       editor = {
         collection, zone, id: fetter.id, assetId: fetter.imageAssetId,
-        values: { target: fetter.target, fetter: fetter.fetter, madness: fetter.madness, description: fetter.description },
+        values: {
+          target: fetter.target, fetter: fetter.fetter, madness: fetter.madness, description: fetter.description,
+          nameFontFamily: fetter.nameFontFamily ?? NECHRONICA_DEFAULT_FETTER_NAME_FONT,
+        },
       };
     } else {
       const memory = item as NechronicaMemory;
       editor = {
         collection, zone, id: memory.id, assetId: memory.imageAssetId,
-        values: { name: memory.name, number: String(memory.number), content: memory.content },
+        values: {
+          name: memory.name, number: String(memory.number), content: memory.content,
+          fontFamily: memory.fontFamily ?? NECHRONICA_DEFAULT_MEMORY_FONT,
+        },
       };
     }
     rerender();
@@ -173,6 +212,8 @@ export function createClientModule(): SystemClientModule {
         cost: state.values.cost ?? '',
         range: state.values.range ?? '',
         effect: state.values.effect ?? '',
+        nameFontFamily: isBoardFontFamily(state.values.nameFontFamily) ? state.values.nameFontFamily : NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
+        effectFontFamily: isBoardFontFamily(state.values.effectFontFamily) ? state.values.effectFontFamily : NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
       };
       if (state.id) send('sheet:nechronica:update', { collection: 'abilities', id: state.id, changes: item });
       else send('sheet:nechronica:create', { collection: 'abilities', item });
@@ -184,6 +225,7 @@ export function createClientModule(): SystemClientModule {
         cost: state.values.cost ?? '',
         range: state.values.range ?? '',
         effect: state.values.effect ?? '',
+        nameFontFamily: isBoardFontFamily(state.values.nameFontFamily) ? state.values.nameFontFamily : NECHRONICA_DEFAULT_BODY_NAME_FONT,
       };
       if (state.id) send('sheet:nechronica:update', { collection: 'body', zone: state.zone, id: state.id, changes: item });
       else send('sheet:nechronica:create', { collection: 'body', zone: state.zone, item });
@@ -194,6 +236,7 @@ export function createClientModule(): SystemClientModule {
         fetter: state.values.fetter ?? '',
         madness: state.values.madness ?? '',
         description: state.values.description ?? '',
+        nameFontFamily: isBoardFontFamily(state.values.nameFontFamily) ? state.values.nameFontFamily : NECHRONICA_DEFAULT_FETTER_NAME_FONT,
       };
       if (state.id) send('sheet:nechronica:update', { collection: 'fetters', id: state.id, changes: item });
       else send('sheet:nechronica:create', { collection: 'fetters', item });
@@ -203,6 +246,7 @@ export function createClientModule(): SystemClientModule {
         name: state.values.name ?? '',
         number: Number(state.values.number || 0),
         content: state.values.content ?? '',
+        fontFamily: isBoardFontFamily(state.values.fontFamily) ? state.values.fontFamily : NECHRONICA_DEFAULT_MEMORY_FONT,
       };
       if (state.id) send('sheet:nechronica:update', { collection: 'memories', id: state.id, changes: item });
       else send('sheet:nechronica:create', { collection: 'memories', item });
@@ -247,6 +291,8 @@ export function createClientModule(): SystemClientModule {
         labeled('Цена', textInput(values.cost ?? '', 80, (value) => { values.cost = value; })),
         labeled('Дистанция', textInput(values.range ?? '', 80, (value) => { values.range = value; })),
         labeled('Эффект', textArea(values.effect ?? '', 8000, 5, (value) => { values.effect = value; })),
+        labeled('Шрифт названия', fontSelect(values.nameFontFamily, NECHRONICA_DEFAULT_ABILITY_NAME_FONT, (value) => { values.nameFontFamily = value; })),
+        labeled('Шрифт эффекта', fontSelect(values.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT, (value) => { values.effectFontFamily = value; })),
       );
     } else if (editor.collection === 'body') {
       fields.append(
@@ -255,6 +301,7 @@ export function createClientModule(): SystemClientModule {
         labeled('Цена', textInput(values.cost ?? '', 80, (value) => { values.cost = value; })),
         labeled('Дистанция', textInput(values.range ?? '', 80, (value) => { values.range = value; })),
         labeled('Эффект', textArea(values.effect ?? '', 8000, 5, (value) => { values.effect = value; })),
+        labeled('Шрифт названия', fontSelect(values.nameFontFamily, NECHRONICA_DEFAULT_BODY_NAME_FONT, (value) => { values.nameFontFamily = value; })),
       );
     } else if (editor.collection === 'fetters') {
       fields.append(
@@ -262,12 +309,14 @@ export function createClientModule(): SystemClientModule {
         labeled('Уза', textInput(values.fetter ?? '', 120, (value) => { values.fetter = value; })),
         labeled('Безумие', textInput(values.madness ?? '', 120, (value) => { values.madness = value; })),
         labeled('Описание', textArea(values.description ?? '', 8000, 5, (value) => { values.description = value; })),
+        labeled('Шрифт названия', fontSelect(values.nameFontFamily, NECHRONICA_DEFAULT_FETTER_NAME_FONT, (value) => { values.nameFontFamily = value; })),
       );
     } else {
       fields.append(
         labeled('Название', textInput(values.name ?? '', 120, (value) => { values.name = value; })),
         labeled('Номер', textInput(values.number ?? '0', 12, (value) => { values.number = value.replace(/[^0-9]/g, ''); })),
         labeled('Описание', textArea(values.content ?? '', 8000, 5, (value) => { values.content = value; })),
+        labeled('Шрифт текста', fontSelect(values.fontFamily, NECHRONICA_DEFAULT_MEMORY_FONT, (value) => { values.fontFamily = value; })),
       );
     }
     section.append(fields);
@@ -468,7 +517,9 @@ export function createClientModule(): SystemClientModule {
       const row = el('tr', ability.used ? 'is-used' : undefined);
       row.append(imageCell(ability.imageAssetId));
       const nameCell = el('td', 'nechronica-name-cell');
-      nameCell.append(referenceButton(ability.name, 'ability', ability.id));
+      const nameButton = referenceButton(ability.name, 'ability', ability.id);
+      services().applyFont(nameButton, ability.nameFontFamily);
+      nameCell.append(nameButton);
       row.append(nameCell);
       row.append(el('td', '', ability.source || '—'));
       row.append(el('td', '', ability.type || '—'));
@@ -476,7 +527,7 @@ export function createClientModule(): SystemClientModule {
       row.append(el('td', '', ability.cost || '—'));
       row.append(el('td', '', ability.range || '—'));
       const effect = el('td', 'nechronica-effect-cell');
-      effect.append(effectCell(ability.effect, itemKey('abilities', ability.id)));
+      effect.append(effectCell(ability.effect, itemKey('abilities', ability.id), ability.effectFontFamily));
       row.append(effect);
       const used = el('td', 'nechronica-check-cell');
       used.append(usedCheckbox(ability.used, `Used: ${ability.name}`, (checked) => send('sheet:nechronica:used', { collection: 'abilities', id: ability.id, used: checked })));
@@ -512,7 +563,9 @@ export function createClientModule(): SystemClientModule {
           const row = el('tr', rowClass || undefined);
           row.append(imageCell(part.imageAssetId));
           const nameCell = el('td', 'nechronica-name-cell');
-          nameCell.append(referenceButton(part.name, 'body', part.id, zone));
+          const nameButton = referenceButton(part.name, 'body', part.id, zone);
+          services().applyFont(nameButton, part.nameFontFamily);
+          nameCell.append(nameButton);
           row.append(nameCell);
           row.append(el('td', '', part.timing || '—'));
           row.append(el('td', '', part.cost || '—'));
@@ -553,7 +606,9 @@ export function createClientModule(): SystemClientModule {
       const row = el('tr', broken ? 'is-broken-heart' : undefined);
       row.append(imageCell(fetter.imageAssetId));
       const nameCell = el('td', 'nechronica-name-cell');
-      nameCell.append(referenceButton(fetter.target || fetter.fetter, 'fetter', fetter.id));
+      const nameButton = referenceButton(fetter.target || fetter.fetter, 'fetter', fetter.id);
+      services().applyFont(nameButton, fetter.nameFontFamily);
+      nameCell.append(nameButton);
       row.append(nameCell);
       row.append(el('td', '', fetter.fetter || '—'));
       row.append(el('td', '', fetter.madness || '—'));
@@ -606,6 +661,9 @@ export function createClientModule(): SystemClientModule {
         labeled('Улучшения', textInput(values.enhancements, 12, (value) => update('enhancements', value.replace(/[^0-9]/g, '')))),
         labeled('Заметки персонажа', textArea(values.notes, 20000, 6, (value) => update('notes', value))),
       );
+      for (const label of fields.querySelectorAll<HTMLElement>('.nechronica-field-label')) {
+        services().applyFont(label, 'amatic');
+      }
       const save = el('button', '', 'Сохранить');
       save.type = 'button';
       save.addEventListener('click', () => send('sheet:nechronica:info', {
@@ -637,34 +695,91 @@ export function createClientModule(): SystemClientModule {
       ['Заметки персонажа', data.info.notes || '—'],
     ];
     for (const [labelText, value] of rows) {
-      list.append(el('dt', '', labelText), el('dd', '', value));
+      const label = el('dt', '', labelText);
+      const description = el('dd', '', value);
+      services().applyFont(label, 'amatic');
+      if (labelText === 'Заметки персонажа') {
+        // Long free-form notes stay in the interface font for readability.
+        description.classList.add('nechronica-info-notes');
+      } else {
+        services().applyFont(description, 'amatic');
+      }
+      list.append(label, description);
     }
     section.append(list);
     return section;
   }
 
+  async function requestRandomMemory(): Promise<void> {
+    if (randomMemoryLoading || !currentSheet) return;
+    randomMemoryLoading = true;
+    awaitingRandomMemory = true;
+    highlightedMemoryId = undefined;
+    rerender();
+    try {
+      const ok = await services().command('sheet:nechronica:random-memory', { sheetId: currentSheet.id });
+      if (!ok) awaitingRandomMemory = false;
+    } catch (error) {
+      awaitingRandomMemory = false;
+      services().message(error instanceof Error ? error.message : 'Не удалось получить фрагмент воспоминания.', true);
+    } finally {
+      randomMemoryLoading = false;
+      rerender();
+    }
+  }
+
   function renderMemories(data: NechronicaSheetData, options: SystemSheetRenderOptions): HTMLElement {
     const section = sheetSection('Память', 'nechronica-memories');
-    section.append(toolbar(options.editing ? 'Добавить воспоминание' : undefined, () => openEditor('memories')));
+    const randomActions: HTMLElement[] = [];
+    if (options.canEdit) {
+      const randomButton = el('button', 'secondary', randomMemoryLoading ? 'Получаем фрагмент…' : 'Случайный фрагмент');
+      randomButton.type = 'button';
+      randomButton.disabled = randomMemoryLoading;
+      randomButton.addEventListener('click', () => void requestRandomMemory());
+      randomActions.push(randomButton);
+    }
+    section.append(toolbar(options.editing ? 'Добавить воспоминание' : undefined, () => openEditor('memories'), randomActions));
     const editorNode = renderEditor();
     if (editorNode && editor?.collection === 'memories') section.append(editorNode);
+    const currentIds = new Set(data.memories.map((memory) => memory.id));
+    const previous = previousMemoryIds;
+    let newMemoryId = highlightedMemoryId;
+    let scrollMemoryId: string | undefined;
+    if (awaitingRandomMemory && previous) {
+      const detected = data.memories.find((memory) => !previous.has(memory.id))?.id;
+      if (detected) {
+        highlightedMemoryId = detected;
+        newMemoryId = detected;
+        scrollMemoryId = detected;
+        awaitingRandomMemory = false;
+      }
+    }
+    previousMemoryIds = currentIds;
     if (!data.memories.length) {
       section.append(el('p', 'panel-note', 'Воспоминаний пока нет.'));
       return section;
     }
     const list = el('div', 'nechronica-memory-list');
     data.memories.forEach((memory, index) => {
-      const item = el('div', 'nechronica-memory');
+      const item = el('div', 'nechronica-memory has-image');
+      item.dataset.memoryId = memory.id;
+      if (memory.id === newMemoryId) item.classList.add('is-new');
       const image = el('div', 'nechronica-memory-image');
       image.append(makeSheetPortrait(memory.imageAssetId, memory.name || 'Воспоминание', 'nechronica-memory-thumb', services().assetUrl));
       const name = el('div', 'nechronica-memory-name', memory.name || '—');
+      services().applyFont(name, memory.fontFamily);
       const number = el('span', 'nechronica-memory-number', String(memory.number));
       const text = el('div', 'nechronica-memory-text');
-      text.append(effectCell(memory.content, itemKey('memories', memory.id)));
+      text.append(effectCell(memory.content, itemKey('memories', memory.id), memory.fontFamily));
       item.append(image, name, number, text, rowActions('memories', undefined, memory.id, index, data.memories.length, memory));
       list.append(item);
     });
     section.append(list);
+    if (scrollMemoryId) {
+      requestAnimationFrame(() => {
+        list.querySelector<HTMLElement>('.nechronica-memory.is-new')?.scrollIntoView({ block: 'nearest' });
+      });
+    }
     return section;
   }
 
@@ -764,6 +879,10 @@ export function createClientModule(): SystemClientModule {
       if (currentSheet?.id !== sheet.id) {
         editor = undefined;
         expandedEffects.clear();
+        randomMemoryLoading = false;
+        awaitingRandomMemory = false;
+        highlightedMemoryId = undefined;
+        previousMemoryIds = undefined;
       }
       currentSheet = sheet;
       currentOptions = options;

@@ -1,6 +1,6 @@
 export type LayerAudience = 'gm-only' | 'all-players';
 export type BoardBackground = 'black' | 'gray';
-export type BoardFontFamily = 'default' | 'caveat';
+export type BoardFontFamily = 'default' | 'caveat' | 'amatic';
 export type BoardScene = 'board' | 'battle';
 
 export interface BoardLayer {
@@ -86,6 +86,7 @@ export interface NoteMarker {
   orderIndex: number;
   type: 'text' | 'image';
   text: string;
+  fontFamily: BoardFontFamily;
   assetId?: string;
   assetWidth?: number;
   assetHeight?: number;

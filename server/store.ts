@@ -61,7 +61,7 @@ type ObjectRow = {
 type AssetRow = { id: string; sha256: string; mime_type: BoardAsset['mimeType']; original_name: string; size: number; width: number; height: number; created_at: string };
 type StickerRow = { id: string; creator_id: string; layer_id: string; text: string; x: number; y: number; width: number; height: number; bg_color: StickerBackground; text_color: StickerTextColor; font_size: number; font_family: BoardFontFamily; order_index: number };
 type NoteRow = { id: string; title: string; body: string; access: NoteAccess; selected_participant_ids: string; created_by: string; created_at: string; updated_at: string; note_type: NoteType; owner_id: string | null; owner_name: string | null; marker_id?: string; marker_type: 'text' | 'image'; marker_text: string | null; marker_asset_id: string | null; font_family: BoardFontFamily };
-type NoteMarkerRow = { id: string; note_id: string; layer_id: string; x: number; y: number; width: number | null; height: number | null; order_index: number; title: string; marker_type: 'text' | 'image'; marker_text: string | null; marker_asset_id: string | null; asset_width: number | null; asset_height: number | null };
+type NoteMarkerRow = { id: string; note_id: string; layer_id: string; x: number; y: number; width: number | null; height: number | null; order_index: number; title: string; marker_type: 'text' | 'image'; marker_text: string | null; marker_asset_id: string | null; font_family: BoardFontFamily; asset_width: number | null; asset_height: number | null };
 type SheetRow = {
   id: string; creator_id: string; creator_name: string; assigned_player_id: string | null; assigned_player_name: string | null;
   system_id: string; system_version: string; schema_version: number;
@@ -152,7 +152,7 @@ function toNoteMarker(row: NoteMarkerRow): NoteMarker {
   return {
     id: row.id, noteId: row.note_id, layerId: row.layer_id, x: row.x, y: row.y,
     width: row.width ?? fallback.width, height: row.height ?? fallback.height,
-    orderIndex: row.order_index, type: row.marker_type, text,
+    orderIndex: row.order_index, type: row.marker_type, text, fontFamily: safeFont(row.font_family),
     ...(row.marker_asset_id ? { assetId: row.marker_asset_id, assetWidth: row.asset_width || 1, assetHeight: row.asset_height || 1 } : {}),
   };
 }
@@ -291,7 +291,7 @@ export class RoomStore {
         marker_type TEXT NOT NULL DEFAULT 'text' CHECK (marker_type IN ('text', 'image')),
         marker_text TEXT,
         marker_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT,
-        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat')),
+        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat')),
         created_by TEXT NOT NULL,
         note_type TEXT NOT NULL DEFAULT 'board' CHECK (note_type IN ('board', 'personal')),
         owner_id TEXT,
@@ -329,7 +329,7 @@ export class RoomStore {
         bg_color TEXT NOT NULL CHECK (bg_color IN ('butter', 'rose', 'sky', 'sage')),
         text_color TEXT NOT NULL CHECK (text_color IN ('black', 'white')),
         font_size INTEGER NOT NULL,
-        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat')),
+        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat')),
         order_index INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS stickers_layer_order ON stickers(layer_id, order_index);
@@ -354,7 +354,7 @@ export class RoomStore {
         characteristics_json TEXT NOT NULL,
         fate INTEGER NOT NULL DEFAULT 0,
         system_data_json TEXT,
-        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat')),
+        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
@@ -379,7 +379,7 @@ export class RoomStore {
         checkbox_enabled INTEGER NOT NULL DEFAULT 0 CHECK (checkbox_enabled IN (0, 1)),
         checkbox_label TEXT NOT NULL DEFAULT '',
         checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1)),
-        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat')),
+        font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat')),
         order_index INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS character_abilities_sheet_order ON character_abilities(sheet_id, order_index);
@@ -437,7 +437,7 @@ export class RoomStore {
           text TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
           bg_color TEXT NOT NULL CHECK (bg_color IN ('butter', 'rose', 'sky', 'sage')),
           text_color TEXT NOT NULL CHECK (text_color IN ('black', 'white')), font_size INTEGER NOT NULL,
-          font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat')), order_index INTEGER NOT NULL
+          font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat')), order_index INTEGER NOT NULL
         )`);
         this.db.exec(`INSERT INTO stickers (id, creator_id, layer_id, text, x, y, width, height, bg_color, text_color, font_size, font_family, order_index)
           SELECT id, creator_id, layer_id, text, x, y, width, height, bg_color, CASE text_color WHEN 'plum' THEN 'white' ELSE 'black' END, font_size, 'default', order_index FROM stickers_legacy_colors`);
@@ -477,18 +477,18 @@ export class RoomStore {
     if (!noteColumns.some((column) => column.name === 'marker_type')) this.db.exec("ALTER TABLE notes ADD COLUMN marker_type TEXT NOT NULL DEFAULT 'text' CHECK (marker_type IN ('text', 'image'))");
     if (!noteColumns.some((column) => column.name === 'marker_text')) this.db.exec('ALTER TABLE notes ADD COLUMN marker_text TEXT');
     if (!noteColumns.some((column) => column.name === 'marker_asset_id')) this.db.exec('ALTER TABLE notes ADD COLUMN marker_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT');
-    if (!noteColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE notes ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat'))");
+    if (!noteColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE notes ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     if (!noteColumns.some((column) => column.name === 'note_type')) this.db.exec("ALTER TABLE notes ADD COLUMN note_type TEXT NOT NULL DEFAULT 'board' CHECK (note_type IN ('board', 'personal'))");
     if (!noteColumns.some((column) => column.name === 'owner_id')) this.db.exec('ALTER TABLE notes ADD COLUMN owner_id TEXT');
     if (!noteColumns.some((column) => column.name === 'owner_name')) this.db.exec('ALTER TABLE notes ADD COLUMN owner_name TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS notes_type_owner ON notes(note_type, owner_id)');
     const stickerColumns = this.db.pragma('table_info(stickers)') as Array<{ name: string }>;
-    if (!stickerColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE stickers ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat'))");
+    if (!stickerColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE stickers ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     const characterSheetColumns = this.db.pragma('table_info(character_sheets)') as Array<{ name: string }>;
-    if (!characterSheetColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_sheets ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat'))");
+    if (!characterSheetColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_sheets ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     if (!characterSheetColumns.some((column) => column.name === 'system_data_json')) this.db.exec('ALTER TABLE character_sheets ADD COLUMN system_data_json TEXT');
     const abilityColumns = this.db.pragma('table_info(character_abilities)') as Array<{ name: string }>;
-    if (!abilityColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_abilities ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'caveat'))");
+    if (!abilityColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_abilities ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     const markerColumns = this.db.pragma('table_info(note_markers)') as Array<{ name: string }>;
     if (!markerColumns.some((column) => column.name === 'width')) this.db.exec('ALTER TABLE note_markers ADD COLUMN width REAL');
     if (!markerColumns.some((column) => column.name === 'height')) this.db.exec('ALTER TABLE note_markers ADD COLUMN height REAL');
@@ -585,6 +585,7 @@ export class RoomStore {
       }
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS dice_rolls_system ON dice_rolls(system_id, system_version)');
+    this.migrateFontFamilyConstraints();
     this.db.prepare('INSERT OR IGNORE INTO room (id, name) VALUES (1, ?)').run(roomName);
     this.migrateRoomSystem();
     this.createRoomSystemTriggers();
@@ -593,6 +594,53 @@ export class RoomStore {
       const layerCount = (this.db.prepare('SELECT COUNT(*) AS count FROM board_layers WHERE scene = ?').get(scene) as { count: number }).count;
       if (layerCount === 0) this.createLayer(scene === 'board' ? 'Основной слой' : 'Боевая карта', 'all-players', scene);
     }
+  }
+
+  /**
+   * SQLite cannot widen a CHECK constraint in place, so databases created
+   * before Amatic SC existed need the four font-bearing tables rebuilt once.
+   * Rows and unknown columns are copied verbatim; indexes and triggers are
+   * recreated afterwards. Fresh databases already use the wider constraint.
+   */
+  private migrateFontFamilyConstraints(): void {
+    const tables = ['notes', 'stickers', 'character_sheets', 'character_abilities'] as const;
+    const outdated = tables.filter((table) => {
+      const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string } | undefined;
+      return row !== undefined && !row.sql.includes("'amatic'");
+    });
+    if (outdated.length === 0) return;
+    this.db.pragma('foreign_keys = OFF');
+    try {
+      this.db.transaction(() => {
+        for (const table of outdated) this.rebuildFontFamilyTable(table);
+      })();
+    } finally {
+      this.db.pragma('foreign_keys = ON');
+    }
+    const violations = this.db.pragma('foreign_key_check') as unknown[];
+    if (violations.length > 0) throw new Error('Не удалось проверить целостность данных после обновления шрифтов.');
+  }
+
+  private rebuildFontFamilyTable(table: string): void {
+    const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string } | undefined;
+    if (!row) return;
+    const createSql = row.sql.replace(
+      /(font_family[^,]*?IN\s*\()([^)]*)(\))/i,
+      (_match, head: string, values: string, tail: string) => values.includes("'amatic'") ? `${head}${values}${tail}` : `${head}${values}, 'amatic'${tail}`,
+    );
+    if (createSql === row.sql) return;
+    const newTable = `${table}_font_new`;
+    const newSql = createSql.replace(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+/i, `CREATE TABLE ${newTable}`);
+    const indexes = (this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(table) as Array<{ sql: string }>).map((entry) => entry.sql);
+    const triggers = (this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? AND sql IS NOT NULL").all(table) as Array<{ sql: string }>).map((entry) => entry.sql);
+    const columns = (this.db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((column) => column.name);
+    const columnList = columns.join(', ');
+    this.db.exec(`DROP TABLE IF EXISTS ${newTable}`);
+    this.db.exec(newSql);
+    this.db.exec(`INSERT INTO ${newTable} (${columnList}) SELECT ${columnList} FROM ${table}`);
+    this.db.exec(`DROP TABLE ${table}`);
+    this.db.exec(`ALTER TABLE ${newTable} RENAME TO ${table}`);
+    for (const sql of [...indexes, ...triggers]) this.db.exec(sql);
   }
 
   get roomName(): string {
@@ -1173,11 +1221,11 @@ export class RoomStore {
     return [...noteIds, ...markerNoteIds].some(({ note_id }) => this.canReadNote(note_id, identity));
   }
   getNoteMarker(id: string): NoteMarker | undefined {
-    const row = this.db.prepare(`SELECT marker.*, note.title, note.marker_type, note.marker_text, note.marker_asset_id, asset.width AS asset_width, asset.height AS asset_height FROM note_markers AS marker JOIN notes AS note ON note.id = marker.note_id LEFT JOIN assets AS asset ON asset.id = note.marker_asset_id WHERE marker.id = ?`).get(id) as NoteMarkerRow | undefined;
+    const row = this.db.prepare(`SELECT marker.*, note.title, note.marker_type, note.marker_text, note.marker_asset_id, note.font_family, asset.width AS asset_width, asset.height AS asset_height FROM note_markers AS marker JOIN notes AS note ON note.id = marker.note_id LEFT JOIN assets AS asset ON asset.id = note.marker_asset_id WHERE marker.id = ?`).get(id) as NoteMarkerRow | undefined;
     return row ? toNoteMarker(row) : undefined;
   }
   getNoteMarkers(scene: BoardScene = 'board'): NoteMarker[] {
-    return (this.db.prepare(`SELECT marker.*, note.title, note.marker_type, note.marker_text, note.marker_asset_id, asset.width AS asset_width, asset.height AS asset_height
+    return (this.db.prepare(`SELECT marker.*, note.title, note.marker_type, note.marker_text, note.marker_asset_id, note.font_family, asset.width AS asset_width, asset.height AS asset_height
       FROM note_markers AS marker
       JOIN notes AS note ON note.id = marker.note_id
       JOIN board_layers AS layer ON layer.id = marker.layer_id

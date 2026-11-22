@@ -272,6 +272,7 @@ function sceneView(): BoardSceneSnapshot | undefined {
 
 function applyBoardFont(element: HTMLElement, font: BoardFontFamily | null | undefined): void {
   element.classList.toggle('font-caveat', font === 'caveat');
+  element.classList.toggle('font-amatic', font === 'amatic');
   element.style.fontFamily = cssFontFamily(font);
 }
 
@@ -300,13 +301,31 @@ function setupTheme(participantId: string): void {
   applyThemePreference(readThemePreference(participantId));
 }
 
+/**
+ * The Nechronica palette is a room-level theme: it is scoped to the active
+ * system, not to a sheet panel, so the top bar, menus and dialogs match too.
+ * PbtA and rooms without a fixed system keep the default application palette.
+ */
+function applySystemTheme(): void {
+  const system = roomState?.system;
+  const nechronica = Boolean(system?.fixed && system.id === 'nechronica' && system.version);
+  document.documentElement.classList.toggle('nechronica-theme', nechronica);
+}
+
 async function loadBoardFonts(): Promise<void> {
   try {
-    await document.fonts.load('16px Caveat');
+    await Promise.allSettled([
+      document.fonts.load('16px Caveat'),
+      document.fonts.load('16px "Amatic SC"'),
+      document.fonts.load('700 16px "Amatic SC"'),
+    ]);
     await document.fonts.ready;
   } catch { /* The standard font remains available if loading fails. */ }
   boardFontsLoaded = true;
   if (roomState) drawObjects();
+  // HTML parts of the sheet are already in the DOM; re-render so they pick up
+  // the newly loaded face instead of waiting for a page reload.
+  if (openSheetId) renderSheetPanel();
 }
 
 function positionMenu(trigger: HTMLButtonElement, menu: HTMLElement): void {
@@ -523,9 +542,9 @@ function withCommandScene(type: string, data: Record<string, unknown>): Record<s
   return { ...data, scene };
 }
 
-async function runCommand(type: string, data: Record<string, unknown> = {}) {
-  try { await sendCommand(type, data); }
-  catch (error) { showCanvasMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true); }
+async function runCommand(type: string, data: Record<string, unknown> = {}): Promise<boolean> {
+  try { await sendCommand(type, data); return true; }
+  catch (error) { showCanvasMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true); return false; }
 }
 
 /** Compact runtime view of the room system; implementations never read globals. */
@@ -1010,7 +1029,7 @@ function drawObjects() {
         group.add(new Konva.Image({ x: 2, y: 2, width: Math.max(1, markerWidth - 4), height: Math.max(1, markerHeight - 4), image, listening: false }));
       } else {
         group.add(new Konva.Rect({ width: markerWidth, height: markerHeight, fill: '#fffdf4', stroke: '#52645a', strokeWidth: 1.5, cornerRadius: 5, shadowColor: '#17231a', shadowBlur: 4, shadowOpacity: .15, shadowOffsetY: 2 }));
-        group.add(new Konva.Text({ x: 8, y: 0, width: Math.max(1, markerWidth - 16), height: markerHeight, text: marker.text.slice(0, 60), fontSize: 13, fontFamily: 'system-ui, sans-serif', fill: '#202722', wrap: 'word', ellipsis: true, verticalAlign: 'middle', align: 'center', listening: false }));
+        group.add(new Konva.Text({ x: 8, y: 0, width: Math.max(1, markerWidth - 16), height: markerHeight, text: marker.text.slice(0, 60), fontSize: 13, fontFamily: canvasFontFamily(marker.fontFamily), fill: '#202722', wrap: 'word', ellipsis: true, verticalAlign: 'middle', align: 'center', listening: false }));
       }
       group.on('click tap', (event) => {
         event.cancelBubble = true;
@@ -1437,6 +1456,8 @@ function raiseSheetRollPanel(): void {
 
 function openSheetRollPanel(characteristicName: string): void {
   sheetRollName.textContent = characteristicName;
+  const sheet = openSheetId ? (roomState?.sheets || []).find((entry) => entry.id === openSheetId) : undefined;
+  sheetRollPanel.classList.toggle('nechronica-theme', sheet?.systemId === 'nechronica');
   const controls = systemRollControlsHome.firstElementChild ?? sheetRollControls.firstElementChild;
   if (controls && controls.parentElement !== sheetRollControls) sheetRollControls.append(controls);
   sheetRollPanel.hidden = false;
@@ -1446,6 +1467,7 @@ function openSheetRollPanel(characteristicName: string): void {
 
 function closeSheetRollPanel(): void {
   if (!sheetRollPanel.hidden) sheetRollPanel.hidden = true;
+  sheetRollPanel.classList.remove('nechronica-theme');
   const controls = sheetRollControls.firstElementChild;
   if (controls && controls.parentElement !== systemRollControlsHome) systemRollControlsHome.append(controls);
   pendingRollContext = undefined;
@@ -1534,6 +1556,7 @@ function updateBoard(state: RoomMessage) {
   }
   knownDiceRollIds = nextIds;
   roomState = state;
+  applySystemTheme();
   void syncSystemModule();
   // The battle map is a system capability; never keep a local preview without it.
   if (!state.system.capabilities.battleMap) viewingBattle = false;
@@ -2062,6 +2085,7 @@ function closeSheetPanel() {
   openSheetId = undefined;
   editingAbilityId = undefined;
   sheetPanel.hidden = true;
+  sheetPanel.classList.remove('nechronica-theme');
   saveSheetPanelPreference();
 }
 
@@ -2091,10 +2115,12 @@ function renderSheetPanel() {
   if (!sheet || !identity || !roomState) {
     openSheetId = undefined;
     sheetPanel.hidden = true;
+    sheetPanel.classList.remove('nechronica-theme');
     closeSheetRollPanel();
     saveSheetPanelPreference();
     return;
   }
+  sheetPanel.classList.toggle('nechronica-theme', sheet.systemId === 'nechronica');
   const canEdit = canEditSheet(sheet);
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   sheetNameHeading.textContent = sheet.characterName || 'Без имени';
@@ -2852,6 +2878,7 @@ function closeWorkspace(message: string) {
   stage?.destroy(); stage = undefined; boardLayer = undefined; interactionLayer = undefined; transformer = undefined; cropTransformer = undefined; markerTransformer = undefined;
   markerResizeMode = false; markerResizeOriginal = undefined;
   selectedObjectId = undefined; roomState = undefined; imageCache.clear(); renderedObjects.clear();
+  applySystemTheme();
   // Room-local state must not leak into the next room the user joins.
   viewingBattle = false; cropMode = false; lastBoardScene = undefined;
   selectedStickerId = undefined; selectedMarkerId = undefined; activeLayerId = undefined;
@@ -2865,6 +2892,7 @@ function closeWorkspace(message: string) {
   camera = { x: 0, y: 0, scale: 1 }; hasRestoredCamera = false; panGesture = undefined; openMenuTrigger = undefined;
   closeSheetRollPanel();
   sheetPanel.hidden = true;
+  sheetPanel.classList.remove('nechronica-theme');
   openSheetId = undefined; editingAbilityId = undefined; pendingRollContext = undefined; openOwnSheetAfterCreate = false;
   sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   uiPreferencesParticipantId = undefined;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { CharacterSheet, DiceRollEntry, SheetCharacteristicKey, SheetReferenceSnapshot } from '../../../src/shared/board.js';
+import type { BoardFontFamily, CharacterSheet, DiceRollEntry, SheetCharacteristicKey, SheetReferenceSnapshot } from '../../../src/shared/board.js';
+import { isBoardFontFamily } from '../../../src/shared/fonts.js';
 import { BoardCommandError, SYSTEM_MISMATCH } from '../../board.js';
 import type { Identity, RoomStore } from '../../store.js';
 import {
@@ -8,6 +9,11 @@ import {
   isNechronicaBodyZone,
   isNechronicaDeployment,
   migrateNechronicaSheetData,
+  NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
+  NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
+  NECHRONICA_DEFAULT_BODY_NAME_FONT,
+  NECHRONICA_DEFAULT_FETTER_NAME_FONT,
+  NECHRONICA_DEFAULT_MEMORY_FONT,
   NECHRONICA_LIMITS,
   NECHRONICA_SHEET_SCHEMA_VERSION,
   NechronicaSheetSchemaError,
@@ -34,6 +40,7 @@ import type {
   SystemSheetChanges,
   SystemSheetCommandContext,
 } from '../../system-contract.js';
+import { takeRandomMemoryFragment } from './memory-fragments.js';
 
 const SYSTEM_ID = 'nechronica';
 const SYSTEM_VERSION = '1.2.0';
@@ -66,6 +73,12 @@ function integer(value: unknown, label: string, min: number, max: number): numbe
 
 function boolean(value: unknown, label: string): boolean {
   if (typeof value !== 'boolean') throw new BoardCommandError(`Недопустимое значение ${label}.`);
+  return value;
+}
+
+function fontFamily(value: unknown, fallback: BoardFontFamily, label: string): BoardFontFamily {
+  if (value === undefined || value === null) return fallback;
+  if (!isBoardFontFamily(value)) throw new BoardCommandError(`${label}: недопустимый шрифт.`);
   return value;
 }
 
@@ -179,6 +192,8 @@ function newAbility(input: Record<string, unknown>, store: RoomStore, identity: 
     cost: text(input.cost ?? '', 'Цена способности', NECHRONICA_LIMITS.cost),
     range: text(input.range ?? '', 'Дистанция способности', NECHRONICA_LIMITS.range),
     effect: text(input.effect ?? '', 'Эффект способности', NECHRONICA_LIMITS.effect),
+    nameFontFamily: fontFamily(input.nameFontFamily, NECHRONICA_DEFAULT_ABILITY_NAME_FONT, 'Шрифт названия способности'),
+    effectFontFamily: fontFamily(input.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT, 'Шрифт эффекта способности'),
     used: false,
   };
 }
@@ -198,6 +213,8 @@ function applyAbilityChanges(
   if (owns(changes, 'cost')) next.cost = text(changes.cost, 'Цена способности', NECHRONICA_LIMITS.cost);
   if (owns(changes, 'range')) next.range = text(changes.range, 'Дистанция способности', NECHRONICA_LIMITS.range);
   if (owns(changes, 'effect')) next.effect = text(changes.effect, 'Эффект способности', NECHRONICA_LIMITS.effect);
+  if (owns(changes, 'nameFontFamily')) next.nameFontFamily = fontFamily(changes.nameFontFamily, NECHRONICA_DEFAULT_ABILITY_NAME_FONT, 'Шрифт названия способности');
+  if (owns(changes, 'effectFontFamily')) next.effectFontFamily = fontFamily(changes.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT, 'Шрифт эффекта способности');
   return next;
 }
 
@@ -210,6 +227,7 @@ function newBodyPart(input: Record<string, unknown>, store: RoomStore, identity:
     cost: text(input.cost ?? '', 'Цена части тела', NECHRONICA_LIMITS.cost),
     range: text(input.range ?? '', 'Дистанция части тела', NECHRONICA_LIMITS.range),
     effect: text(input.effect ?? '', 'Эффект части тела', NECHRONICA_LIMITS.effect),
+    nameFontFamily: fontFamily(input.nameFontFamily, NECHRONICA_DEFAULT_BODY_NAME_FONT, 'Шрифт названия части тела'),
     used: false,
     destroyed: false,
   };
@@ -228,6 +246,7 @@ function applyBodyPartChanges(
   if (owns(changes, 'cost')) next.cost = text(changes.cost, 'Цена части тела', NECHRONICA_LIMITS.cost);
   if (owns(changes, 'range')) next.range = text(changes.range, 'Дистанция части тела', NECHRONICA_LIMITS.range);
   if (owns(changes, 'effect')) next.effect = text(changes.effect, 'Эффект части тела', NECHRONICA_LIMITS.effect);
+  if (owns(changes, 'nameFontFamily')) next.nameFontFamily = fontFamily(changes.nameFontFamily, NECHRONICA_DEFAULT_BODY_NAME_FONT, 'Шрифт названия части тела');
   return next;
 }
 
@@ -239,6 +258,7 @@ function newFetter(input: Record<string, unknown>, store: RoomStore, identity: I
     fetter: text(input.fetter ?? '', 'Уза', NECHRONICA_LIMITS.fetter),
     madness: text(input.madness ?? '', 'Безумие', NECHRONICA_LIMITS.madness),
     description: text(input.description ?? '', 'Описание узы', NECHRONICA_LIMITS.description),
+    nameFontFamily: fontFamily(input.nameFontFamily, NECHRONICA_DEFAULT_FETTER_NAME_FONT, 'Шрифт названия узы'),
     spentMadness: [false, false, false, false],
   };
 }
@@ -255,6 +275,7 @@ function applyFetterChanges(
   if (owns(changes, 'fetter')) next.fetter = text(changes.fetter, 'Уза', NECHRONICA_LIMITS.fetter);
   if (owns(changes, 'madness')) next.madness = text(changes.madness, 'Безумие', NECHRONICA_LIMITS.madness);
   if (owns(changes, 'description')) next.description = text(changes.description, 'Описание узы', NECHRONICA_LIMITS.description);
+  if (owns(changes, 'nameFontFamily')) next.nameFontFamily = fontFamily(changes.nameFontFamily, NECHRONICA_DEFAULT_FETTER_NAME_FONT, 'Шрифт названия узы');
   return next;
 }
 
@@ -265,6 +286,7 @@ function newMemory(input: Record<string, unknown>, store: RoomStore, identity: I
     name: text(input.name ?? '', 'Название воспоминания', NECHRONICA_LIMITS.memoryName),
     number: integer(input.number ?? 0, 'Номер воспоминания', 0, NECHRONICA_LIMITS.number),
     content: text(input.content ?? '', 'Описание воспоминания', NECHRONICA_LIMITS.memoryContent),
+    fontFamily: fontFamily(input.fontFamily, NECHRONICA_DEFAULT_MEMORY_FONT, 'Шрифт воспоминания'),
   };
 }
 
@@ -279,6 +301,7 @@ function applyMemoryChanges(
   if (owns(changes, 'name')) next.name = text(changes.name, 'Название воспоминания', NECHRONICA_LIMITS.memoryName);
   if (owns(changes, 'number')) next.number = integer(changes.number, 'Номер воспоминания', 0, NECHRONICA_LIMITS.number);
   if (owns(changes, 'content')) next.content = text(changes.content, 'Описание воспоминания', NECHRONICA_LIMITS.memoryContent);
+  if (owns(changes, 'fontFamily')) next.fontFamily = fontFamily(changes.fontFamily, NECHRONICA_DEFAULT_MEMORY_FONT, 'Шрифт воспоминания');
   return next;
 }
 
@@ -463,6 +486,31 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       saveData(context, data);
       return true;
     }
+    case 'sheet:nechronica:random-memory': {
+      assertKeys(command, []);
+      // Re-read the sheet immediately before choosing. The handler is
+      // synchronous from here to the save, so two concurrent requests cannot
+      // observe the same free number and both append it.
+      const fresh = store.getSheet(sheet.id);
+      if (!fresh) throw new BoardCommandError('Лист персонажа не найден.');
+      requireNechronicaSheet(fresh);
+      if (identity.role !== 'gm' && fresh.assignedPlayerId !== identity.participantId) {
+        throw new BoardCommandError('Можно изменять только назначенный вам лист персонажа.');
+      }
+      const current = readData(fresh);
+      const fragment = takeRandomMemoryFragment(new Set(current.memories.map((memory) => memory.number)));
+      if (!fragment) throw new BoardCommandError('Все доступные фрагменты воспоминаний уже получены.');
+      current.memories.push({
+        id: randomUUID(),
+        imageAssetId: null,
+        name: fragment.name,
+        number: fragment.number,
+        content: fragment.content,
+        fontFamily: NECHRONICA_DEFAULT_MEMORY_FONT,
+      });
+      store.updateSheetSystemData(fresh.id, current);
+      return true;
+    }
     case 'sheet:nechronica:create': {
       assertKeys(command, ['collection', 'zone', 'item']);
       const collection = collectionValue(command.collection);
@@ -486,23 +534,23 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const changes = objectValue(command.changes, 'Изменения элемента');
       if (collection === 'abilities') {
         const ability = requireAbility(data, command.id);
-        const allowed = new Set(['imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect']);
+        const allowed = new Set(['imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily']);
         if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Изменения способности содержат неизвестное поле.');
         Object.assign(ability, applyAbilityChanges(ability, changes, store, identity));
       } else if (collection === 'body') {
         const zone = zoneValue(command.zone);
         const part = requireBodyPart(data, zone, command.id);
-        const allowed = new Set(['imageAssetId', 'name', 'timing', 'cost', 'range', 'effect']);
+        const allowed = new Set(['imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily']);
         if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Изменения части тела содержат неизвестное поле.');
         Object.assign(part, applyBodyPartChanges(part, changes, store, identity));
       } else if (collection === 'fetters') {
         const fetter = requireFetter(data, command.id);
-        const allowed = new Set(['imageAssetId', 'target', 'fetter', 'madness', 'description']);
+        const allowed = new Set(['imageAssetId', 'target', 'fetter', 'madness', 'description', 'nameFontFamily']);
         if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Изменения узы содержат неизвестное поле.');
         Object.assign(fetter, applyFetterChanges(fetter, changes, store, identity));
       } else {
         const memory = requireMemory(data, command.id);
-        const allowed = new Set(['imageAssetId', 'name', 'number', 'content']);
+        const allowed = new Set(['imageAssetId', 'name', 'number', 'content', 'fontFamily']);
         if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Изменения воспоминания содержат неизвестное поле.');
         Object.assign(memory, applyMemoryChanges(memory, changes, store, identity));
       }

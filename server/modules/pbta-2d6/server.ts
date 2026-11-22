@@ -47,7 +47,7 @@ function objectValue(value: unknown, label: string): Record<string, unknown> {
 }
 
 function fontFamilyValue(value: unknown): BoardFontFamily {
-  if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт. Доступны «Стандартный» и «Caveat».');
+  if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт. Доступны «Стандартный», «Caveat» и «Amatic SC».');
   return value;
 }
 

@@ -347,17 +347,25 @@ test('shared helpers and UI scenarios 23-29', async (t) => {
   });
 
   await t.test('28. Шрифты подключены локально, а верхняя панель и меню размечены', async () => {
-    assert.deepEqual(BOARD_FONT_OPTIONS.map((option) => option.value), ['default', 'caveat']);
+    assert.deepEqual(BOARD_FONT_OPTIONS.map((option) => option.value), ['default', 'caveat', 'amatic']);
     assert.equal(DEFAULT_BOARD_FONT, 'default');
     assert.equal(isBoardFontFamily('caveat'), true);
+    assert.equal(isBoardFontFamily('amatic'), true);
     assert.equal(isBoardFontFamily('lobster'), false);
     assert.match(cssFontFamily('caveat'), /Caveat/);
+    assert.match(cssFontFamily('amatic'), /Amatic/);
     assert.match(canvasFontFamily('default'), /system-ui/);
+    assert.match(canvasFontFamily('amatic'), /Amatic/);
     assert.ok(existsSync('public/fonts/Caveat-VariableFont_wght.ttf'));
+    assert.ok(existsSync('public/fonts/AmaticSC-Regular.ttf'));
+    assert.ok(existsSync('public/fonts/AmaticSC-Bold.ttf'));
     assert.match(readFileSync('public/fonts/OFL.txt', 'utf8'), /SIL OPEN FONT LICENSE/i);
+    assert.match(readFileSync('public/fonts/AmaticSC-OFL.txt', 'utf8'), /SIL OPEN FONT LICENSE/i);
     assert.match(styleSource, /@font-face/);
     assert.match(styleSource, /\/fonts\/Caveat-VariableFont_wght\.ttf/);
+    assert.match(styleSource, /\/fonts\/AmaticSC-Regular\.ttf/);
     assert.match(styleSource, /\.font-caveat/);
+    assert.match(styleSource, /\.font-amatic/);
     assert.match(styleSource, /\.dropdown-menu\s*\{[^}]*padding:\s*12px/s);
     assert.match(indexSource, /id="topbar-groups"/);
     assert.match(indexSource, /id="create-menu"/);
@@ -372,6 +380,7 @@ test('shared helpers and UI scenarios 23-29', async (t) => {
     assert.match(clientSource, /placePopover\(/);
     assert.match(pbtaClientSource, /sheet:ability:apply/);
     assert.match(clientSource, /document\.fonts\.load\('16px Caveat'\)/);
+    assert.match(clientSource, /document\.fonts\.load\('16px "Amatic SC"'\)/);
   });
 
   await t.test('29. Вложенное меню не закрывает своего предка', async () => {

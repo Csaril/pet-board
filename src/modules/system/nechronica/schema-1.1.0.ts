@@ -6,10 +6,21 @@
  * it only transports the opaque `systemData` value inside `CharacterSheet`.
  *
  * `schemaVersion` is the sheet schema version, not the system module version.
- * It must be bumped when the persisted shape changes and every additive change
- * must be handled by `migrateSheetData` so old sheets keep opening.
+ * It is bumped for changes that old readers cannot handle. Optional additive
+ * fields (such as the per-entry typography preferences) are read with defaults
+ * and preserved by older builds, so they keep the current version.
  */
+import type { BoardFontFamily } from '../../../shared/board.js';
+import { isBoardFontFamily } from '../../../shared/fonts.js';
+
 export const NECHRONICA_SHEET_SCHEMA_VERSION = 2;
+
+/** Additive typography defaults; absent fields keep older sheets readable. */
+export const NECHRONICA_DEFAULT_ABILITY_NAME_FONT: BoardFontFamily = 'amatic';
+export const NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT: BoardFontFamily = 'default';
+export const NECHRONICA_DEFAULT_BODY_NAME_FONT: BoardFontFamily = 'amatic';
+export const NECHRONICA_DEFAULT_FETTER_NAME_FONT: BoardFontFamily = 'amatic';
+export const NECHRONICA_DEFAULT_MEMORY_FONT: BoardFontFamily = 'amatic';
 
 export const NECHRONICA_BODY_ZONES = ['head', 'arms', 'torso', 'legs'] as const;
 export type NechronicaBodyZone = (typeof NECHRONICA_BODY_ZONES)[number];
@@ -54,6 +65,8 @@ export interface NechronicaAbility {
   cost: string;
   range: string;
   effect: string;
+  nameFontFamily: BoardFontFamily;
+  effectFontFamily: BoardFontFamily;
   used: boolean;
   [key: string]: unknown;
 }
@@ -66,6 +79,7 @@ export interface NechronicaBodyPart {
   cost: string;
   range: string;
   effect: string;
+  nameFontFamily: BoardFontFamily;
   used: boolean;
   destroyed: boolean;
   [key: string]: unknown;
@@ -78,6 +92,7 @@ export interface NechronicaFetter {
   fetter: string;
   madness: string;
   description: string;
+  nameFontFamily: BoardFontFamily;
   spentMadness: [boolean, boolean, boolean, boolean];
   [key: string]: unknown;
 }
@@ -87,6 +102,7 @@ export interface NechronicaMemory {
   name: string;
   number: number;
   content: string;
+  fontFamily: BoardFontFamily;
   [key: string]: unknown;
 }
 
@@ -202,6 +218,10 @@ function assetId(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= 64 ? value : null;
 }
 
+function fontFamily(value: unknown, fallback: BoardFontFamily): BoardFontFamily {
+  return isBoardFontFamily(value) ? value : fallback;
+}
+
 function uniqueId(value: unknown, index: number, seen: Set<string>): string {
   const candidate = typeof value === 'string' && value.length > 0 && value.length <= 64 ? value : `legacy-${index + 1}`;
   if (!seen.has(candidate)) {
@@ -218,10 +238,10 @@ function uniqueId(value: unknown, index: number, seen: Set<string>): string {
 const SHEET_KEYS = ['schemaVersion', 'profile', 'abilities', 'bodyParts', 'fetters', 'info', 'memories'] as const;
 const PROFILE_KEYS = ['maxAp', 'currentAp', 'deployment', 'approval'] as const;
 const INFO_KEYS = ['position', 'mainClass', 'secondaryClass', 'premonition', 'armaments', 'mutations', 'enhancements', 'notes'] as const;
-const ABILITY_KEYS = ['id', 'imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'used'] as const;
-const BODY_PART_KEYS = ['id', 'imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'used', 'destroyed'] as const;
-const FETTER_KEYS = ['id', 'imageAssetId', 'target', 'fetter', 'madness', 'description', 'spentMadness'] as const;
-const MEMORY_KEYS = ['id', 'name', 'number', 'content'] as const;
+const ABILITY_KEYS = ['id', 'imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily', 'used'] as const;
+const BODY_PART_KEYS = ['id', 'imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'used', 'destroyed'] as const;
+const FETTER_KEYS = ['id', 'imageAssetId', 'target', 'fetter', 'madness', 'description', 'nameFontFamily', 'spentMadness'] as const;
+const MEMORY_KEYS = ['id', 'name', 'number', 'content', 'fontFamily'] as const;
 
 /** Copies fields this build does not know about instead of discarding them. */
 function copyUnknown(source: Record<string, unknown>, known: readonly string[], target: Record<string, unknown>): void {
@@ -242,6 +262,8 @@ function parseAbility(value: unknown, index: number, seen: Set<string>): Nechron
     cost: text(value.cost),
     range: text(value.range),
     effect: text(value.effect),
+    nameFontFamily: fontFamily(value.nameFontFamily, NECHRONICA_DEFAULT_ABILITY_NAME_FONT),
+    effectFontFamily: fontFamily(value.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT),
     used: boolean(value.used),
   };
   copyUnknown(value, ABILITY_KEYS, parsed as Record<string, unknown>);
@@ -258,6 +280,7 @@ function parseBodyPart(value: unknown, index: number, seen: Set<string>): Nechro
     cost: text(value.cost),
     range: text(value.range),
     effect: text(value.effect),
+    nameFontFamily: fontFamily(value.nameFontFamily, NECHRONICA_DEFAULT_BODY_NAME_FONT),
     used: boolean(value.used),
     destroyed: boolean(value.destroyed),
   };
@@ -275,6 +298,7 @@ function parseFetter(value: unknown, index: number, seen: Set<string>): Nechroni
     fetter: text(value.fetter),
     madness: text(value.madness),
     description: text(value.description),
+    nameFontFamily: fontFamily(value.nameFontFamily, NECHRONICA_DEFAULT_FETTER_NAME_FONT),
     spentMadness: [boolean(raw[0]), boolean(raw[1]), boolean(raw[2]), boolean(raw[3])],
   };
   copyUnknown(value, FETTER_KEYS, parsed as Record<string, unknown>);
@@ -288,6 +312,7 @@ function parseMemory(value: unknown, index: number, seen: Set<string>): Nechroni
     name: text(value.name),
     number: nonNegativeInteger(value.number),
     content: text(value.content),
+    fontFamily: fontFamily(value.fontFamily, NECHRONICA_DEFAULT_MEMORY_FONT),
   };
   copyUnknown(value, MEMORY_KEYS, parsed as Record<string, unknown>);
   return parsed;

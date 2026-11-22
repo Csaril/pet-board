@@ -6,7 +6,24 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: 'Amatic SC';
+  src: url('/fonts/AmaticSC-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Amatic SC';
+  src: url('/fonts/AmaticSC-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 .font-caveat { font-family: 'Caveat', 'Comic Sans MS', cursive; }
+.font-amatic { font-family: 'Amatic SC', 'Caveat', cursive; }
 
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -206,6 +223,8 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .canvas-wrap[data-board-background="gray"] { background: #e9ece8; }
 .canvas-wrap[data-board-background="black"] { background: #171a19; }
 .canvas-wrap[data-board-background="black"] .canvas-hint { border-color: #3e4541; background: #232825d9; color: #bcc4be; }
+/* Nechronica uses a neutral warm black for its own board, never the shared green-black. */
+.nechronica-theme .canvas-wrap[data-board-background="black"] { background: #171416; }
 .board-background-control { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text-label); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .board-background-control select { width: 90px; height: 34px; padding: 0 8px; font-size: 11px; }
 #board-canvas { position: absolute; inset: 0; }
@@ -509,35 +528,60 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .nechronica-toolbar button { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
 .nechronica-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.nechronica-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 11px; }
-.nechronica-table th { position: sticky; top: 0; z-index: 1; padding: 6px; border-bottom: 1px solid var(--border); background: var(--surface-secondary); color: var(--text-label); font-size: 10px; letter-spacing: .03em; text-align: left; text-transform: uppercase; white-space: nowrap; }
-.nechronica-table td { padding: 5px 6px; border-bottom: 1px solid var(--border-subtle); color: var(--text-body); text-align: left; vertical-align: top; }
+.nechronica-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 12px; }
+.nechronica-table th { position: sticky; top: 0; z-index: 1; padding: 7px 6px; border-bottom: 1px solid var(--border); background: var(--surface-secondary); color: var(--text-label); font-size: 10px; letter-spacing: .03em; text-align: left; text-transform: uppercase; vertical-align: middle; white-space: nowrap; }
+.nechronica-table td { padding: 7px 6px; border-bottom: 1px solid var(--border-subtle); color: var(--text-body); text-align: left; vertical-align: middle; }
+.nechronica-table tbody td { height: 76px; }
 .nechronica-table tbody tr:last-child td { border-bottom: 0; }
 .nechronica-image-cell { width: 38px; }
 .nechronica-row-thumb { width: 30px; height: 30px; object-fit: contain; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-secondary); }
-.nechronica-name-cell { min-width: 104px; }
-.nechronica-reference-link { width: auto; height: auto; max-width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 11px; font-weight: 700; text-align: left; text-overflow: ellipsis; cursor: pointer; }
+.nechronica-name-cell { min-width: 112px; max-width: 220px; }
+.nechronica-reference-link { display: block; width: auto; height: auto; max-width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 14px; font-weight: 700; line-height: 1.25; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .nechronica-reference-link:hover { background: transparent; color: var(--accent-text); text-decoration: underline; }
-.nechronica-effect { width: 100%; min-width: 0; max-width: 400px; margin-inline: auto; text-align: left; }
-.nechronica-effect-cell { min-width: 200px; }
+.nechronica-effect { width: 100%; min-width: 0; max-width: 400px; margin-inline: 0; text-align: left; }
+.nechronica-effect-cell { min-width: 180px; max-width: 420px; }
 .nechronica-longtext {
   min-width: 0;
-  line-height: 1.4;
-  min-height: 4.2em;
-  max-height: 4.2em;
+  min-height: 2.8em;
+  max-height: 2.8em;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-align: left;
+  line-height: 1.4;
 }
 .nechronica-longtext.is-expanded,
 .nechronica-effect.is-expanded .nechronica-longtext { min-height: 0; max-height: none; overflow-y: visible; }
-.nechronica-effect-toggle { width: auto; height: 22px; margin: 3px 0 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 9px; }
-.nechronica-check-cell { text-align: center; }
-.nechronica-check-cell input { width: 15px; height: 15px; margin: 0; }
-.nechronica-actions-cell { white-space: nowrap; }
-.nechronica-row-actions { display: flex; justify-content: flex-end; gap: 3px; }
+.nechronica-effect-toggle { display: block; width: auto; height: 22px; margin: 4px 0 0; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 10px; }
+.nechronica-check-cell { text-align: center; vertical-align: middle; }
+.nechronica-check-cell input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.nechronica-actions-cell { text-align: center; vertical-align: middle; white-space: nowrap; }
+.nechronica-row-actions { display: flex; justify-content: center; align-items: center; gap: 4px; flex-wrap: nowrap; }
+/* Timing, cost, range and USED/DESTROYED columns stay visually centred. */
+.nechronica-abilities .nechronica-table th:nth-child(5),
+.nechronica-abilities .nechronica-table th:nth-child(6),
+.nechronica-abilities .nechronica-table th:nth-child(7),
+.nechronica-abilities .nechronica-table th:nth-child(9),
+.nechronica-abilities .nechronica-table td:nth-child(5),
+.nechronica-abilities .nechronica-table td:nth-child(6),
+.nechronica-abilities .nechronica-table td:nth-child(7),
+.nechronica-abilities .nechronica-table td:nth-child(9),
+.nechronica-body .nechronica-table th:nth-child(3),
+.nechronica-body .nechronica-table th:nth-child(4),
+.nechronica-body .nechronica-table th:nth-child(5),
+.nechronica-body .nechronica-table th:nth-child(7),
+.nechronica-body .nechronica-table th:nth-child(8),
+.nechronica-body .nechronica-table td:nth-child(3),
+.nechronica-body .nechronica-table td:nth-child(4),
+.nechronica-body .nechronica-table td:nth-child(5),
+.nechronica-body .nechronica-table td:nth-child(7),
+.nechronica-body .nechronica-table td:nth-child(8),
+.nechronica-fetters .nechronica-table th:nth-child(4),
+.nechronica-fetters .nechronica-table th:nth-child(6),
+.nechronica-fetters .nechronica-table td:nth-child(4),
+.nechronica-fetters .nechronica-table td:nth-child(6) { text-align: center; }
 .nechronica-zone { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--border-subtle); }
 .nechronica-zone-title { margin: 0 0 7px; color: var(--text-label); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
 .nechronica-table tr.is-used:not(.is-destroyed) { background: color-mix(in srgb, var(--text-tertiary) 9%, transparent); }
@@ -548,10 +592,10 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-table tr.is-destroyed td { color: var(--danger-text); text-decoration: line-through; }
 .nechronica-table tr.is-destroyed .nechronica-reference-link { color: var(--danger-text); text-decoration: line-through; }
 .nechronica-table tr.is-destroyed .nechronica-row-thumb { opacity: .55; filter: grayscale(1); }
-.nechronica-table tr.is-broken-heart { background: color-mix(in srgb, #b3243a 22%, transparent); }
+.nechronica-table tr.is-broken-heart { background: color-mix(in srgb, var(--danger) 22%, transparent); }
 .nechronica-table tr.is-broken-heart td { color: var(--text-primary); }
 .nechronica-madness-cell { white-space: nowrap; }
-.nechronica-madness-box { width: 15px; height: 15px; margin: 0 2px 0 0; accent-color: #b3243a; }
+.nechronica-madness-box { width: 15px; height: 15px; margin: 0 2px 0 0; accent-color: var(--danger); }
 .nechronica-editor { margin: 0 0 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
 .nechronica-editor h3 { margin-bottom: 8px; }
 .nechronica-editor-asset { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
@@ -560,7 +604,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .nechronica-field { display: grid; gap: 3px; margin: 0; color: var(--text-label); font-size: 11px; }
 .nechronica-field-label { font-size: 10px; letter-spacing: .03em; text-transform: uppercase; }
-.nechronica-field input, .nechronica-field textarea { width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--input-border); border-radius: 6px; font: inherit; font-size: 12px; }
+.nechronica-field input, .nechronica-field select, .nechronica-field textarea { width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--input-border); border-radius: 6px; font: inherit; font-size: 12px; }
 .nechronica-field textarea { height: auto; min-height: 80px; padding: 7px 8px; line-height: 1.5; resize: vertical; }
 .nechronica-editor-actions { display: flex; gap: 6px; margin-top: 8px; }
 .nechronica-editor-actions button { width: auto; height: 30px; margin: 0; padding: 0 12px; font-size: 11px; }
@@ -569,29 +613,170 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .nechronica-info-list { display: grid; grid-template-columns: max-content 1fr; gap: 5px 10px; margin: 0; }
 .nechronica-info-list dt { color: var(--text-label); font-size: 11px; }
 .nechronica-info-list dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.nechronica-memory-list { display: grid; gap: 6px; }
+/* The Info tab uses the decorative face for its items, with a larger size for
+   readability; long free-form notes keep the interface font. */
+.nechronica-info-list dt.font-amatic { font-size: 15px; line-height: 1.3; letter-spacing: .02em; }
+.nechronica-info-list dd.font-amatic { color: var(--text-primary); font-size: 18px; line-height: 1.3; }
+.nechronica-info-list dd.nechronica-info-notes { font-size: 13px; line-height: 1.5; }
+.nechronica-info-fields .nechronica-field-label.font-amatic { font-size: 14px; line-height: 1.3; letter-spacing: .02em; }
+.nechronica-memory-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .nechronica-memory {
   display: grid;
-  grid-template-columns: 34px minmax(80px, 140px) max-content minmax(0, 400px) auto;
-  justify-content: center;
-  align-items: start;
   gap: 8px;
-  padding: 7px 8px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
 }
-.nechronica-memory-image { min-width: 0; }
-.nechronica-memory-thumb { width: 30px; height: 30px; object-fit: contain; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-secondary); }
-.nechronica-memory-name { min-width: 0; color: var(--text-primary); font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
-.nechronica-memory-number { min-width: 24px; padding: 1px 5px; border-radius: 999px; background: var(--surface-secondary); color: var(--text-label); font-size: 10px; font-weight: 700; text-align: center; }
-.nechronica-memory-text { min-width: 0; width: 100%; }
-.nechronica-memory .nechronica-effect { max-width: 100%; margin-inline: 0; }
-.nechronica-memory .nechronica-row-actions { align-self: start; }
-@media (max-width: 720px) {
-  .nechronica-memory { grid-template-columns: 30px minmax(56px, 100px) max-content minmax(0, 1fr) auto; gap: 6px; }
-  .nechronica-memory .nechronica-row-actions { flex-wrap: wrap; justify-content: flex-start; }
+.nechronica-memory.has-image {
+  grid-template-columns: 72px minmax(120px, 220px) auto minmax(180px, 1fr) auto;
+  grid-template-areas: "image name number text actions";
+  align-items: center;
+  gap: 10px 12px;
 }
+.nechronica-memory.is-new { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus-ring); }
+.nechronica-memory-image { grid-area: image; display: grid; place-items: center; width: 72px; height: 72px; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
+.nechronica-memory-thumb { display: block; width: 72px; height: 72px; object-fit: cover; border: 0; border-radius: 0; background: var(--surface-secondary); }
+.nechronica-memory-thumb.sheet-portrait-fallback { display: grid; place-items: center; color: var(--text-secondary); font-size: 26px; font-weight: 700; }
+.nechronica-memory-name { grid-area: name; min-width: 0; color: var(--text-primary); font-size: 15px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.nechronica-memory-number { grid-area: number; min-width: 24px; padding: 1px 7px; border-radius: 999px; background: var(--surface-secondary); color: var(--text-label); font-size: 11px; font-weight: 700; line-height: 1.5; text-align: center; }
+.nechronica-memory-text { grid-area: text; min-width: 0; width: 100%; }
+.nechronica-memory .nechronica-effect { max-width: 100%; margin-inline: 0; }
+.nechronica-memory .nechronica-longtext { min-height: 0; max-height: 4.5em; font-size: 15px; font-weight: 400; line-height: 1.45; }
+.nechronica-memory .nechronica-effect.is-expanded .nechronica-longtext { max-height: none; }
+.nechronica-memory .nechronica-effect-toggle { font-size: 11px; }
+.nechronica-memory .nechronica-row-actions { align-self: center; justify-content: center; }
+.nechronica-memory.has-image .nechronica-row-actions { grid-area: actions; }
+/* Nechronica 1.1 stored memories without an image; keep that older layout tidy. */
+.nechronica-memory-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.nechronica-memory-heading h4 { margin: 0; min-width: 0; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .nechronica-memory.has-image {
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "image name number"
+      "image text text"
+      "image actions actions";
+    gap: 8px 10px;
+  }
+  .nechronica-memory .nechronica-row-actions { justify-content: flex-start; flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .nechronica-memory.has-image { grid-template-columns: 64px minmax(0, 1fr) auto; padding: 9px 10px; }
+  .nechronica-memory-image, .nechronica-memory-thumb { width: 64px; height: 64px; }
+}
+/* Nechronica-only Gothic Monochrome / Burgundy palette. */
+.nechronica-theme {
+  color-scheme: light;
+  --background: #F7F5F6;
+  --workspace-background: #F0ECEE;
+  --surface: #FFFFFF;
+  --surface-secondary: #F0ECEE;
+  --border: #DDD5D9;
+  --border-subtle: #EAE4E7;
+  --border-strong: #C9BEC3;
+  --text-primary: #191619;
+  --text-secondary: #6B6268;
+  --text-tertiary: #8A7F85;
+  --text-body: #3B3438;
+  --text-label: #6B6268;
+  --accent: #762D46;
+  --accent-hover: #5B1F35;
+  --accent-text: #762D46;
+  --accent-soft: #F4E9ED;
+  --accent-border: #C79CAB;
+  --hover: #F0ECEE;
+  --hover-bg: #F7F5F6;
+  --disabled: #F0ECEE;
+  --disabled-text: #A0959B;
+  --input-background: #FFFFFF;
+  --input-border: #DDD5D9;
+  --danger: #9E3A46;
+  --danger-strong: #7E2A35;
+  --danger-hover: #6F2430;
+  --danger-text: #8F3541;
+  --danger-border: #E6C8CE;
+  --danger-soft: #FCF2F4;
+  --danger-disabled-bg: #EAD9DD;
+  --danger-disabled-text: #9A747B;
+  --warning: #8A6234;
+  --warning-text: #74512B;
+  --warning-soft: #FBF3EA;
+  --warning-border: #E2D0BC;
+  --success: #4F6F5A;
+  --success-text: #3C5846;
+  --success-soft: #F1F6F2;
+  --success-border: #C7D7CC;
+  --overlay: #191619CC;
+  --muted: var(--text-secondary);
+  --line: #DDD5D9;
+  --focus-ring: #762D4622;
+  --focus-ring-strong: #762D4655;
+  --shadow-soft: #1916190A;
+  --shadow-panel: #19161926;
+  --shadow-float: #19161940;
+  --shadow-control: #19161912;
+}
+:root[data-theme="dark"].nechronica-theme,
+:root[data-theme="dark"] .nechronica-theme {
+  color-scheme: dark;
+  --background: #171416;
+  --workspace-background: #171416;
+  --surface: #211C20;
+  --surface-secondary: #2B2429;
+  --border: #493D44;
+  --border-subtle: #352D32;
+  --border-strong: #5E5059;
+  --text-primary: #F1ECEF;
+  --text-secondary: #B9ADB3;
+  --text-tertiary: #93878E;
+  --text-body: #D8CED3;
+  --text-label: #B9ADB3;
+  --accent: #A94D68;
+  --accent-hover: #C0657E;
+  --accent-text: #D99AAF;
+  --accent-soft: #3A2530;
+  --accent-border: #8E4560;
+  --hover: #2B2429;
+  --hover-bg: #251F23;
+  --disabled: #241E22;
+  --disabled-text: #7E7278;
+  --input-background: #1B171A;
+  --input-border: #493D44;
+  --danger: #D87383;
+  --danger-strong: #8E3B4E;
+  --danger-hover: #B4566C;
+  --danger-text: #E7A2AD;
+  --danger-border: #70414A;
+  --danger-soft: #35242A;
+  --danger-disabled-bg: #3A2A2F;
+  --danger-disabled-text: #9A777E;
+  --warning: #D0A96F;
+  --warning-text: #E2C48E;
+  --warning-soft: #3A2F24;
+  --warning-border: #66513A;
+  --success: #6FAF87;
+  --success-text: #A8D3B7;
+  --success-soft: #26332B;
+  --success-border: #4B6453;
+  --overlay: #000000B3;
+  --muted: var(--text-secondary);
+  --line: #493D44;
+  --focus-ring: #C0657E33;
+  --focus-ring-strong: #C0657E66;
+  --shadow-soft: #00000033;
+  --shadow-panel: #00000066;
+  --shadow-float: #00000080;
+  --shadow-control: #00000040;
+}
+.nechronica-theme button:focus-visible,
+.nechronica-theme input:focus-visible,
+.nechronica-theme select:focus-visible,
+.nechronica-theme textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.nechronica-theme button:disabled { border-color: var(--border); background: var(--disabled); color: var(--disabled-text); cursor: default; }
+/* Two shared accents that still use literal colours in the default palette. */
+.nechronica-theme .battle-preview-banner { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning-text); }
+.nechronica-theme .dice-new-count { background: var(--danger); }
 .dice-entry-reference-card { display: grid; gap: 4px; padding: 7px 8px; border-radius: 7px; background: var(--surface-secondary); }
 .dice-entry-reference-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dice-reference-image { width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }

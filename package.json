@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "astro build && tsx watch server/index.ts",
-    "build": "astro build && tsc -p tsconfig.server.json",
+    "build": "astro build && tsc -p tsconfig.server.json && node scripts/copy-memory-fragments.mjs",
     "start": "NODE_ENV=production node dist-server/server/index.js",
     "backup": "node dist-server/server/backup.js create",
     "backup:list": "node dist-server/server/backup.js list",

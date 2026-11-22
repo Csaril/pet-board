@@ -134,7 +134,7 @@ import '../styles/global.css';
             <button id="sticker-edit" type="button">Текст</button>
             <label class="sticker-color-control">Фон <select id="sticker-bg"><option value="butter">Светлый</option><option value="rose">Розовый</option><option value="sky">Голубой</option><option value="sage">Зелёный</option></select></label>
             <label class="sticker-color-control">Размер <select id="sticker-font-size"><option>12</option><option>14</option><option>16</option><option>18</option><option>24</option><option>32</option><option>40</option></select></label>
-            <label class="sticker-color-control">Шрифт <select id="sticker-font-family"><option value="default">Стандартный</option><option value="caveat">Caveat</option></select></label>
+            <label class="sticker-color-control">Шрифт <select id="sticker-font-family"><option value="default">Стандартный</option><option value="caveat">Caveat</option><option value="amatic">Amatic SC</option></select></label>
             <label class="sticker-color-control">Цвет <select id="sticker-text-color"><option value="black">Чёрный</option><option value="white">Белый</option></select></label>
             <button id="sticker-duplicate" type="button">Дублировать</button>
             <button id="sticker-delete" class="danger" type="button">Удалить</button>
@@ -224,7 +224,7 @@ import '../styles/global.css';
       <h2>Новый стикер</h2>
       <label for="sticker-new-text">Текст</label><textarea id="sticker-new-text" rows="4" maxlength="1000"></textarea>
       <label for="sticker-new-size">Размер текста</label><select id="sticker-new-size"><option>12</option><option>14</option><option>16</option><option selected>18</option><option>24</option><option>32</option><option>40</option></select>
-      <label for="sticker-new-font">Шрифт</label><select id="sticker-new-font"><option value="default">Стандартный</option><option value="caveat">Caveat</option></select>
+      <label for="sticker-new-font">Шрифт</label><select id="sticker-new-font"><option value="default">Стандартный</option><option value="caveat">Caveat</option><option value="amatic">Amatic SC</option></select>
       <label for="sticker-new-color">Цвет текста</label><select id="sticker-new-color"><option value="black">Чёрный</option><option value="white">Белый</option></select>
       <div class="note-dialog-actions"><button id="sticker-create-cancel" class="secondary" type="button">Отмена</button><button id="sticker-create-confirm" type="button">Создать</button></div>
     </dialog>
@@ -238,7 +238,7 @@ import '../styles/global.css';
         <label for="note-marker-type">Вид метки</label><select id="note-marker-type"><option value="text">Текстовая</option><option value="image">Изображение</option></select>
         <div id="note-marker-text-row"><label for="note-marker-text">Подпись метки (необязательно)</label><input id="note-marker-text" maxlength="60" placeholder="По умолчанию — название заметки" /></div>
         <div id="note-marker-image-row" hidden><button id="note-marker-image-pick" class="secondary" type="button">Выбрать изображение метки</button><span id="note-marker-image-name"></span></div>
-        <label for="note-font-family">Шрифт текста</label><select id="note-font-family"><option value="default">Стандартный</option><option value="caveat">Caveat</option></select>
+        <label for="note-font-family">Шрифт текста</label><select id="note-font-family"><option value="default">Стандартный</option><option value="caveat">Caveat</option><option value="amatic">Amatic SC</option></select>
         <label for="note-body">Текст</label><textarea id="note-body" rows="8" maxlength="20000"></textarea>
         <fieldset class="note-assets"><legend>Изображения заметки</legend><div id="note-selected-assets" class="note-selected-assets"></div><button id="note-add-image" class="secondary" type="button">Добавить изображение</button></fieldset>
       </div>
