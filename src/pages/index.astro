@@ -78,11 +78,18 @@ import '../styles/global.css';
               <button id="sheets-toggle" class="tool-button" type="button" aria-controls="sheets-panel" aria-expanded="false">Листы</button>
             </div>
           </section>
+          <section class="topbar-group gm-only" data-topbar-group="tokens" aria-label="Токены" hidden>
+            <span class="topbar-group-label">Токены</span>
+            <div class="topbar-group-actions">
+              <button id="tokens-toggle" class="tool-button" type="button" aria-controls="tokens-panel" aria-expanded="false">Токены</button>
+            </div>
+          </section>
           <div class="menu-anchor topbar-create">
             <button id="create-toggle" class="tool-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="create-menu" aria-label="Создать" data-menu-trigger="create-menu">＋ <span class="topbar-create-label">Создать</span> <span class="menu-caret" aria-hidden="true">▾</span></button>
             <div id="create-menu" class="dropdown-menu create-menu" role="menu" aria-label="Создать" hidden>
               <button id="note-create" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">＋</span> Заметка</button>
               <button id="personal-note-create" class="menu-item" data-player-only="true" type="button" role="menuitem" hidden><span aria-hidden="true">＋</span> Заметка</button>
+              <button id="token-create" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◉</span> Токен</button>
               <button id="sticker-create" class="menu-item" type="button" role="menuitem" hidden><span aria-hidden="true">＋</span> Стикер</button>
             </div>
           </div>
@@ -144,6 +151,11 @@ import '../styles/global.css';
             <button id="marker-edit" type="button">Редактировать заметку</button>
             <button id="marker-resize" type="button" aria-pressed="false">Изменить размер</button>
             <button id="marker-delete" class="danger" type="button">Удалить метку</button>
+          </div>
+          <div id="token-tools" class="object-tools token-tools" hidden>
+            <span id="token-selection-name" class="selection-name">Токен</span>
+            <button id="token-open-sheet" type="button">Открыть лист</button>
+            <button id="token-remove" class="danger" type="button" hidden>Убрать с доски</button>
           </div>
           <div id="note-place-hint" class="canvas-message" role="status" hidden>Нажмите на доске, чтобы поставить метку заметки · Esc — отмена</div>
           <aside id="dice-tools-panel" class="floating-dice-panel dice-tools-panel" aria-label="Инструменты бросков" hidden>
@@ -219,6 +231,13 @@ import '../styles/global.css';
         <p class="panel-note">Один игрок может иметь несколько листов. Назначенный лист редактирует игрок, любой лист — ведущий. Остальные участники могут только просматривать.</p>
         <ul id="sheets-list" class="sheets-list"></ul>
       </aside>
+
+      <aside id="tokens-panel" class="library-panel tokens-panel gm-only" data-manual-visibility="true" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">Nechronica</p><h2>Токены</h2></div><button id="tokens-close" class="icon-button" type="button" aria-label="Закрыть библиотеку токенов">×</button></div>
+        <p class="panel-note">Токен хранит собственный лист. Один токен можно разместить на доске только один раз.</p>
+        <button id="token-create-from-panel" class="upload-button" type="button">Создать токен</button>
+        <ul id="tokens-list" class="assets-list tokens-list"></ul>
+      </aside>
     </main>
     <dialog id="sticker-create-dialog" class="compact-dialog">
       <h2>Новый стикер</h2>
@@ -227,6 +246,17 @@ import '../styles/global.css';
       <label for="sticker-new-font">Шрифт</label><select id="sticker-new-font"><option value="default">Стандартный</option><option value="caveat">Caveat</option><option value="amatic">Amatic SC</option></select>
       <label for="sticker-new-color">Цвет текста</label><select id="sticker-new-color"><option value="black">Чёрный</option><option value="white">Белый</option></select>
       <div class="note-dialog-actions"><button id="sticker-create-cancel" class="secondary" type="button">Отмена</button><button id="sticker-create-confirm" type="button">Создать</button></div>
+    </dialog>
+    <dialog id="token-dialog" class="compact-dialog token-dialog">
+      <div class="note-dialog-heading"><div><p class="eyebrow">Библиотека токенов</p><h2 id="token-dialog-heading">Новый токен</h2></div><button id="token-dialog-close" class="icon-button" type="button" aria-label="Закрыть окно токена">×</button></div>
+      <label for="token-name">Название</label>
+      <input id="token-name" maxlength="80" />
+      <div class="token-image-row">
+        <div class="token-image-preview"><img id="token-image-preview" alt="" hidden /><span id="token-image-fallback" aria-hidden="true">◉</span></div>
+        <button id="token-image-pick" class="secondary" type="button">Выбрать изображение</button>
+      </div>
+      <div class="note-dialog-actions"><button id="token-dialog-cancel" class="secondary" type="button">Отмена</button><button id="token-dialog-save" type="button">Создать</button></div>
+      <p id="token-dialog-message" class="message" role="status" aria-live="polite"></p>
     </dialog>
     <dialog id="note-dialog" class="note-dialog">
       <div class="note-dialog-heading"><div><p id="note-privacy" class="privacy-indicator">Личная заметка</p><h2 id="note-dialog-heading">Заметка</h2></div><button id="note-close" class="icon-button" type="button" aria-label="Закрыть заметку">×</button></div>
@@ -262,6 +292,7 @@ import '../styles/global.css';
           </div>
         </div>
         <div class="sheet-panel-actions">
+          <button id="sheet-token-place" type="button" data-player-only="true" hidden>Добавить токен на доску</button>
           <button id="sheet-edit-toggle" type="button">Редактировать</button>
           <button id="sheet-collapse" class="icon-button" type="button" aria-label="Свернуть лист" aria-expanded="true" title="Свернуть лист">–</button>
           <button id="sheet-close" class="icon-button" type="button" aria-label="Закрыть лист">×</button>

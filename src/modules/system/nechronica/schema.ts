@@ -72,6 +72,8 @@ export interface NechronicaAbility {
   nameFontFamily: BoardFontFamily;
   effectFontFamily: BoardFontFamily;
   used: boolean;
+  /** GM-token records start hidden; absent means hidden to players. */
+  hidden?: boolean;
   [key: string]: unknown;
 }
 
@@ -86,6 +88,8 @@ export interface NechronicaBodyPart {
   nameFontFamily: BoardFontFamily;
   used: boolean;
   destroyed: boolean;
+  /** GM-token records start hidden; absent means hidden to players. */
+  hidden?: boolean;
   [key: string]: unknown;
 }
 
@@ -243,8 +247,8 @@ function uniqueId(value: unknown, index: number, seen: Set<string>): string {
 const SHEET_KEYS = ['schemaVersion', 'profile', 'abilities', 'bodyParts', 'fetters', 'info', 'memories'] as const;
 const PROFILE_KEYS = ['maxAp', 'currentAp', 'deployment', 'approval'] as const;
 const INFO_KEYS = ['position', 'mainClass', 'secondaryClass', 'premonition', 'armaments', 'mutations', 'enhancements', 'notes'] as const;
-const ABILITY_KEYS = ['id', 'imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily', 'used'] as const;
-const BODY_PART_KEYS = ['id', 'imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'used', 'destroyed'] as const;
+const ABILITY_KEYS = ['id', 'imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily', 'used', 'hidden'] as const;
+const BODY_PART_KEYS = ['id', 'imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'used', 'destroyed', 'hidden'] as const;
 const FETTER_KEYS = ['id', 'imageAssetId', 'target', 'fetter', 'madness', 'description', 'nameFontFamily', 'spentMadness'] as const;
 const MEMORY_KEYS = ['id', 'imageAssetId', 'name', 'number', 'content', 'fontFamily'] as const;
 
@@ -271,6 +275,7 @@ function parseAbility(value: unknown, index: number, seen: Set<string>): Nechron
     effectFontFamily: fontFamily(value.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT),
     used: boolean(value.used),
   };
+  if (typeof value.hidden === 'boolean') parsed.hidden = value.hidden;
   copyUnknown(value, ABILITY_KEYS, parsed as Record<string, unknown>);
   return parsed;
 }
@@ -289,6 +294,7 @@ function parseBodyPart(value: unknown, index: number, seen: Set<string>): Nechro
     used: boolean(value.used),
     destroyed: boolean(value.destroyed),
   };
+  if (typeof value.hidden === 'boolean') parsed.hidden = value.hidden;
   copyUnknown(value, BODY_PART_KEYS, parsed as Record<string, unknown>);
   return parsed;
 }

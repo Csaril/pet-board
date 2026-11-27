@@ -30,10 +30,20 @@ export interface SystemRoomView {
   activeScene?: 'board' | 'battle';
 }
 
+export type SheetFocusCollection = 'abilities' | 'body' | 'fetters' | 'memories';
+
+/** One-shot request from a deep link to reveal a concrete sheet record. */
+export interface SheetFocusTarget {
+  collection: SheetFocusCollection;
+  id: string;
+}
+
 export interface SystemSheetRenderOptions {
   editing: boolean;
   canEdit: boolean;
   canRoll: boolean;
+  /** Present only on the render caused by a deep link. */
+  focus?: SheetFocusTarget;
 }
 
 /**
@@ -65,6 +75,8 @@ export interface SystemClientServices {
   openPersonalNotes(): void;
   applyFont(element: HTMLElement, font: BoardFontFamily | null | undefined): void;
   assetUrl(assetId: string): string;
+  /** Absolute room-local deep link to a memory inside a sheet. */
+  memoryLink(sheetId: string, memoryId: string): string;
   /** Room-scoped localStorage prefix used for per-participant UI preferences. */
   storageScope(): string;
   /** Re-renders the open sheet after a local-only preference change. */

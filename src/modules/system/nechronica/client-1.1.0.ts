@@ -98,6 +98,7 @@ export function createClientModule(): SystemClientModule {
   let randomMemoryLoading = false;
   let awaitingRandomMemory = false;
   let highlightedMemoryId: string | undefined;
+  let focusedMemoryId: string | undefined;
   let previousMemoryIds: Set<string> | undefined;
 
   const services = () => context!.services;
@@ -354,7 +355,16 @@ export function createClientModule(): SystemClientModule {
     item: NechronicaAbility | NechronicaBodyPart | NechronicaFetter | NechronicaMemory,
   ): HTMLElement {
     const actions = el('div', 'nechronica-row-actions');
+    if (collection === 'memories') {
+      actions.append(makeRowButton('🔗', 'Скопировать ссылку на воспоминание', () => void copyMemoryLink(id)));
+    }
     if (!currentOptions?.editing) return actions;
+    if (currentSheet?.kind === 'token' && (collection === 'abilities' || collection === 'body')) {
+      const hidden = item.hidden !== false;
+      actions.append(makeRowButton(hidden ? '👁' : '🙈', hidden ? 'Показать игрокам' : 'Скрыть от игроков', () => {
+        send('sheet:nechronica:update', { collection, ...(zone ? { zone } : {}), id, changes: { hidden: !hidden } });
+      }));
+    }
     if (index > 0) actions.append(makeRowButton('↑', 'Переместить выше', () => moveItem(collection, zone, id, -1)));
     if (index < total - 1) actions.append(makeRowButton('↓', 'Переместить ниже', () => moveItem(collection, zone, id, 1)));
     actions.append(makeRowButton('✎', 'Изменить', () => openEditor(collection, zone, item)));
@@ -402,43 +412,47 @@ export function createClientModule(): SystemClientModule {
     };
     stats.append(apValue('Maximum AP', data.profile.maxAp, 'maxAp'), apValue('Current AP', data.profile.currentAp, 'currentAp'));
 
-    const deployment = el('div', 'nechronica-stat');
-    deployment.append(el('span', 'nechronica-stat-label', 'Deployment'));
-    if (options.editing) {
-      const select = el('select');
-      const none = el('option', '', 'Не указано'); none.value = '';
-      select.append(none);
-      for (const value of ['eden', 'elysium', 'limbo'] as const) {
-        const option = el('option', '', DEPLOYMENT_LABELS[value]); option.value = value; select.append(option);
+    // NPC token sheets have no Deployment or Favor. The fields stay in the
+    // shared schema, but are not rendered for `kind === 'token'`.
+    if (sheet.kind !== 'token') {
+      const deployment = el('div', 'nechronica-stat');
+      deployment.append(el('span', 'nechronica-stat-label', 'Deployment'));
+      if (options.editing) {
+        const select = el('select');
+        const none = el('option', '', 'Не указано'); none.value = '';
+        select.append(none);
+        for (const value of ['eden', 'elysium', 'limbo'] as const) {
+          const option = el('option', '', DEPLOYMENT_LABELS[value]); option.value = value; select.append(option);
+        }
+        select.value = data.profile.deployment ?? '';
+        select.addEventListener('change', () => {
+          send('sheet:nechronica:profile', { deployment: select.value || null });
+        });
+        deployment.append(select);
+      } else {
+        deployment.append(el('strong', 'nechronica-stat-value', data.profile.deployment ? DEPLOYMENT_LABELS[data.profile.deployment] : '—'));
       }
-      select.value = data.profile.deployment ?? '';
-      select.addEventListener('change', () => {
-        send('sheet:nechronica:profile', { deployment: select.value || null });
-      });
-      deployment.append(select);
-    } else {
-      deployment.append(el('strong', 'nechronica-stat-value', data.profile.deployment ? DEPLOYMENT_LABELS[data.profile.deployment] : '—'));
-    }
-    stats.append(deployment);
+      stats.append(deployment);
 
-    const favor = el('div', 'nechronica-stat');
-    favor.append(el('span', 'nechronica-stat-label', 'Одобрение (Favor)'));
-    if (options.editing) {
-      favor.append(makeStepper(data.profile.approval, 0, 1_000_000_000, 'Одобрение', (next) => send('sheet:nechronica:profile', { approval: next })));
-    } else {
-      favor.append(el('strong', 'nechronica-stat-value', String(data.profile.approval)));
+      const favor = el('div', 'nechronica-stat');
+      favor.append(el('span', 'nechronica-stat-label', 'Одобрение (Favor)'));
+      if (options.editing) {
+        favor.append(makeStepper(data.profile.approval, 0, 1_000_000_000, 'Одобрение', (next) => send('sheet:nechronica:profile', { approval: next })));
+      } else {
+        favor.append(el('strong', 'nechronica-stat-value', String(data.profile.approval)));
+      }
+      stats.append(favor);
     }
-    stats.append(favor);
 
     identity.append(stats);
     headerNode.append(identity);
     return headerNode;
   }
 
-  function renderTabs(): HTMLElement {
+  function renderTabs(tabs: readonly Tab[]): HTMLElement {
     const nav = el('nav', 'nechronica-tabs');
     nav.setAttribute('aria-label', 'Разделы листа Nechronica');
-    for (const tab of TAB_LABELS) {
+    for (const tab of tabs) {
       const button = el('button', 'nechronica-tab', tab);
       button.type = 'button';
       button.setAttribute('aria-pressed', String(tab === activeTab));
@@ -469,12 +483,23 @@ export function createClientModule(): SystemClientModule {
     return button;
   }
 
-  function referenceButton(text: string, kind: 'ability' | 'body' | 'fetter', id: string, zone?: NechronicaBodyZone): HTMLButtonElement {
+  function referenceButton(text: string, kind: 'ability' | 'body' | 'fetter' | 'memory', id: string, zone?: NechronicaBodyZone): HTMLButtonElement {
     const button = el('button', 'nechronica-reference-link', text || 'Без названия');
     button.type = 'button';
     button.title = 'Отправить карточку в общую историю';
     button.addEventListener('click', () => send('sheet:nechronica:reference', { kind, id, ...(zone ? { zone } : {}) }));
     return button;
+  }
+
+  async function copyMemoryLink(memoryId: string): Promise<void> {
+    if (!currentSheet) return;
+    const link = services().memoryLink(currentSheet.id, memoryId);
+    try {
+      await navigator.clipboard.writeText(link);
+      services().message('Ссылка на воспоминание скопирована.');
+    } catch {
+      window.prompt('Скопируйте ссылку на воспоминание', link);
+    }
   }
 
   function tableShell(headers: string[]): { wrapper: HTMLElement; body: HTMLTableSectionElement } {
@@ -494,6 +519,19 @@ export function createClientModule(): SystemClientModule {
     const cell = el('td', 'nechronica-image-cell');
     cell.append(makeSheetPortrait(assetId, 'Изображение', 'nechronica-row-thumb', services().assetUrl));
     return cell;
+  }
+
+  /** Players see a placeholder instead of a hidden NPC record. */
+  function isHiddenEntry(entry: { hidden?: boolean }): boolean {
+    return currentSheet?.kind === 'token' && entry.hidden !== false && !currentOptions?.canEdit;
+  }
+
+  function hiddenRow(colSpan: number, labelText: string): HTMLTableRowElement {
+    const row = el('tr', 'nechronica-hidden-row');
+    const cell = el('td', 'nechronica-hidden-cell', labelText);
+    cell.colSpan = colSpan;
+    row.append(cell);
+    return row;
   }
 
   function usedCheckbox(checked: boolean, label: string, onChange: (checked: boolean) => void): HTMLInputElement {
@@ -518,6 +556,7 @@ export function createClientModule(): SystemClientModule {
     }
     const { wrapper, body } = tableShell(['', 'Название', 'Источник', 'Тип', 'Тайминг', 'Цена', 'Дистанция', 'Эффект', 'Used', '']);
     data.abilities.forEach((ability, index) => {
+      if (isHiddenEntry(ability)) { body.append(hiddenRow(10, 'Скрытая способность')); return; }
       const row = el('tr');
       row.append(imageCell(ability.imageAssetId));
       const nameCell = el('td', 'nechronica-name-cell');
@@ -563,6 +602,7 @@ export function createClientModule(): SystemClientModule {
       } else {
         const { wrapper, body } = tableShell(['', 'Название', 'Тайминг', 'Цена', 'Дистанция', 'Эффект', 'Used', 'Destroyed', '']);
         parts.forEach((part, index) => {
+          if (isHiddenEntry(part)) { body.append(hiddenRow(9, 'Неизвестная часть тела')); return; }
           const row = el('tr', part.destroyed ? 'is-destroyed' : undefined);
           row.append(imageCell(part.imageAssetId));
           const nameCell = el('td', 'nechronica-name-cell');
@@ -746,6 +786,7 @@ export function createClientModule(): SystemClientModule {
     if (editorNode && editor?.collection === 'memories') section.append(editorNode);
     const currentIds = new Set(data.memories.map((memory) => memory.id));
     const previous = previousMemoryIds;
+    const focusId = focusedMemoryId;
     let newMemoryId = highlightedMemoryId;
     let scrollMemoryId: string | undefined;
     if (awaitingRandomMemory && previous) {
@@ -759,18 +800,27 @@ export function createClientModule(): SystemClientModule {
     }
     previousMemoryIds = currentIds;
     if (!data.memories.length) {
+      if (focusId) {
+        focusedMemoryId = undefined;
+        services().message('Воспоминание не найдено. Возможно, оно было удалено.', true);
+      }
       section.append(el('p', 'panel-note', 'Воспоминаний пока нет.'));
       return section;
     }
     const list = el('ul', 'nechronica-memory-list');
+    let focusFound = false;
     data.memories.forEach((memory, index) => {
       const item = el('li', 'nechronica-memory');
       item.dataset.memoryId = memory.id;
       if (memory.id === newMemoryId) item.classList.add('is-new');
+      if (memory.id === focusId) {
+        item.classList.add('is-focused');
+        focusFound = true;
+      }
       const heading = el('div', 'nechronica-memory-heading');
-      const name = el('h4', '', memory.name || 'Без названия');
-      services().applyFont(name, memory.fontFamily);
-      heading.append(el('span', 'nechronica-memory-number', String(memory.number)), name);
+      const nameButton = referenceButton(memory.name || 'Воспоминание', 'memory', memory.id);
+      services().applyFont(nameButton, memory.fontFamily);
+      heading.append(el('span', 'nechronica-memory-number', String(memory.number)), nameButton);
       item.append(heading);
       item.append(effectCell(memory.content, itemKey('memories', memory.id), memory.fontFamily));
       item.append(rowActions('memories', undefined, memory.id, index, data.memories.length, memory));
@@ -781,6 +831,17 @@ export function createClientModule(): SystemClientModule {
       requestAnimationFrame(() => {
         list.querySelector<HTMLElement>('.nechronica-memory.is-new')?.scrollIntoView({ block: 'nearest' });
       });
+    }
+    if (focusId) {
+      focusedMemoryId = undefined;
+      if (!focusFound) {
+        services().message('Воспоминание не найдено. Возможно, оно было удалено.', true);
+      } else {
+        requestAnimationFrame(() => {
+          list.querySelector<HTMLElement>(`.nechronica-memory[data-memory-id="${CSS.escape(focusId)}"]`)
+            ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
+      }
     }
     return section;
   }
@@ -803,6 +864,7 @@ export function createClientModule(): SystemClientModule {
       currentSheet = undefined;
       currentOptions = undefined;
       editor = undefined;
+      focusedMemoryId = undefined;
       expandedEffects.clear();
     },
 
@@ -818,7 +880,18 @@ export function createClientModule(): SystemClientModule {
         randomMemoryLoading = false;
         awaitingRandomMemory = false;
         highlightedMemoryId = undefined;
+        focusedMemoryId = undefined;
         previousMemoryIds = undefined;
+      }
+      // Token sheets keep the character editor but expose no memory or info tabs.
+      const tabs: readonly Tab[] = sheet.kind === 'token'
+        ? TAB_LABELS.filter((tab) => tab !== 'Инфо' && tab !== 'Память')
+        : TAB_LABELS;
+      if (!tabs.includes(activeTab)) activeTab = 'Способности';
+      if (options.focus?.collection === 'memories' && sheet.kind !== 'token') {
+        activeTab = 'Память';
+        editor = undefined;
+        focusedMemoryId = options.focus.id;
       }
       currentSheet = sheet;
       currentOptions = options;
@@ -840,7 +913,7 @@ export function createClientModule(): SystemClientModule {
         return;
       }
       container.replaceChildren();
-      container.append(header(sheet, data, options), renderTabs());
+      container.append(header(sheet, data, options), renderTabs(tabs));
       const body = el('div', 'nechronica-tab-body');
       if (activeTab === 'Способности') body.append(renderAbilities(data, options));
       else if (activeTab === 'Тело') body.append(renderBody(data, options));

@@ -97,6 +97,7 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
       const sheet = store.getSheet(text(command.id, 'ID листа', 64));
       if (!sheet) throw new BoardCommandError('Лист персонажа не найден.');
       requireSheetSystem(sheet, active);
+      if (sheet.kind === 'token') throw new BoardCommandError('Лист токена удаляется из библиотеки токенов.');
       if (sheet.assignedPlayerId !== null) throw new BoardCommandError('Нельзя удалить лист, назначенный игроку. Сначала снимите назначение.');
       if (!store.deleteUnassignedSheet(sheet.id)) throw new BoardCommandError('Лист не удалось удалить: он уже назначен или отсутствует.');
       return;
@@ -107,6 +108,7 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
       const sheet = store.getSheet(text(command.id, 'ID листа', 64));
       if (!sheet) throw new BoardCommandError('Лист персонажа не найден.');
       requireSheetSystem(sheet, active);
+      if (sheet.kind === 'token') throw new BoardCommandError('Лист токена нельзя назначить игроку.');
       if (command.playerId === null) {
         store.assignSheet(sheet.id, null, null);
         return;
@@ -122,7 +124,10 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
       const changes = changesObject(command.changes, new Set(['characterName', 'portraitAssetId', 'characteristics', 'fate', 'fontFamily']), 'Изменения листа');
       const patch: Parameters<RoomStore['updateSheet']>[1] = {};
       if (owns(changes, 'characterName')) patch.characterName = text(changes.characterName, 'Имя персонажа', 80, true);
-      if (owns(changes, 'portraitAssetId')) patch.portraitAssetId = accessibleAssetId(changes.portraitAssetId, store, identity, 'Портрет');
+      if (owns(changes, 'portraitAssetId')) {
+        if (sheet.kind === 'token' && changes.portraitAssetId === null) throw new BoardCommandError('У токена должно оставаться изображение.');
+        patch.portraitAssetId = accessibleAssetId(changes.portraitAssetId, store, identity, 'Портрет');
+      }
       if (owns(changes, 'fontFamily')) patch.fontFamily = fontFamilyValue(changes.fontFamily);
       if (owns(changes, 'characteristics') || owns(changes, 'fate')) {
         const module = requireAdvanced(await loadSystemServer(active.id, active.version), active);

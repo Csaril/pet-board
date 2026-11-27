@@ -36,6 +36,43 @@ export interface BoardImage {
   freeStretch: boolean;
 }
 
+/**
+ * A Nechronica token is a small, standalone entity with its own sheet. The
+ * library entry stores only the presentation fields; the sheet holds the
+ * editable Nechronica content.
+ */
+export interface NechronicaToken {
+  id: string;
+  name: string;
+  assetId: string;
+  sheetId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * A placed token on the board. It never copies the token or sheet content: it
+ * only points at a GM token (`tokenId`) or at a player's assigned sheet
+ * (`sheetId`). `name`, `assetId` and `ownerId` are resolved on the server for
+ * the requesting identity.
+ */
+export interface BoardToken {
+  id: string;
+  tokenId: string | null;
+  sheetId: string | null;
+  layerId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  orderIndex: number;
+  name: string;
+  assetId: string | null;
+  ownerId: string | null;
+}
+
+export type CharacterSheetKind = 'character' | 'token';
+
 export interface BoardAsset {
   id: string;
   sha256: string;
@@ -47,7 +84,7 @@ export interface BoardAsset {
   createdAt: string;
 }
 
-export type BoardAssetUsageKind = 'board-object' | 'note-attachment' | 'note-marker' | 'sheet-portrait' | 'sheet-ability' | 'sheet-system' | 'dice-reference';
+export type BoardAssetUsageKind = 'board-object' | 'note-attachment' | 'note-marker' | 'sheet-portrait' | 'sheet-ability' | 'sheet-system' | 'dice-reference' | 'token';
 
 export interface BoardAssetUsage {
   kind: BoardAssetUsageKind;
@@ -160,6 +197,8 @@ export interface CharacterSheetAbility {
 
 export interface CharacterSheet {
   id: string;
+  /** `token` sheets belong to a Nechronica token and stay out of the normal catalog. */
+  kind: CharacterSheetKind;
   creatorId: string;
   creatorName: string;
   assignedPlayerId: string | null;
@@ -208,10 +247,13 @@ export interface BoardSnapshot {
   background: BoardBackground;
   layers: BoardLayer[];
   objects: BoardImage[];
+  boardTokens: BoardToken[];
   stickers: BoardSticker[];
   noteMarkers: NoteMarker[];
   /** The GM receives the battle scene even while it is not active, for local preview. */
   battle?: BoardSceneSnapshot;
+  /** GM-only token library. Never sent to players. */
+  tokens?: NechronicaToken[];
   personalNotes?: PersonalNoteListItem[];
   assets?: BoardAsset[];
   availableAssets?: BoardAsset[];
@@ -224,11 +266,12 @@ export interface BoardSceneSnapshot {
   background: BoardBackground;
   layers: BoardLayer[];
   objects: BoardImage[];
+  boardTokens: BoardToken[];
   stickers: BoardSticker[];
   noteMarkers: NoteMarker[];
 }
 
-export type SheetReferenceType = 'ability' | 'body' | 'fetter';
+export type SheetReferenceType = 'ability' | 'body' | 'fetter' | 'memory';
 
 /**
  * Immutable snapshot of a sheet item sent to the shared history. It is stored
@@ -248,6 +291,13 @@ export interface SheetReferenceSnapshot {
   madness: string | null;
   madnessSpent: number | null;
   description: string;
+  /**
+   * Stable deep-link coordinates for memory cards. Older snapshots and other
+   * reference kinds leave these fields undefined.
+   */
+  sheetId?: string | null;
+  itemId?: string | null;
+  number?: number | null;
 }
 
 export type DiceRollEntry = {

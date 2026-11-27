@@ -7,7 +7,7 @@
  * the project does not need another runtime dependency just for one sheet.
  */
 import { randomInt } from 'node:crypto';
-import { existsSync, readFileSync, statSync, type Stats } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
@@ -32,14 +32,12 @@ const MODULE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 type ZipEntry = { method: number; compressedSize: number; localHeaderOffset: number };
 
-interface CatalogCache {
-  path: string;
-  mtimeMs: number;
-  size: number;
-  fragments: MemoryFragment[];
+interface MemoryCatalog {
+  fragments: readonly MemoryFragment[];
+  byNumber: ReadonlyMap<number, MemoryFragment>;
 }
 
-let catalogCache: CatalogCache | undefined;
+let catalog: MemoryCatalog | undefined;
 
 function catalogCandidates(): string[] {
   const candidates = new Set<string>();
@@ -279,18 +277,14 @@ export function parseMemoryFragmentsWorkbook(buffer: Buffer): MemoryFragment[] {
   return parseRecords(rows, headerColumns(rows));
 }
 
-/** Loads and caches the catalog; a changed file (mtime/size) is re-read. */
-export function loadMemoryFragments(): MemoryFragment[] {
+/**
+ * Loads, validates and indexes the catalog once per server process. Startup
+ * calls this eagerly; the lazy fallback keeps focused unit tests and one-off
+ * command handlers working without a separate bootstrap step.
+ */
+export function initializeMemoryFragments(): readonly MemoryFragment[] {
+  if (catalog) return catalog.fragments;
   const path = findCatalogFile();
-  let stats: Stats;
-  try {
-    stats = statSync(path);
-  } catch {
-    throw new BoardCommandError('Каталог фрагментов воспоминаний недоступен на сервере.');
-  }
-  if (catalogCache && catalogCache.path === path && catalogCache.mtimeMs === stats.mtimeMs && catalogCache.size === stats.size) {
-    return catalogCache.fragments;
-  }
   let buffer: Buffer;
   try {
     buffer = readFileSync(path);
@@ -298,8 +292,22 @@ export function loadMemoryFragments(): MemoryFragment[] {
     throw new BoardCommandError('Каталог фрагментов воспоминаний недоступен на сервере.');
   }
   const fragments = parseMemoryFragmentsWorkbook(buffer);
-  catalogCache = { path, mtimeMs: stats.mtimeMs, size: stats.size, fragments };
-  return fragments;
+  catalog = {
+    fragments,
+    byNumber: new Map(fragments.map((fragment) => [fragment.number, fragment])),
+  };
+  return catalog.fragments;
+}
+
+/** The prepared in-memory list; the XLSX file is not re-read per button press. */
+export function loadMemoryFragments(): readonly MemoryFragment[] {
+  return catalog?.fragments ?? initializeMemoryFragments();
+}
+
+/** O(1) catalog lookup by the stable fragment number. */
+export function memoryFragmentByNumber(number: number): MemoryFragment | undefined {
+  initializeMemoryFragments();
+  return catalog?.byNumber.get(number);
 }
 
 export type RandomIndex = (maxExclusive: number) => number;

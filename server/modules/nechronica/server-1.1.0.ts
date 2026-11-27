@@ -35,6 +35,12 @@ import type {
   SystemSheetCommandContext,
 } from '../../system-contract.js';
 import { takeRandomMemoryFragment } from './memory-fragments.js';
+import {
+  processedRandomMemory,
+  randomMemoryRequestKey,
+  referenceForMemory,
+  rememberRandomMemory,
+} from './memory-links.js';
 
 const SYSTEM_ID = 'nechronica';
 const SYSTEM_VERSION = '1.1.0';
@@ -175,7 +181,7 @@ function requireMemory(data: NechronicaSheetData, value: unknown): NechronicaMem
 
 /* ---------- Item validation ---------- */
 
-function newAbility(input: Record<string, unknown>, store: RoomStore, identity: Identity): NechronicaAbility {
+function newAbility(input: Record<string, unknown>, store: RoomStore, identity: Identity, hidden = false): NechronicaAbility {
   return {
     id: randomUUID(),
     imageAssetId: assetIdValue(input.imageAssetId, store, identity, 'Изображение способности'),
@@ -189,6 +195,7 @@ function newAbility(input: Record<string, unknown>, store: RoomStore, identity: 
     nameFontFamily: fontFamily(input.nameFontFamily, NECHRONICA_DEFAULT_ABILITY_NAME_FONT, 'Шрифт названия способности'),
     effectFontFamily: fontFamily(input.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT, 'Шрифт эффекта способности'),
     used: false,
+    hidden,
   };
 }
 
@@ -209,10 +216,11 @@ function applyAbilityChanges(
   if (owns(changes, 'effect')) next.effect = text(changes.effect, 'Эффект способности', NECHRONICA_LIMITS.effect);
   if (owns(changes, 'nameFontFamily')) next.nameFontFamily = fontFamily(changes.nameFontFamily, NECHRONICA_DEFAULT_ABILITY_NAME_FONT, 'Шрифт названия способности');
   if (owns(changes, 'effectFontFamily')) next.effectFontFamily = fontFamily(changes.effectFontFamily, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT, 'Шрифт эффекта способности');
+  if (owns(changes, 'hidden')) next.hidden = boolean(changes.hidden, 'Скрытие способности');
   return next;
 }
 
-function newBodyPart(input: Record<string, unknown>, store: RoomStore, identity: Identity): NechronicaBodyPart {
+function newBodyPart(input: Record<string, unknown>, store: RoomStore, identity: Identity, hidden = false): NechronicaBodyPart {
   return {
     id: randomUUID(),
     imageAssetId: assetIdValue(input.imageAssetId, store, identity, 'Изображение части тела'),
@@ -224,6 +232,7 @@ function newBodyPart(input: Record<string, unknown>, store: RoomStore, identity:
     nameFontFamily: fontFamily(input.nameFontFamily, NECHRONICA_DEFAULT_BODY_NAME_FONT, 'Шрифт названия части тела'),
     used: false,
     destroyed: false,
+    hidden,
   };
 }
 
@@ -241,6 +250,7 @@ function applyBodyPartChanges(
   if (owns(changes, 'range')) next.range = text(changes.range, 'Дистанция части тела', NECHRONICA_LIMITS.range);
   if (owns(changes, 'effect')) next.effect = text(changes.effect, 'Эффект части тела', NECHRONICA_LIMITS.effect);
   if (owns(changes, 'nameFontFamily')) next.nameFontFamily = fontFamily(changes.nameFontFamily, NECHRONICA_DEFAULT_BODY_NAME_FONT, 'Шрифт названия части тела');
+  if (owns(changes, 'hidden')) next.hidden = boolean(changes.hidden, 'Скрытие части тела');
   return next;
 }
 
@@ -390,8 +400,26 @@ function saveReferenceCard(
 
 /* ---------- Command dispatch ---------- */
 
+/** Token sheets use the same editor but hide the memory and info sections. */
+function rejectTokenSheetCommand(sheet: CharacterSheet, command: Record<string, unknown> & { type?: string }): void {
+  if (sheet.kind !== 'token') return;
+  const type = command.type;
+  if (type === 'sheet:nechronica:info') throw new BoardCommandError('Раздел «Инфо» недоступен для токена.');
+  if (type === 'sheet:nechronica:random-memory') throw new BoardCommandError('Раздел «Память» недоступен для токена.');
+  if ((type === 'sheet:nechronica:create' || type === 'sheet:nechronica:update' || type === 'sheet:nechronica:delete' || type === 'sheet:nechronica:reorder') && command.collection === 'memories') {
+    throw new BoardCommandError('Раздел «Память» недоступен для токена.');
+  }
+}
+
+function revealTokenEntry(sheet: CharacterSheet, entry: { hidden?: boolean }): boolean {
+  if (sheet.kind !== 'token' || entry.hidden === false) return false;
+  entry.hidden = false;
+  return true;
+}
+
 function executeSheetCommand(context: SystemSheetCommandContext): boolean {
   const { store, identity, command, sheet } = context;
+  rejectTokenSheetCommand(sheet, command);
   const data = readData(sheet);
   switch (command.type) {
     case 'sheet:nechronica:ap': {
@@ -435,8 +463,11 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         const zone = zoneValue(command.zone);
         const part = requireBodyPart(data, zone, command.id);
         part.used = used;
+        if (used) revealTokenEntry(sheet, part);
       } else if (collection === 'abilities') {
-        requireAbility(data, command.id).used = used;
+        const ability = requireAbility(data, command.id);
+        ability.used = used;
+        if (used) revealTokenEntry(sheet, ability);
       } else {
         throw new BoardCommandError('Used относится только к способностям и частям тела.');
       }
@@ -448,6 +479,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const zone = zoneValue(command.zone);
       const part = requireBodyPart(data, zone, command.id);
       part.destroyed = boolean(command.destroyed, 'Destroyed');
+      if (part.destroyed) revealTokenEntry(sheet, part);
       saveData(context, data);
       return true;
     }
@@ -484,17 +516,24 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       if (identity.role !== 'gm' && fresh.assignedPlayerId !== identity.participantId) {
         throw new BoardCommandError('Можно изменять только назначенный вам лист персонажа.');
       }
+      const requestKey = randomMemoryRequestKey(store, fresh.id, command.requestId);
+      if (processedRandomMemory(requestKey)) return true;
       const current = readData(fresh);
       const fragment = takeRandomMemoryFragment(new Set(current.memories.map((memory) => memory.number)));
       if (!fragment) throw new BoardCommandError('Все доступные фрагменты воспоминаний уже получены.');
-      current.memories.push({
+      const memory: NechronicaMemory = {
         id: randomUUID(),
         name: fragment.name,
         number: fragment.number,
         content: fragment.content,
         fontFamily: NECHRONICA_DEFAULT_MEMORY_FONT,
-      });
+      };
+      current.memories.push(memory);
       store.updateSheetSystemData(fresh.id, current);
+      // The shared card is created only after the sheet write succeeded, so a
+      // failed save can never announce a memory that is not actually there.
+      saveReferenceCard(store, identity, fresh, referenceForMemory(memory, fresh.id));
+      rememberRandomMemory(requestKey, memory.id);
       return true;
     }
     case 'sheet:nechronica:create': {
@@ -502,10 +541,10 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const collection = collectionValue(command.collection);
       const item = objectValue(command.item, 'Элемент');
       if (collection === 'abilities') {
-        data.abilities.push(newAbility(item, store, identity));
+        data.abilities.push(newAbility(item, store, identity, sheet.kind === 'token'));
       } else if (collection === 'body') {
         const zone = zoneValue(command.zone);
-        data.bodyParts[zone].push(newBodyPart(item, store, identity));
+        data.bodyParts[zone].push(newBodyPart(item, store, identity, sheet.kind === 'token'));
       } else if (collection === 'fetters') {
         data.fetters.push(newFetter(item, store, identity));
       } else {
@@ -520,13 +559,13 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const changes = objectValue(command.changes, 'Изменения элемента');
       if (collection === 'abilities') {
         const ability = requireAbility(data, command.id);
-        const allowed = new Set(['imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily']);
+        const allowed = new Set(['imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily', 'hidden']);
         if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Изменения способности содержат неизвестное поле.');
         Object.assign(ability, applyAbilityChanges(ability, changes, store, identity));
       } else if (collection === 'body') {
         const zone = zoneValue(command.zone);
         const part = requireBodyPart(data, zone, command.id);
-        const allowed = new Set(['imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily']);
+        const allowed = new Set(['imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'hidden']);
         if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Изменения части тела содержат неизвестное поле.');
         Object.assign(part, applyBodyPartChanges(part, changes, store, identity));
       } else if (collection === 'fetters') {
@@ -587,16 +626,29 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       saveData(context, data);
       return true;
     }
+    case 'sheet:ability:apply': {
+      assertKeys(command, ['id']);
+      const ability = requireAbility(data, command.id);
+      if (revealTokenEntry(sheet, ability)) saveData(context, data);
+      saveReferenceCard(store, identity, sheet, referenceForAbility(ability));
+      return true;
+    }
     case 'sheet:nechronica:reference': {
       assertKeys(command, ['kind', 'zone', 'id']);
       const kind = command.kind;
       if (kind === 'ability') {
-        saveReferenceCard(store, identity, sheet, referenceForAbility(requireAbility(data, command.id)));
+        const ability = requireAbility(data, command.id);
+        if (revealTokenEntry(sheet, ability)) saveData(context, data);
+        saveReferenceCard(store, identity, sheet, referenceForAbility(ability));
       } else if (kind === 'body') {
         const zone = zoneValue(command.zone);
-        saveReferenceCard(store, identity, sheet, referenceForBodyPart(requireBodyPart(data, zone, command.id)));
+        const part = requireBodyPart(data, zone, command.id);
+        if (revealTokenEntry(sheet, part)) saveData(context, data);
+        saveReferenceCard(store, identity, sheet, referenceForBodyPart(part));
       } else if (kind === 'fetter') {
         saveReferenceCard(store, identity, sheet, referenceForFetter(requireFetter(data, command.id)));
+      } else if (kind === 'memory') {
+        saveReferenceCard(store, identity, sheet, referenceForMemory(requireMemory(data, command.id), sheet.id));
       } else {
         throw new BoardCommandError('Неизвестный тип справочной карточки.');
       }

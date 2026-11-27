@@ -1,0 +1,307 @@
+import { randomUUID } from 'node:crypto';
+import type { BoardScene, BoardToken, CharacterSheet, SheetCharacteristicKey } from '../src/shared/board.js';
+import { SYSTEM_MISMATCH } from './board.js';
+import { BoardCommandError } from './errors.js';
+import { activeSystemMetadata } from './sheets.js';
+import type { Identity, RoomStore } from './store.js';
+import { loadSystemServer } from './system-registry.js';
+import { objectValue, owns, text } from './validation.js';
+
+type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
+
+const MIN_TOKEN_SIZE = 24;
+const MAX_TOKEN_SIZE = 2000;
+const DEFAULT_TOKEN_SIZE = 64;
+const TOKEN_ALREADY_PLACED = 'TOKEN_ALREADY_PLACED';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Copies the opaque Nechronica payload without interpreting its schema version.
+ * Only the per-encounter state is reset, so legacy and current token sheets keep
+ * all other fields (including unknown additive ones) byte-for-byte.
+ */
+function duplicateSheetData(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const clone = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  if (isRecord(clone.profile) && typeof clone.profile.maxAp === 'number') {
+    clone.profile.currentAp = clone.profile.maxAp;
+  }
+  clone.abilities = duplicateEntries(clone.abilities, 'ability');
+  clone.bodyParts = isRecord(clone.bodyParts)
+    ? Object.fromEntries(Object.entries(clone.bodyParts).map(([zone, entries]) => [zone, duplicateEntries(entries, 'body')]))
+    : clone.bodyParts;
+  clone.fetters = duplicateEntries(clone.fetters, 'fetter');
+  clone.memories = duplicateEntries(clone.memories, 'memory');
+  return clone;
+}
+
+function duplicateEntries(value: unknown, kind: 'ability' | 'body' | 'fetter' | 'memory'): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((entry) => {
+    if (!isRecord(entry)) return entry;
+    const next: Record<string, unknown> = { ...entry, id: randomUUID() };
+    if (kind === 'ability' || kind === 'body') {
+      next.used = false;
+      next.hidden = true;
+    }
+    if (kind === 'body') next.destroyed = false;
+    return next;
+  });
+}
+
+function duplicateTokenName(source: string, taken: Set<string>): string {
+  const stem = source.trim() || 'Без имени';
+  for (let index = 1; index < 10_000; index += 1) {
+    const suffix = index === 1 ? ' (копия)' : ` (копия ${index})`;
+    const name = `${stem.slice(0, Math.max(1, 80 - suffix.length)).trimEnd()}${suffix}`;
+    if (!taken.has(name)) return name;
+  }
+  throw new BoardCommandError('Не удалось подобрать имя для копии токена.');
+}
+function number(value: unknown, label: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new BoardCommandError(`Недопустимое значение ${label}.`);
+  }
+  return value;
+}
+function gmOnly(identity: Identity): void {
+  if (identity.role !== 'gm') throw new BoardCommandError('Это действие доступно только ведущему.');
+}
+function requireNechronica(store: RoomStore): void {
+  const active = activeSystemMetadata(store);
+  if (active.id !== 'nechronica') {
+    throw new BoardCommandError('Токены доступны только системе Nechronica.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+  }
+}
+function sceneValue(store: RoomStore, identity: Identity, value: unknown): BoardScene {
+  const scene: BoardScene = value === undefined ? store.activeScene : value === 'board' ? 'board' : value === 'battle' ? 'battle' : (() => {
+    throw new BoardCommandError('Недопустимая сцена.');
+  })();
+  if (scene === 'battle' && !store.supportsBattleMap) {
+    throw new BoardCommandError('Боевая карта доступна только системе, которая её поддерживает.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+  }
+  if (identity.role !== 'gm' && scene !== store.activeScene) {
+    throw new BoardCommandError('Игрок не может изменять неактивную сцену.');
+  }
+  return scene;
+}
+function layerInScene(store: RoomStore, id: string, scene: BoardScene): ReturnType<RoomStore['getLayer']> {
+  const layer = store.getLayer(id);
+  if (!layer) throw new BoardCommandError('Слой не найден.');
+  if (layer.scene !== scene) throw new BoardCommandError('Слой относится к другой сцене.');
+  return layer;
+}
+function square(value: unknown, label: string): number {
+  return Math.round(number(value, label, MIN_TOKEN_SIZE, MAX_TOKEN_SIZE));
+}
+function alreadyPlaced(placement: BoardToken): BoardCommandError {
+  return new BoardCommandError(
+    placement.tokenId ? 'Этот токен уже размещён на доске.' : 'Токен вашего листа уже размещён на доске.',
+    { code: TOKEN_ALREADY_PLACED, statusCode: 409 },
+  );
+}
+function tokenSheet(store: RoomStore, identity: Identity, value: unknown): CharacterSheet {
+  const id = text(value, 'ID листа', 64);
+  const sheet = store.getSheet(id);
+  if (!sheet) throw new BoardCommandError('Лист персонажа не найден.');
+  if (sheet.kind !== 'character') throw new BoardCommandError('Размещать можно только лист персонажа.');
+  if (sheet.assignedPlayerId !== identity.participantId) throw new BoardCommandError('Размещать можно только назначенный вам лист персонажа.');
+  const active = store.fixedSystem;
+  if (!active || sheet.systemId !== active.id || sheet.systemVersion !== active.version) {
+    throw new BoardCommandError('Лист относится к другой игровой системе.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+  }
+  if (!sheet.portraitAssetId) throw new BoardCommandError('Для создания токена сначала добавьте портрет персонажа.');
+  if (!store.getAsset(sheet.portraitAssetId)) throw new BoardCommandError('Изображение портрета не найдено.');
+  return sheet;
+}
+function playerLayer(store: RoomStore, scene: BoardScene): ReturnType<RoomStore['getLayer']> {
+  const layers = store.getLayers(scene).filter((layer) => layer.audience === 'all-players' && layer.visible && !layer.locked);
+  if (layers.length > 0) return layers[layers.length - 1];
+  return store.createLayer('Токены игроков', 'all-players', scene);
+}
+
+/**
+ * Nechronica token commands.
+ *
+ * GM tokens live in `nechronica_tokens` with a dedicated sheet; player tokens
+ * point directly at the player's assigned sheet. Board placements are stored
+ * separately, so moving or resizing never copies token content.
+ */
+export async function executeTokenCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
+  const command = objectValue(raw, 'Команда') as Command;
+  requireNechronica(store);
+  switch (command.type) {
+    case 'token:create': {
+      gmOnly(identity);
+      const name = text(command.name, 'Название токена', 80);
+      const assetId = text(command.assetId, 'ID ресурса', 64);
+      if (!store.getAsset(assetId)) throw new BoardCommandError('Изображение токена не найдено.');
+      const active = activeSystemMetadata(store);
+      const module = await loadSystemServer(active.id, active.version);
+      const defaults = module.sheetDefaults();
+      const sheetId = randomUUID();
+      const tokenId = randomUUID();
+      store.createToken(
+        { id: tokenId, name, assetId, sheetId },
+        {
+          id: sheetId, creatorId: identity.participantId, creatorName: identity.name,
+          assignedPlayerId: null, assignedPlayerName: null,
+          systemId: active.id, systemVersion: active.version, schemaVersion: active.sheetSchemaVersion,
+          characterName: name, portraitAssetId: assetId,
+          characteristics: defaults.characteristics as Record<SheetCharacteristicKey, number>,
+          fate: defaults.fate, systemData: defaults.systemData,
+        },
+      );
+      return { tokenId, sheetId };
+    }
+    case 'token:update': {
+      gmOnly(identity);
+      const token = store.getToken(text(command.id, 'ID токена', 64));
+      if (!token) throw new BoardCommandError('Токен не найден.');
+      const changes = objectValue(command.changes, 'Изменения токена');
+      if (Object.keys(changes).length === 0 || Object.keys(changes).some((key) => key !== 'name' && key !== 'assetId')) {
+        throw new BoardCommandError('Токен содержит недопустимые поля.');
+      }
+      const patch: { name?: string; assetId?: string } = {};
+      if (owns(changes, 'name')) patch.name = text(changes.name, 'Название токена', 80);
+      if (owns(changes, 'assetId')) {
+        const assetId = text(changes.assetId, 'ID ресурса', 64);
+        if (!store.getAsset(assetId)) throw new BoardCommandError('Изображение токена не найдено.');
+        patch.assetId = assetId;
+      }
+      store.updateToken(token.id, patch);
+      return { tokenId: token.id, sheetId: token.sheetId };
+    }
+    case 'token:duplicate': {
+      gmOnly(identity);
+      const source = store.getToken(text(command.id, 'ID токена', 64));
+      if (!source) throw new BoardCommandError('Токен не найден.');
+      const sheet = store.getSheet(source.sheetId);
+      if (!sheet || sheet.kind !== 'token') throw new BoardCommandError('Лист токена не найден.');
+      const active = activeSystemMetadata(store);
+      if (sheet.systemId !== active.id || sheet.systemVersion !== active.version) {
+        throw new BoardCommandError('Лист относится к другой игровой системе.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+      }
+      if (!store.getAsset(source.assetId)) throw new BoardCommandError('Изображение токена не найдено.');
+      const name = duplicateTokenName(source.name, new Set(store.getTokens().map((entry) => entry.name)));
+      const tokenId = randomUUID();
+      const sheetId = randomUUID();
+      store.createToken(
+        { id: tokenId, name, assetId: source.assetId, sheetId },
+        {
+          id: sheetId, creatorId: identity.participantId, creatorName: identity.name,
+          assignedPlayerId: null, assignedPlayerName: null,
+          systemId: sheet.systemId, systemVersion: sheet.systemVersion, schemaVersion: sheet.schemaVersion,
+          characterName: name, portraitAssetId: sheet.portraitAssetId,
+          characteristics: { ...sheet.characteristics },
+          fate: sheet.fate, fontFamily: sheet.fontFamily,
+          systemData: duplicateSheetData(sheet.systemData),
+        },
+      );
+      return { tokenId, sheetId };
+    }
+    case 'token:delete': {
+      gmOnly(identity);
+      const token = store.getToken(text(command.id, 'ID токена', 64));
+      if (!token) throw new BoardCommandError('Токен не найден.');
+      store.deleteToken(token.id);
+      return;
+    }
+    case 'token:place': {
+      gmOnly(identity);
+      const token = store.getToken(text(command.tokenId, 'ID токена', 64));
+      if (!token) throw new BoardCommandError('Токен не найден.');
+      const existing = store.findBoardTokenByTokenId(token.id);
+      if (existing) throw alreadyPlaced(existing);
+      const scene = sceneValue(store, identity, command.scene);
+      const layer = command.layerId === undefined
+        ? store.getLayers(scene)[0]
+        : layerInScene(store, text(command.layerId, 'ID слоя', 64), scene);
+      if (!layer) throw new BoardCommandError('Слой не найден.');
+      if (layer.locked) throw new BoardCommandError('Слой заблокирован.');
+      const size = command.size === undefined ? DEFAULT_TOKEN_SIZE : square(command.size, 'size');
+      const boardTokenId = randomUUID();
+      store.createBoardToken({
+        id: boardTokenId, tokenId: token.id, sheetId: null, layerId: layer.id,
+        x: command.x === undefined ? 0 : number(command.x, 'x', -10_000_000, 10_000_000),
+        y: command.y === undefined ? 0 : number(command.y, 'y', -10_000_000, 10_000_000),
+        width: size, height: size,
+      });
+      return { tokenId: token.id, sheetId: token.sheetId, boardTokenId };
+    }
+    case 'sheet:token:place': {
+      const sheet = tokenSheet(store, identity, command.sheetId);
+      const existing = store.findBoardTokenBySheetId(sheet.id);
+      if (existing) throw alreadyPlaced(existing);
+      const scene = store.activeScene;
+      const layer = playerLayer(store, scene);
+      if (!layer) throw new BoardCommandError('Нет доступного слоя для токена.');
+      const size = command.size === undefined ? DEFAULT_TOKEN_SIZE : square(command.size, 'size');
+      const boardTokenId = randomUUID();
+      store.createBoardToken({
+        id: boardTokenId, tokenId: null, sheetId: sheet.id, layerId: layer.id,
+        x: command.x === undefined ? 0 : number(command.x, 'x', -10_000_000, 10_000_000),
+        y: command.y === undefined ? 0 : number(command.y, 'y', -10_000_000, 10_000_000),
+        width: size, height: size,
+      });
+      return { sheetId: sheet.id, boardTokenId };
+    }
+    case 'board-token:update': {
+      const token = store.getBoardToken(text(command.id, 'ID токена на доске', 64));
+      if (!token) throw new BoardCommandError('Токен на доске не найден.');
+      const scene = sceneValue(store, identity, command.scene);
+      const layer = layerInScene(store, token.layerId, scene);
+      if (!layer) throw new BoardCommandError('Слой токена не найден.');
+      if (layer.locked) throw new BoardCommandError('Слой заблокирован.');
+      const changes = objectValue(command.changes, 'Изменения токена');
+      const allowed = identity.role === 'gm'
+        ? new Set(['x', 'y', 'width', 'height', 'layerId'])
+        : new Set(['x', 'y']);
+      if (Object.keys(changes).length === 0 || Object.keys(changes).some((key) => !allowed.has(key))) {
+        throw new BoardCommandError('Токен содержит недопустимые поля.');
+      }
+      if (identity.role === 'player') {
+        if (token.ownerId !== identity.participantId) throw new BoardCommandError('Можно двигать только свой токен.');
+        if (layer.audience !== 'all-players' || !layer.visible) throw new BoardCommandError('Токен недоступен.');
+      }
+      const patch: Parameters<RoomStore['updateBoardToken']>[1] = {};
+      if (owns(changes, 'x')) patch.x = number(changes.x, 'x', -10_000_000, 10_000_000);
+      if (owns(changes, 'y')) patch.y = number(changes.y, 'y', -10_000_000, 10_000_000);
+      if (owns(changes, 'width') || owns(changes, 'height')) {
+        const size = square(owns(changes, 'width') ? changes.width : changes.height, 'size');
+        patch.width = size;
+        patch.height = size;
+      }
+      if (owns(changes, 'layerId')) {
+        const target = layerInScene(store, text(changes.layerId, 'Целевой слой', 64), scene);
+        if (!target) throw new BoardCommandError('Целевой слой не найден.');
+        if (target.locked) throw new BoardCommandError('Целевой слой заблокирован.');
+        patch.layerId = target.id;
+      }
+      store.updateBoardToken(token.id, patch);
+      return;
+    }
+    case 'board-token:delete': {
+      const token = store.getBoardToken(text(command.id, 'ID токена на доске', 64));
+      if (!token) throw new BoardCommandError('Токен на доске не найден.');
+      if (identity.role !== 'gm' && (token.ownerId === null || token.ownerId !== identity.participantId)) {
+        throw new BoardCommandError('Можно убрать с доски только свой токен.');
+      }
+      const layer = store.getLayer(token.layerId);
+      if (layer?.locked) throw new BoardCommandError('Слой заблокирован.');
+      if (identity.role !== 'gm' && (!layer || layer.audience !== 'all-players' || !layer.visible)) {
+        throw new BoardCommandError('Токен недоступен.');
+      }
+      // Only the placement is removed. The sheet, portrait and character data
+      // stay, so the player can place the same token again later. Library NPC
+      // tokens also reset their revealed abilities/body parts inside this call.
+      store.deleteBoardToken(token.id);
+      return;
+    }
+    default:
+      throw new BoardCommandError('Неизвестная команда токена.');
+  }
+}

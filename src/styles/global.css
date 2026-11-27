@@ -412,6 +412,18 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .object-tools button.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
 .sheet-catalog-assign { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-top: 5px; border-top: 1px dashed var(--border-subtle); }
 .sheet-catalog-assign select { min-width: 96px; flex: 1; height: 28px; padding: 0 6px; font-size: 10px; }
+.tokens-panel { width: min(390px, 92vw); }
+.tokens-list { display: grid; gap: 7px; margin: 12px 0 0; padding: 0; list-style: none; }
+.token-library-item { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.token-library-thumb { width: 46px; height: 46px; object-fit: cover; border: 1px solid #000; border-radius: 50%; background: var(--surface-secondary); }
+.token-library-copy { min-width: 0; display: grid; gap: 3px; }
+.token-library-copy strong { overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.token-library-copy .panel-note { margin: 0; color: var(--accent-text); font-size: 10px; font-weight: 700; }
+.token-image-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.token-image-preview { display: grid; flex: 0 0 auto; place-items: center; width: 72px; height: 72px; min-width: 72px; min-height: 72px; aspect-ratio: 1 / 1; overflow: hidden; border: 1px solid #000; border-radius: 50%; background: var(--surface-secondary); color: var(--text-tertiary); font-size: 26px; }
+.token-image-preview img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+#token-image-pick { flex: 0 0 auto; white-space: nowrap; }
+.token-tools { border-color: #000; }
 .floating-sheet-panel { position: fixed; z-index: 10; display: flex; flex-direction: column; width: min(470px, calc(100vw - 24px)); max-height: min(84vh, 900px); overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--surface) 97%, transparent); box-shadow: 0 12px 40px var(--shadow-panel); }
 .floating-sheet-panel.is-collapsed { max-height: none; }
 .sheet-panel-heading { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 11px; border-bottom: 1px solid var(--border-subtle); cursor: grab; user-select: none; touch-action: none; }
@@ -506,6 +518,350 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .dice-entry-ability-description { padding: 6px 8px; border-radius: 6px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Nechronica 1.1.0 advanced sheet */
 .floating-sheet-panel:has(.nechronica-header) { width: min(960px, calc(100vw - 24px)); }
+/* Compact token-sheet mode: a built-in left sidebar like the asset library.
+   It is attached to the viewport edges instead of being a floating window. */
+.floating-sheet-panel.is-compact-sheet,
+.floating-sheet-panel.is-compact-sheet:has(.nechronica-header) {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(370px, 90vw);
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: 12px 0 28px var(--shadow-soft);
+}
+.floating-sheet-panel.is-compact-sheet .sheet-panel-heading {
+  padding: 10px 12px;
+  min-width: 0;
+  cursor: default;
+  touch-action: auto;
+}
+.floating-sheet-panel.is-compact-sheet .sheet-panel-heading:active { cursor: default; }
+.floating-sheet-panel.is-compact-sheet .panel-grip { display: none; }
+/* A larger portrait makes tokens easier to tell apart while switching. */
+.floating-sheet-panel.is-compact-sheet .sheet-panel-identity { gap: 10px; }
+.floating-sheet-panel.is-compact-sheet .sheet-portrait-wrap {
+  width: 68px;
+  height: 86px;
+  flex: 0 0 68px;
+}
+.floating-sheet-panel.is-compact-sheet .sheet-dialog-portrait {
+  width: 68px;
+  height: 86px;
+}
+.floating-sheet-panel.is-compact-sheet .sheet-dialog-portrait.sheet-portrait-fallback { font-size: 30px; }
+.floating-sheet-panel.is-compact-sheet .sheet-panel-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.floating-sheet-panel.is-compact-sheet .sheet-panel-title .eyebrow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The sidebar is always expanded; collapsing is a floating-panel behaviour. */
+.floating-sheet-panel.is-compact-sheet #sheet-collapse { display: none; }
+/* A token sheet already represents its placement, so only Edit and Close remain. */
+.floating-sheet-panel.is-compact-sheet #sheet-token-place { display: none; }
+.floating-sheet-panel.is-compact-sheet .sheet-panel-body { flex: 1 1 auto; min-height: 0; padding: 0 12px 12px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-header { padding: 9px 0; gap: 6px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-profile-editor { gap: 6px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-portrait { width: 58px; height: 78px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-name { font-size: 17px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-name-input { height: 32px; font-size: 15px; }
+/* Two counters per row: Maximum/Current AP above, Deployment/Favor below.
+   NPC sheets render only the two AP counters, which still fill one row. */
+.floating-sheet-panel.is-compact-sheet .nechronica-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-stat { gap: 2px; padding: 5px 7px; border-radius: 7px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-stat-label { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-stat-value { font-size: 15px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-tabs { justify-content: flex-start; gap: 4px; padding: 7px 0; }
+.floating-sheet-panel.is-compact-sheet .nechronica-tab { flex: 0 1 auto; height: 27px; padding: 0 8px; font-size: 10px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-toolbar { gap: 5px; margin-bottom: 6px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-toolbar button { height: 27px; padding: 0 8px; font-size: 10px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-zone { margin-top: 8px; padding-top: 7px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-editor-fields,
+.floating-sheet-panel.is-compact-sheet .nechronica-info-fields { grid-template-columns: 1fr; }
+.floating-sheet-panel.is-compact-sheet .nechronica-info-list { grid-template-columns: 1fr; gap: 1px 0; }
+.floating-sheet-panel.is-compact-sheet .nechronica-info-list dt { margin-top: 4px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-table-wrap {
+  overflow-x: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-table {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border-collapse: separate;
+  font-size: 11px;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-table thead { display: none; }
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody { display: grid; gap: 8px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-table tr {
+  display: grid;
+  grid-template-columns: 44px repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 3px 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody td {
+  display: block;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  padding: 0;
+  border: 0;
+  color: var(--text-body);
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+/* Every signed field is two-level: a small uppercase label above its value. */
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody td::before {
+  display: block;
+  margin: 0 0 1px;
+  color: var(--text-tertiary);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: normal;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-name-cell { min-width: 0; max-width: none; }
+.floating-sheet-panel.is-compact-sheet .nechronica-reference-link { font-size: 13px; line-height: 1.25; }
+.floating-sheet-panel.is-compact-sheet .nechronica-row-thumb { width: 40px; height: 40px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-row-thumb.sheet-portrait-fallback { font-size: 18px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-effect { max-width: 100%; }
+.floating-sheet-panel.is-compact-sheet .nechronica-effect-toggle { height: 20px; margin-top: 3px; font-size: 9px; }
+/* Ability card: image and name on top, a three-column parameter grid, then
+   the full-width effect and the checks/actions row. */
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(1) { grid-column: 1; grid-row: 1 / span 3; width: 44px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(2) { grid-column: 2 / -1; grid-row: 1; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(3) { grid-column: 2; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(4) { grid-column: 3; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(5) { grid-column: 4; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(6) { grid-column: 2; grid-row: 3; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(7) { grid-column: 3; grid-row: 3; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(8) { grid-column: 1 / -1; grid-row: 4; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(9) { grid-column: 2; grid-row: 5; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(10) { grid-column: 3 / -1; grid-row: 5; }
+/* Body card: the same compact rhythm without stretching sparse cells. */
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(1) { grid-column: 1; grid-row: 1 / span 2; width: 44px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(2) { grid-column: 2 / -1; grid-row: 1; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(3) { grid-column: 2; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(4) { grid-column: 3; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(5) { grid-column: 4; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(6) { grid-column: 1 / -1; grid-row: 3; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(7) { grid-column: 2; grid-row: 4; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(8) { grid-column: 3; grid-row: 4; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(9) { grid-column: 2 / -1; grid-row: 5; }
+/* Fetter card keeps madness boxes on one compact line. */
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(1) { grid-column: 1; grid-row: 1 / span 2; width: 44px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(2) { grid-column: 2 / -1; grid-row: 1; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(3) { grid-column: 2; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(4) { grid-column: 3; grid-row: 2; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(5) { grid-column: 1 / -1; grid-row: 3; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(6) { grid-column: 2 / -1; grid-row: 4; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(7) { grid-column: 2 / -1; grid-row: 5; }
+/* Timing, cost, range and fetter values become compact chips. */
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(n+3):nth-child(-n+7),
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(n+3):nth-child(-n+5),
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(3),
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(4) {
+  min-height: 21px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--surface-secondary);
+  color: var(--text-body);
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(3)::before { content: "Источник"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(4)::before { content: "Тип"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(5)::before { content: "Тайминг"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(6)::before { content: "Цена"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(7)::before { content: "Дистанция"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(9)::before { content: "Used"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(3)::before { content: "Тайминг"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(4)::before { content: "Цена"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(5)::before { content: "Дистанция"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(7)::before { content: "Used"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(8)::before { content: "Destroyed"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(3)::before { content: "Уза"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(4)::before { content: "Безумие"; }
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(6)::before { content: "Очки безумия"; }
+/* The effect/description gets its own full-width area. */
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody td.nechronica-effect-cell {
+  min-width: 0;
+  max-width: none;
+  padding: 6px 7px;
+  border-radius: 6px;
+  background: var(--surface-secondary);
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-effect-cell::before { content: none; }
+/* Used / Destroyed and madness chips sit together on the bottom row. */
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody td.nechronica-check-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--surface-secondary);
+  white-space: nowrap;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody td.nechronica-check-cell::before {
+  margin: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-madness-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-height: 22px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--surface-secondary);
+  white-space: normal;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-madness-cell::before {
+  flex: 1 0 100%;
+  margin: 0 0 1px;
+  white-space: normal;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-row-actions { justify-content: flex-start; flex-wrap: wrap; gap: 4px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-actions-cell { white-space: normal; padding-top: 1px !important; }
+.floating-sheet-panel.is-compact-sheet .sheet-row-button { width: 26px; height: 26px; flex-basis: 26px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-table td.nechronica-image-cell::before,
+.floating-sheet-panel.is-compact-sheet .nechronica-table td.nechronica-name-cell::before,
+.floating-sheet-panel.is-compact-sheet .nechronica-table td.nechronica-actions-cell::before { content: none; }
+/* A hidden NPC record stays a compact placeholder card. */
+.floating-sheet-panel.is-compact-sheet .nechronica-table tr.nechronica-hidden-row {
+  display: block;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-secondary);
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-style: italic;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-table tr.nechronica-hidden-row td { display: block; padding: 0; border: 0; }
+.floating-sheet-panel.is-compact-sheet .nechronica-hidden-cell::before { content: none; }
+/* Memories must never widen the compact sidebar. The wide five-column card is
+   replaced with image/name/number on top and a bounded description below. */
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-list {
+  min-width: 0;
+  max-width: 100%;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  padding: 8px 9px;
+  gap: 6px 8px;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory.has-image {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "image name number"
+    "image text text"
+    "image actions actions";
+  align-items: start;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-image,
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-thumb {
+  width: 56px;
+  height: 56px;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-thumb.sheet-portrait-fallback { font-size: 22px; }
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-name {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-name .nechronica-reference-link {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-number {
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-text {
+  min-width: 0;
+  max-width: 100%;
+  width: auto;
+  overflow: hidden;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-effect {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+/* About two lines stay visible; the rest is scrollable until expanded. */
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-effect-text.nechronica-longtext {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  max-height: 2.9em;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-effect.is-expanded .nechronica-longtext {
+  max-height: none;
+  overflow-y: visible;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-effect-toggle {
+  margin-top: 3px;
+  font-size: 9px;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-row-actions {
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+/* Legacy 1.1 memories use a heading/effect/actions stack instead of a grid. */
+.floating-sheet-panel.is-compact-sheet .nechronica-memory:not(.has-image) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-heading {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-heading .nechronica-reference-link {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.nechronica-hidden-row { background: var(--surface-secondary); }
+.nechronica-hidden-row .nechronica-hidden-cell { color: var(--text-tertiary); font-size: 13px; font-style: italic; text-align: center; }
 .nechronica-header { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border-subtle); }
 .nechronica-profile-editor { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .nechronica-profile-editor .nechronica-field { flex: 1 1 220px; }
@@ -635,6 +991,11 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   gap: 10px 12px;
 }
 .nechronica-memory.is-new { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus-ring); }
+.nechronica-memory.is-focused { animation: nechronica-memory-focus 2.4s ease-out; }
+@keyframes nechronica-memory-focus {
+  0%, 35% { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--focus-ring); }
+  100% { border-color: var(--border); background: var(--surface); box-shadow: none; }
+}
 .nechronica-memory-image { grid-area: image; display: grid; place-items: center; width: 72px; height: 72px; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
 .nechronica-memory-thumb { display: block; width: 72px; height: 72px; object-fit: cover; border: 0; border-radius: 0; background: var(--surface-secondary); }
 .nechronica-memory-thumb.sheet-portrait-fallback { display: grid; place-items: center; color: var(--text-secondary); font-size: 26px; font-weight: 700; }
@@ -781,8 +1142,12 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .dice-entry-reference-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dice-reference-image { width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .dice-entry-reference-name { min-width: 0; color: var(--text-primary); font-size: 12px; overflow-wrap: anywhere; }
+a.dice-entry-reference-name { color: var(--accent-text); text-decoration: none; }
+a.dice-entry-reference-name:hover { text-decoration: underline; }
 .dice-entry-reference-meta { display: flex; flex-wrap: wrap; gap: 3px 9px; color: var(--text-secondary); font-size: 10px; }
 .dice-entry-reference-description { width: 100%; max-width: 400px; margin-inline: auto; color: var(--text-body); font-size: 10px; line-height: 1.4; }
+.dice-entry-reference-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.dice-entry-reference-actions button { width: auto; height: 26px; margin: 0; padding: 0 9px; font-size: 10px; }
 .dice-entry-reroll-badge { padding: 1px 6px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 9px; font-weight: 700; white-space: nowrap; }
 .dice-entry-reroll { width: auto; height: 28px; margin: 5px 0 0; padding: 0 10px; font-size: 11px; }
 .dice-entry-nechronica .dice-entry-detail { font-variant-numeric: tabular-nums; }

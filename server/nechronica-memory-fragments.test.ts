@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { executeSheetCommand } from './sheets.js';
 import { RoomStore, type Identity } from './store.js';
-import { loadMemoryFragments, pickRandomMemoryFragment } from './modules/nechronica/memory-fragments.js';
+import {
+  initializeMemoryFragments,
+  loadMemoryFragments,
+  memoryFragmentByNumber,
+  pickRandomMemoryFragment,
+} from './modules/nechronica/memory-fragments.js';
+import { clearProcessedRandomMemories } from './modules/nechronica/memory-links.js';
+import { parseSheetMemoryHash, sheetMemoryHash, sheetMemoryUrl } from '../src/shared/sheet-links.js';
 
 const gm: Identity = { participantId: 'gm-1', name: 'Keeper', role: 'gm' };
 const player: Identity = { participantId: 'player-1', name: 'Ari', role: 'player' };
@@ -54,6 +61,25 @@ test('memory fragment catalog is loaded from XLSX with unique, complete records'
   assert.ok(fragments.every((fragment) => fragment.number >= 0 && fragment.name.length > 0 && fragment.content.length > 0));
 });
 
+test('catalog initialization is eager, idempotent and indexed by number', () => {
+  const first = initializeMemoryFragments();
+  const second = initializeMemoryFragments();
+  assert.equal(first, second, 'the prepared list is reused instead of re-reading the workbook');
+  const sample = first[0]!;
+  assert.equal(memoryFragmentByNumber(sample.number), sample);
+  assert.equal(memoryFragmentByNumber(-1), undefined);
+});
+
+test('memory links round-trip through a room-local hash', () => {
+  const hash = sheetMemoryHash('sheet-1', 'memory-1');
+  assert.deepEqual(parseSheetMemoryHash(`#${hash}`), { sheetId: 'sheet-1', memoryId: 'memory-1' });
+  assert.equal(parseSheetMemoryHash('#sheet=only'), undefined);
+  assert.equal(
+    sheetMemoryUrl('https://example.test/room/room-1?old=1#sheet=old&memory=old', 'sheet-1', 'memory-1'),
+    'https://example.test/room/room-1#sheet=sheet-1&memory=memory-1',
+  );
+});
+
 test('random selection never returns a used number and reports exhaustion', () => {
   const fragments = [
     { number: 1, name: 'One', content: 'First' },
@@ -83,6 +109,75 @@ for (const version of ['1.1.0', '1.2.0', '1.3.0'] as const) {
     }));
 }
 
+test('existing memories can be sent to the shared history as stable links', () =>
+  withStore('memory-reference', '1.3.0', async (store) => {
+    const sheetId = await createSheet(store, player);
+    await command(store, player, {
+      type: 'sheet:nechronica:create',
+      sheetId,
+      collection: 'memories',
+      item: { name: 'Moon', number: 7, content: 'A remembered sky.' },
+    });
+    const memory = rawData(store, sheetId).memories[0]!;
+    await command(store, player, { type: 'sheet:nechronica:reference', sheetId, kind: 'memory', id: memory.id });
+
+    const roll = store.getDiceRolls()[0]!;
+    assert.equal(roll.kind, 'sheet-reference');
+    assert.equal(roll.reference?.type, 'memory');
+    assert.equal(roll.reference?.name, 'Moon');
+    assert.equal(roll.reference?.number, 7);
+    assert.equal(roll.reference?.sheetId, sheetId);
+    assert.equal(roll.reference?.itemId, memory.id);
+    assert.equal(roll.reference?.description, '', 'the card links to the sheet instead of copying its body');
+    assert.equal(roll.actorName, player.name);
+  }));
+
+test('random memory creates exactly one shared link and retries are idempotent', () =>
+  withStore('random-memory-link', '1.3.0', async (store) => {
+    clearProcessedRandomMemories();
+    const sheetId = await createSheet(store, player);
+    await command(store, player, { type: 'sheet:nechronica:random-memory', sheetId, requestId: 'fragment-once' });
+    await command(store, player, { type: 'sheet:nechronica:random-memory', sheetId, requestId: 'fragment-once' });
+
+    const memories = rawData(store, sheetId).memories;
+    assert.equal(memories.length, 1, 'a repeated request must not add a second fragment');
+    const cards = store.getDiceRolls().filter((roll) => roll.reference?.type === 'memory');
+    assert.equal(cards.length, 1, 'a repeated request must not create a second shared message');
+    assert.equal(cards[0]!.authorName, player.name);
+    assert.equal(cards[0]!.actorName, player.name);
+    assert.equal(cards[0]!.reference?.itemId, memories[0]!.id);
+    assert.equal(cards[0]!.reference?.number, memories[0]!.number);
+    assert.equal(cards[0]!.reference?.sheetId, sheetId);
+  }));
+
+test('concurrent random memory requests never issue the same number', () =>
+  withStore('random-memory-concurrent', '1.3.0', async (store) => {
+    clearProcessedRandomMemories();
+    const sheetId = await createSheet(store, player);
+    await Promise.all([
+      command(store, player, { type: 'sheet:nechronica:random-memory', sheetId, requestId: 'fragment-a' }),
+      command(store, player, { type: 'sheet:nechronica:random-memory', sheetId, requestId: 'fragment-b' }),
+    ]);
+    const memories = rawData(store, sheetId).memories;
+    assert.equal(memories.length, 2);
+    assert.equal(new Set(memories.map((memory) => memory.number)).size, 2);
+    assert.equal(store.getDiceRolls().filter((roll) => roll.reference?.type === 'memory').length, 2);
+  }));
+
+test('memory links keep the existing sheet permissions', () =>
+  withStore('memory-reference-permissions', '1.3.0', async (store) => {
+    const sheetId = await createSheet(store, player);
+    await command(store, player, { type: 'sheet:nechronica:create', sheetId, collection: 'memories', item: { name: 'Private', number: 3, content: 'Only mine.' } });
+    const memory = rawData(store, sheetId).memories[0]!;
+
+    await assert.rejects(
+      () => command(store, otherPlayer, { type: 'sheet:nechronica:reference', sheetId, kind: 'memory', id: memory.id }),
+      /назначенный/,
+    );
+    assert.equal(store.getDiceRolls().length, 0);
+  }));
+
+
 test('random memory command keeps the sheet unchanged when the catalog is exhausted', () =>
   withStore('exhausted', '1.3.0', async (store) => {
     const sheetId = await createSheet(store, gm);
@@ -103,6 +198,7 @@ test('random memory command keeps the sheet unchanged when the catalog is exhaus
       /Все доступные фрагменты воспоминаний уже получены/,
     );
     assert.equal(rawData(store, sheetId).memories.length, before);
+    assert.equal(store.getDiceRolls().filter((roll) => roll.reference?.type === 'memory').length, 0);
   }));
 
 test('random memory command follows existing sheet permissions', () =>

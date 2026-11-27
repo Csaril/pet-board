@@ -2,9 +2,10 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CropRect, DiceRollEntry, LayerAudience, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import type { BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
+import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
 
 export type Role = 'gm' | 'player';
 export interface Identity { participantId: string; name: string; role: Role }
@@ -25,9 +26,18 @@ export interface SheetInput {
   id: string; creatorId: string; creatorName: string; assignedPlayerId: string | null; assignedPlayerName: string | null;
   systemId: string; systemVersion: string; schemaVersion: number;
   characterName: string; portraitAssetId: string | null; characteristics: Record<SheetCharacteristicKey, number>; fate: number; fontFamily?: BoardFontFamily;
+  /** Defaults to `character`; token sheets are created together with a token entity. */
+  kind?: CharacterSheetKind;
   /** Opaque system-owned payload; PbtA leaves it undefined. */
   systemData?: unknown;
 }
+export interface TokenInput { id: string; name: string; assetId: string; sheetId: string }
+export interface TokenPatch { name?: string; assetId?: string }
+export interface BoardTokenInput {
+  id: string; tokenId: string | null; sheetId: string | null; layerId: string;
+  x: number; y: number; width: number; height: number;
+}
+export interface BoardTokenPatch { x?: number; y?: number; width?: number; height?: number; layerId?: string; orderIndex?: number }
 export interface SheetPatch { characterName?: string; portraitAssetId?: string | null; characteristics?: Record<SheetCharacteristicKey, number>; fate?: number; fontFamily?: BoardFontFamily; systemData?: unknown }
 export interface SheetSystemMigration {
   schemaVersion: number;
@@ -66,8 +76,13 @@ type SheetRow = {
   id: string; creator_id: string; creator_name: string; assigned_player_id: string | null; assigned_player_name: string | null;
   system_id: string; system_version: string; schema_version: number;
   character_name: string; portrait_asset_id: string | null; characteristics_json: string; fate: number;
-  system_data_json: string | null;
+  system_data_json: string | null; sheet_kind: CharacterSheetKind;
   font_family: BoardFontFamily; created_at: string; updated_at: string;
+};
+type TokenRow = { id: string; name: string; asset_id: string; sheet_id: string; created_at: string; updated_at: string };
+type BoardTokenRow = {
+  id: string; token_id: string | null; sheet_id: string | null; layer_id: string;
+  x: number; y: number; width: number; height: number; order_index: number;
 };
 type CounterRow = { id: string; sheet_id: string; name: string; value: number; order_index: number };
 type AbilityRow = {
@@ -105,9 +120,9 @@ function parseSheetReference(value: unknown): SheetReferenceSnapshot | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const source = parsed as Record<string, unknown>;
   const type = source.type;
-  if (type !== 'ability' && type !== 'body' && type !== 'fetter') return null;
+  if (type !== 'ability' && type !== 'body' && type !== 'fetter' && type !== 'memory') return null;
   const optional = (key: string): string | null => typeof source[key] === 'string' ? source[key] as string : null;
-  return {
+  const snapshot: SheetReferenceSnapshot = {
     type,
     imageAssetId: typeof source.imageAssetId === 'string' && source.imageAssetId.length > 0 && source.imageAssetId.length <= 64 ? source.imageAssetId : null,
     name: typeof source.name === 'string' ? source.name : '',
@@ -121,6 +136,14 @@ function parseSheetReference(value: unknown): SheetReferenceSnapshot | null {
     madnessSpent: typeof source.madnessSpent === 'number' && Number.isSafeInteger(source.madnessSpent) ? source.madnessSpent : null,
     description: typeof source.description === 'string' ? source.description : '',
   };
+  // Deep-link coordinates only exist on memory cards; keep other cards free of
+  // empty optional fields so old snapshots stay byte-for-byte stable.
+  if (type === 'memory') {
+    snapshot.sheetId = optional('sheetId');
+    snapshot.itemId = optional('itemId');
+    snapshot.number = typeof source.number === 'number' && Number.isSafeInteger(source.number) ? source.number : null;
+  }
+  return snapshot;
 }
 /** Recursively checks an opaque system payload for a referenced asset id. */
 function jsonContainsAssetId(value: unknown, assetId: string): boolean {
@@ -165,6 +188,22 @@ function toAbility(row: AbilityRow): CharacterSheetAbility {
     counterEnabled: row.counter_enabled === 1, counterName: row.counter_name, counterValue: row.counter_value,
     checkboxEnabled: row.checkbox_enabled === 1, checkboxLabel: row.checkbox_label, checked: row.checked === 1,
     fontFamily: safeFont(row.font_family), orderIndex: row.order_index,
+  };
+}
+function toToken(row: TokenRow): NechronicaToken {
+  return { id: row.id, name: row.name, assetId: row.asset_id, sheetId: row.sheet_id, createdAt: row.created_at, updatedAt: row.updated_at };
+}
+type BoardTokenJoinedRow = BoardTokenRow & {
+  resolved_name: string | null;
+  resolved_asset_id: string | null;
+  resolved_owner_id: string | null;
+  resolved_sheet_id: string | null;
+};
+function toBoardToken(row: BoardTokenJoinedRow): BoardToken {
+  return {
+    id: row.id, tokenId: row.token_id, sheetId: row.resolved_sheet_id ?? row.sheet_id, layerId: row.layer_id,
+    x: row.x, y: row.y, width: row.width, height: row.height, orderIndex: row.order_index,
+    name: row.resolved_name ?? '', assetId: row.resolved_asset_id, ownerId: row.resolved_owner_id,
   };
 }
 
@@ -354,11 +393,34 @@ export class RoomStore {
         characteristics_json TEXT NOT NULL,
         fate INTEGER NOT NULL DEFAULT 0,
         system_data_json TEXT,
+        sheet_kind TEXT NOT NULL DEFAULT 'character' CHECK (sheet_kind IN ('character', 'token')),
         font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       CREATE INDEX IF NOT EXISTS character_sheets_system ON character_sheets(system_id);
+      CREATE TABLE IF NOT EXISTS nechronica_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+        sheet_id TEXT NOT NULL UNIQUE REFERENCES character_sheets(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS nechronica_tokens_asset ON nechronica_tokens(asset_id);
+      CREATE TABLE IF NOT EXISTS board_tokens (
+        id TEXT PRIMARY KEY,
+        token_id TEXT UNIQUE REFERENCES nechronica_tokens(id) ON DELETE CASCADE,
+        sheet_id TEXT UNIQUE REFERENCES character_sheets(id) ON DELETE CASCADE,
+        layer_id TEXT NOT NULL REFERENCES board_layers(id) ON DELETE CASCADE,
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        width REAL NOT NULL,
+        height REAL NOT NULL,
+        order_index INTEGER NOT NULL,
+        CHECK (token_id IS NOT NULL OR sheet_id IS NOT NULL)
+      );
+      CREATE INDEX IF NOT EXISTS board_tokens_layer_order ON board_tokens(layer_id, order_index);
       CREATE TABLE IF NOT EXISTS character_counters (
         id TEXT PRIMARY KEY,
         sheet_id TEXT NOT NULL REFERENCES character_sheets(id) ON DELETE CASCADE,
@@ -487,6 +549,7 @@ export class RoomStore {
     const characterSheetColumns = this.db.pragma('table_info(character_sheets)') as Array<{ name: string }>;
     if (!characterSheetColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_sheets ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     if (!characterSheetColumns.some((column) => column.name === 'system_data_json')) this.db.exec('ALTER TABLE character_sheets ADD COLUMN system_data_json TEXT');
+    if (!characterSheetColumns.some((column) => column.name === 'sheet_kind')) this.db.exec("ALTER TABLE character_sheets ADD COLUMN sheet_kind TEXT NOT NULL DEFAULT 'character' CHECK (sheet_kind IN ('character', 'token'))");
     const abilityColumns = this.db.pragma('table_info(character_abilities)') as Array<{ name: string }>;
     if (!abilityColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_abilities ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     const markerColumns = this.db.pragma('table_info(note_markers)') as Array<{ name: string }>;
@@ -958,7 +1021,8 @@ export class RoomStore {
     return (this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM board_objects WHERE layer_id = ?) +
       (SELECT COUNT(*) FROM stickers WHERE layer_id = ?) +
-      (SELECT COUNT(*) FROM note_markers WHERE layer_id = ?) AS count`).get(layerId, layerId, layerId) as { count: number }).count;
+      (SELECT COUNT(*) FROM note_markers WHERE layer_id = ?) +
+      (SELECT COUNT(*) FROM board_tokens WHERE layer_id = ?) AS count`).get(layerId, layerId, layerId, layerId) as { count: number }).count;
   }
   deleteLayer(id: string, targetLayerId?: string, deleteObjects = false): void {
     const scene = this.getLayer(id)?.scene ?? 'board';
@@ -967,10 +1031,12 @@ export class RoomStore {
         this.db.prepare('UPDATE board_objects SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
         this.db.prepare('UPDATE stickers SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
         this.db.prepare('UPDATE note_markers SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
+        this.db.prepare('UPDATE board_tokens SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
       } else if (deleteObjects) {
         this.db.prepare('DELETE FROM board_objects WHERE layer_id = ?').run(id);
         this.db.prepare('DELETE FROM stickers WHERE layer_id = ?').run(id);
         this.db.prepare('DELETE FROM note_markers WHERE layer_id = ?').run(id);
+        this.db.prepare('DELETE FROM board_tokens WHERE layer_id = ?').run(id);
       }
       this.db.prepare('DELETE FROM board_layers WHERE id = ?').run(id);
       const rows = this.db.prepare('SELECT id FROM board_layers WHERE scene = ? ORDER BY order_index ASC').all(scene) as Array<{ id: string }>;
@@ -1002,6 +1068,7 @@ export class RoomStore {
       UNION ALL SELECT 'note-marker', COUNT(*) FROM notes WHERE marker_asset_id = @id
       UNION ALL SELECT 'sheet-portrait', COUNT(*) FROM character_sheets WHERE portrait_asset_id = @id
       UNION ALL SELECT 'sheet-ability', COUNT(*) FROM character_abilities WHERE asset_id = @id
+      UNION ALL SELECT 'token', COUNT(*) FROM nechronica_tokens WHERE asset_id = @id
     `).all({ id: assetId }) as Array<{ kind: BoardAssetUsageKind; count: number }>;
     const systemSheets = this.db.prepare("SELECT system_data_json FROM character_sheets WHERE system_data_json IS NOT NULL AND instr(system_data_json, @id) > 0")
       .all({ id: assetId }) as Array<{ system_data_json: string }>;
@@ -1058,8 +1125,15 @@ export class RoomStore {
       SELECT 1 FROM board_objects AS object
       JOIN board_layers AS layer ON layer.id = object.layer_id
       WHERE object.asset_id = ? AND layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
+      UNION ALL
+      SELECT 1 FROM board_tokens AS token
+      JOIN board_layers AS layer ON layer.id = token.layer_id
+      LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
+      LEFT JOIN character_sheets AS sheet ON sheet.id = COALESCE(token.sheet_id, source.sheet_id)
+      WHERE COALESCE(source.asset_id, sheet.portrait_asset_id) = ?
+        AND layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
       LIMIT 1
-    `).get(assetId, scene));
+    `).get(assetId, scene, assetId, scene));
   }
 
   getObjects(scene: BoardScene = 'board'): BoardImage[] {
@@ -1276,6 +1350,124 @@ export class RoomStore {
   }
   deleteSticker(id: string): void { this.db.prepare('DELETE FROM stickers WHERE id = ?').run(id); }
 
+  /* ---------- Nechronica tokens ---------- */
+
+  getTokens(): NechronicaToken[] {
+    return (this.db.prepare('SELECT * FROM nechronica_tokens ORDER BY created_at ASC, rowid ASC').all() as TokenRow[]).map(toToken);
+  }
+  getToken(id: string): NechronicaToken | undefined {
+    const row = this.db.prepare('SELECT * FROM nechronica_tokens WHERE id = ?').get(id) as TokenRow | undefined;
+    return row ? toToken(row) : undefined;
+  }
+  getTokenBySheet(sheetId: string): NechronicaToken | undefined {
+    const row = this.db.prepare('SELECT * FROM nechronica_tokens WHERE sheet_id = ?').get(sheetId) as TokenRow | undefined;
+    return row ? toToken(row) : undefined;
+  }
+  /** Creates the token entity and its dedicated sheet in one transaction. */
+  createToken(token: TokenInput, sheet: SheetInput): void {
+    this.db.transaction(() => {
+      this.createSheet({ ...sheet, kind: 'token', assignedPlayerId: null, assignedPlayerName: null });
+      this.db.prepare('INSERT INTO nechronica_tokens (id, name, asset_id, sheet_id) VALUES (?, ?, ?, ?)')
+        .run(token.id, token.name, token.assetId, token.sheetId);
+    })();
+  }
+  /** Keeps the token entity and its sheet name/portrait in sync. */
+  updateToken(id: string, patch: TokenPatch): void {
+    const token = this.getToken(id);
+    if (!token) throw new Error('Токен не найден.');
+    const columns = { name: 'name', assetId: 'asset_id' } as const;
+    const entries = Object.entries(patch) as Array<[keyof TokenPatch, string]>;
+    if (!entries.length) return;
+    this.db.transaction(() => {
+      this.db.prepare(`UPDATE nechronica_tokens SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`)
+        .run({ id, ...Object.fromEntries(entries) });
+      if (patch.name !== undefined) this.db.prepare('UPDATE character_sheets SET character_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(patch.name, token.sheetId);
+      if (patch.assetId !== undefined) this.db.prepare('UPDATE character_sheets SET portrait_asset_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(patch.assetId, token.sheetId);
+    })();
+  }
+  /** Removes the token, its sheet and every board placement through cascades. */
+  deleteToken(id: string): boolean {
+    const token = this.getToken(id);
+    if (!token) return false;
+    this.db.prepare('DELETE FROM character_sheets WHERE id = ?').run(token.sheetId);
+    return true;
+  }
+
+  private boardTokenQuery(): string {
+    return `SELECT token.*,
+      COALESCE(source.name, sheet.character_name) AS resolved_name,
+      COALESCE(source.asset_id, sheet.portrait_asset_id) AS resolved_asset_id,
+      sheet.assigned_player_id AS resolved_owner_id,
+      COALESCE(token.sheet_id, source.sheet_id) AS resolved_sheet_id
+      FROM board_tokens AS token
+      LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
+      LEFT JOIN character_sheets AS sheet ON sheet.id = COALESCE(token.sheet_id, source.sheet_id)`;
+  }
+  getBoardToken(id: string): BoardToken | undefined {
+    const row = this.db.prepare(`${this.boardTokenQuery()} WHERE token.id = ?`).get(id) as BoardTokenJoinedRow | undefined;
+    return row ? toBoardToken(row) : undefined;
+  }
+  getBoardTokens(scene: BoardScene = 'board'): BoardToken[] {
+    return (this.db.prepare(`${this.boardTokenQuery()}
+      JOIN board_layers AS layer ON layer.id = token.layer_id
+      WHERE layer.scene = ? ORDER BY token.order_index ASC`).all(scene) as BoardTokenJoinedRow[]).map(toBoardToken);
+  }
+  getVisibleBoardTokens(scene: BoardScene = 'board'): BoardToken[] {
+    return (this.db.prepare(`${this.boardTokenQuery()}
+      JOIN board_layers AS layer ON layer.id = token.layer_id
+      WHERE layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
+      ORDER BY token.order_index ASC`).all(scene) as BoardTokenJoinedRow[]).map(toBoardToken);
+  }
+  findBoardTokenByTokenId(tokenId: string): BoardToken | undefined {
+    const row = this.db.prepare(`${this.boardTokenQuery()} WHERE token.token_id = ?`).get(tokenId) as BoardTokenJoinedRow | undefined;
+    return row ? toBoardToken(row) : undefined;
+  }
+  findBoardTokenBySheetId(sheetId: string): BoardToken | undefined {
+    const row = this.db.prepare(`${this.boardTokenQuery()} WHERE token.sheet_id = ?`).get(sheetId) as BoardTokenJoinedRow | undefined;
+    return row ? toBoardToken(row) : undefined;
+  }
+  createBoardToken(token: BoardTokenInput): void {
+    const orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_tokens WHERE layer_id = ?').get(token.layerId) as { next: number }).next;
+    this.db.prepare(`INSERT INTO board_tokens (id, token_id, sheet_id, layer_id, x, y, width, height, order_index)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(token.id, token.tokenId, token.sheetId, token.layerId, token.x, token.y, token.width, token.height, orderIndex);
+  }
+  updateBoardToken(id: string, patch: BoardTokenPatch): void {
+    const columns: Record<keyof BoardTokenPatch, string> = { x: 'x', y: 'y', width: 'width', height: 'height', layerId: 'layer_id', orderIndex: 'order_index' };
+    const entries = Object.entries(patch) as Array<[keyof BoardTokenPatch, BoardTokenPatch[keyof BoardTokenPatch]]>;
+    if (!entries.length) return;
+    this.db.prepare(`UPDATE board_tokens SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')} WHERE id = @id`)
+      .run({ id, ...Object.fromEntries(entries) });
+  }
+  /**
+   * Removes a board placement. A GM/NPC token from the library also hides all
+   * revealed Nechronica abilities and body parts of its sheet again, in the
+   * same transaction, so the next placement starts unknown to players.
+   * Player character placements (`token_id` is null) are untouched.
+   */
+  deleteBoardToken(id: string): void {
+    this.db.transaction(() => {
+      const row = this.db.prepare('SELECT token_id FROM board_tokens WHERE id = ?').get(id) as { token_id: string | null } | undefined;
+      this.db.prepare('DELETE FROM board_tokens WHERE id = ?').run(id);
+      if (!row?.token_id) return;
+      const token = this.getToken(row.token_id);
+      if (token) this.resetTokenSheetReveals(token.sheetId);
+    })();
+  }
+
+  /** Hides every ability and body part of a Nechronica token sheet again. */
+  private resetTokenSheetReveals(sheetId: string): void {
+    const row = this.db.prepare('SELECT system_id, sheet_kind, system_data_json FROM character_sheets WHERE id = ?')
+      .get(sheetId) as { system_id: string; sheet_kind: CharacterSheetKind; system_data_json: string | null } | undefined;
+    if (!row || row.system_id !== 'nechronica' || row.sheet_kind !== 'token' || !row.system_data_json) return;
+    let data: unknown;
+    try { data = JSON.parse(row.system_data_json) as unknown; } catch { return; }
+    const next = hideSheetReveals(data);
+    if (next === undefined) return;
+    this.db.prepare('UPDATE character_sheets SET system_data_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(JSON.stringify(next), sheetId);
+  }
+
   getSheets(): CharacterSheet[] {
     const rows = this.db.prepare(`SELECT * FROM character_sheets
       ORDER BY assigned_player_id IS NULL DESC, assigned_player_name COLLATE NOCASE ASC, character_name COLLATE NOCASE ASC, updated_at DESC`).all() as SheetRow[];
@@ -1349,36 +1541,70 @@ export class RoomStore {
         ORDER BY assigned_player_id IS NULL DESC, assigned_player_name COLLATE NOCASE ASC, character_name COLLATE NOCASE ASC, updated_at DESC`).all(active.id, active.version) as SheetRow[];
       return rows.map((row) => this.hydrateSheet(row));
     }
-    const rows = this.db.prepare(`SELECT * FROM character_sheets
-      WHERE assigned_player_id IS NOT NULL AND system_id = ? AND system_version = ?
+    const assignedRows = this.db.prepare(`SELECT * FROM character_sheets
+      WHERE assigned_player_id IS NOT NULL AND system_id = ? AND system_version = ? AND sheet_kind = 'character'
       ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(active.id, active.version) as SheetRow[];
-    return rows.map((row) => this.hydrateSheet(row));
+    const assignedIds = new Set(assignedRows.map((row) => row.id));
+    const tokenIds = this.playerVisibleTokenSheetIds().filter((id) => !assignedIds.has(id));
+    const tokenRows = tokenIds.length
+      ? this.db.prepare(`SELECT * FROM character_sheets
+          WHERE id IN (${tokenIds.map(() => '?').join(', ')}) AND system_id = ? AND system_version = ?
+          ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(...tokenIds, active.id, active.version) as SheetRow[]
+      : [];
+    return [...assignedRows, ...tokenRows].map((row) => projectSheetForViewer(this.hydrateSheet(row), identity.role));
   }
   getSheet(id: string): CharacterSheet | undefined {
     const row = this.db.prepare('SELECT * FROM character_sheets WHERE id = ?').get(id) as SheetRow | undefined;
     return row ? this.hydrateSheet(row) : undefined;
   }
-  /** Players only receive sheets that have an assigned player; unassigned drafts stay GM-only. */
+  /**
+   * Sheet ids reachable by a player through a visible board token. A token
+   * placement points either at a GM token (and through it at its sheet) or at
+   * a player's assigned sheet. GM-only or invisible layers never qualify.
+   */
+  private playerVisibleTokenSheetIds(): string[] {
+    const rows = this.db.prepare(`SELECT DISTINCT COALESCE(token.sheet_id, source.sheet_id) AS sheet_id
+      FROM board_tokens AS token
+      JOIN board_layers AS layer ON layer.id = token.layer_id
+      LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
+      WHERE layer.audience = 'all-players' AND layer.visible = 1
+        AND layer.scene = ?
+        AND COALESCE(token.sheet_id, source.sheet_id) IS NOT NULL`).all(this.activeScene) as Array<{ sheet_id: string }>;
+    return rows.map((row) => row.sheet_id);
+  }
+  /**
+   * Players receive assigned character sheets plus sheets of visible tokens.
+   * Nechronica token sheets are additionally projected so hidden NPC records
+   * never leave the server in full.
+   */
   getSheetFor(id: string, identity: Identity): CharacterSheet | undefined {
     const sheet = this.getSheet(id);
     if (!sheet) return undefined;
     const active = this.fixedSystem;
     if (!active || sheet.systemId !== active.id || sheet.systemVersion !== active.version) return undefined;
-    if (identity.role === 'gm' || sheet.assignedPlayerId) return sheet;
+    if (identity.role === 'gm') return sheet;
+    if (sheet.kind === 'character' && sheet.assignedPlayerId) {
+      return projectSheetForViewer(sheet, identity.role);
+    }
+    if (sheet.kind === 'token' && this.playerVisibleTokenSheetIds().includes(sheet.id)) {
+      return projectSheetForViewer(sheet, identity.role);
+    }
     return undefined;
   }
   getSheetsByAssignedPlayer(participantId: string, systemId?: string): CharacterSheet[] {
     const active = this.fixedSystem;
     if (!active || (systemId !== undefined && systemId !== active.id)) return [];
-    const rows = this.db.prepare('SELECT * FROM character_sheets WHERE assigned_player_id = ? AND system_id = ? AND system_version = ? ORDER BY created_at ASC')
+    const rows = this.db.prepare("SELECT * FROM character_sheets WHERE assigned_player_id = ? AND system_id = ? AND system_version = ? AND sheet_kind = 'character' ORDER BY created_at ASC")
       .all(participantId, active.id, active.version) as SheetRow[];
     return rows.map((row) => this.hydrateSheet(row));
   }
   canEditSheet(id: string, identity: Identity): boolean {
     const active = this.fixedSystem;
     if (!active) return false;
-    const row = this.db.prepare('SELECT assigned_player_id, system_id, system_version FROM character_sheets WHERE id = ?').get(id) as { assigned_player_id: string | null; system_id: string; system_version: string } | undefined;
-    return Boolean(row) && row!.system_id === active.id && row!.system_version === active.version && (identity.role === 'gm' || row!.assigned_player_id === identity.participantId);
+    const row = this.db.prepare('SELECT assigned_player_id, system_id, system_version, sheet_kind FROM character_sheets WHERE id = ?').get(id) as { assigned_player_id: string | null; system_id: string; system_version: string; sheet_kind: CharacterSheetKind } | undefined;
+    if (!row || row.system_id !== active.id || row.system_version !== active.version) return false;
+    if (identity.role === 'gm') return true;
+    return row.sheet_kind === 'character' && row.assigned_player_id === identity.participantId;
   }
   assignSheet(id: string, playerId: string | null, playerName: string | null): void {
     this.assertSheetInFixedSystem(id);
@@ -1442,7 +1668,8 @@ export class RoomStore {
       catch { systemData = row.system_data_json; }
     }
     return {
-      id: row.id, creatorId: row.creator_id, creatorName: row.creator_name,
+      id: row.id, kind: row.sheet_kind === 'token' ? 'token' : 'character',
+      creatorId: row.creator_id, creatorName: row.creator_name,
       assignedPlayerId: row.assigned_player_id, assignedPlayerName: row.assigned_player_name,
       systemId: row.system_id, systemVersion: row.system_version, schemaVersion: row.schema_version,
       characterName: row.character_name, portraitAssetId: row.portrait_asset_id, characteristics,
@@ -1456,17 +1683,26 @@ export class RoomStore {
       throw new Error('Лист относится к другой игровой системе.');
     }
     this.db.prepare(`INSERT INTO character_sheets
-      (id, creator_id, creator_name, assigned_player_id, assigned_player_name, system_id, system_version, schema_version, character_name, portrait_asset_id, characteristics_json, fate, system_data_json, font_family)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(sheet.id, sheet.creatorId, sheet.creatorName, sheet.assignedPlayerId, sheet.assignedPlayerName, sheet.systemId, sheet.systemVersion, sheet.schemaVersion, sheet.characterName, sheet.portraitAssetId, JSON.stringify(sheet.characteristics), sheet.fate, sheet.systemData === undefined ? null : JSON.stringify(sheet.systemData), sheet.fontFamily ?? DEFAULT_BOARD_FONT);
+      (id, creator_id, creator_name, assigned_player_id, assigned_player_name, system_id, system_version, schema_version, character_name, portrait_asset_id, characteristics_json, fate, system_data_json, sheet_kind, font_family)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(sheet.id, sheet.creatorId, sheet.creatorName, sheet.assignedPlayerId, sheet.assignedPlayerName, sheet.systemId, sheet.systemVersion, sheet.schemaVersion, sheet.characterName, sheet.portraitAssetId, JSON.stringify(sheet.characteristics), sheet.fate, sheet.systemData === undefined ? null : JSON.stringify(sheet.systemData), sheet.kind ?? 'character', sheet.fontFamily ?? DEFAULT_BOARD_FONT);
   }
   updateSheet(id: string, patch: SheetPatch): void {
     this.assertSheetInFixedSystem(id);
+    const kind = (this.db.prepare('SELECT sheet_kind FROM character_sheets WHERE id = ?').get(id) as { sheet_kind: CharacterSheetKind }).sheet_kind;
     const columns: Record<keyof SheetPatch, string> = { characterName: 'character_name', portraitAssetId: 'portrait_asset_id', characteristics: 'characteristics_json', fate: 'fate', fontFamily: 'font_family', systemData: 'system_data_json' };
     const entries = Object.entries(patch) as Array<[keyof SheetPatch, SheetPatch[keyof SheetPatch]]>;
     if (!entries.length) return;
-    this.db.prepare(`UPDATE character_sheets SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`)
-      .run({ id, ...Object.fromEntries(entries.map(([key, value]) => [key, key === 'characteristics' || key === 'systemData' ? JSON.stringify(value) : value])) });
+    this.db.transaction(() => {
+      this.db.prepare(`UPDATE character_sheets SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`)
+        .run({ id, ...Object.fromEntries(entries.map(([key, value]) => [key, key === 'characteristics' || key === 'systemData' ? JSON.stringify(value) : value])) });
+      // Token sheets mirror their name and portrait into the token entity, so the
+      // library entry and the board token stay in sync after a sheet edit.
+      if (kind === 'token') {
+        if (patch.characterName !== undefined) this.db.prepare('UPDATE nechronica_tokens SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE sheet_id = ?').run(patch.characterName, id);
+        if (patch.portraitAssetId !== undefined) this.db.prepare('UPDATE nechronica_tokens SET asset_id = ?, updated_at = CURRENT_TIMESTAMP WHERE sheet_id = ?').run(patch.portraitAssetId, id);
+      }
+    })();
   }
   /** Replaces the opaque system payload and bumps the sheet timestamp. */
   updateSheetSystemData(id: string, data: unknown): void {
@@ -1576,6 +1812,7 @@ export class RoomStore {
         background: this.backgroundFor(scene),
         layers: allLayers,
         objects: this.getObjects(scene),
+        boardTokens: this.getBoardTokens(scene),
         stickers: this.getStickers(scene),
         noteMarkers: this.getNoteMarkers(scene),
       };
@@ -1586,6 +1823,7 @@ export class RoomStore {
       background: this.backgroundFor(scene),
       layers,
       objects: this.getObjects(scene).filter((object) => visibleIds.has(object.layerId)),
+      boardTokens: this.getVisibleBoardTokens(scene),
       stickers: this.getStickers(scene).filter((sticker) => visibleIds.has(sticker.layerId)),
       noteMarkers: this.getNoteMarkers(scene).filter((marker) => visibleIds.has(marker.layerId) && this.canReadNote(marker.noteId, identity)),
     };
@@ -1607,9 +1845,10 @@ export class RoomStore {
       personalNotes: this.listPersonalNotes(identity),
     };
     if (role === 'gm') {
+      const tokens = this.getTokens();
       return battleSupported
-        ? { ...common, battle: this.sceneSnapshot('battle', identity), assets: this.getAssets() }
-        : { ...common, assets: this.getAssets() };
+        ? { ...common, battle: this.sceneSnapshot('battle', identity), assets: this.getAssets(), tokens }
+        : { ...common, assets: this.getAssets(), tokens };
     }
     const availableAssets = this.getAssets().filter((asset) => this.canReadAsset(asset.id, identity, activeScene));
     return { ...common, availableAssets };

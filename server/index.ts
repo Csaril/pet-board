@@ -23,8 +23,10 @@ import { findSystemMetadata } from '../src/modules/manifest.js';
 import { rollFreeDice } from '../src/shared/dice.js';
 import { isRoomId } from '../src/shared/room.js';
 import { executeSheetCommand } from './sheets.js';
+import { executeTokenCommand } from './tokens.js';
 import { loadSystemServer } from './system-registry.js';
 import { acquireServerLock } from './instance-lock.js';
+import { initializeMemoryFragments } from './modules/nechronica/memory-fragments.js';
 import { CatalogRoomAccess, RoomManager, RoomUnavailableError, SingleRoomAccess, type RoomAccess, type RoomLease } from './room-manager.js';
 
 const COOKIE_PATH = '/';
@@ -140,6 +142,9 @@ interface RequestContext {
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<FastifyInstance> {
+  // The catalog is small (100 rows). Parse and validate it once at startup so
+  // the random-fragment button only filters an in-memory list.
+  initializeMemoryFragments();
   const config = options.config ?? loadConfig();
   const roomAccess: RoomAccess = options.roomAccess
     ?? (options.roomManager ? new CatalogRoomAccess(options.roomManager) : options.store ? new SingleRoomAccess(options.store, config) : undefined as never);
@@ -717,12 +722,15 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       }
       const requestId = command && typeof command === 'object' && typeof (command as { requestId?: unknown }).requestId === 'string'
         ? (command as { requestId: string }).requestId.slice(0, 64) : undefined;
+      let result: unknown;
       try {
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
         if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
+        } else if (input.type === 'sheet:token:place' || (typeof input.type === 'string' && (input.type.startsWith('token:') || input.type.startsWith('board-token:')))) {
+          result = await executeTokenCommand(lease.store, liveIdentity, input);
         } else if (typeof input.type === 'string' && input.type.startsWith('sheet:')) {
           await executeSheetCommand(lease.store, liveIdentity, input);
         } else if (input.type === 'room:background:set') {
@@ -745,7 +753,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         } else {
           executeBoardCommand(lease.store, liveIdentity, command);
         }
-        socket.send(JSON.stringify({ type: 'command:result', requestId, ok: true }));
+        socket.send(JSON.stringify({ type: 'command:result', requestId, ok: true, ...(result === undefined ? {} : { result }) }));
         sendStateToRoom(roomId);
       } catch (error) {
         const known = error instanceof BoardCommandError;
