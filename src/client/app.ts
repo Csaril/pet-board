@@ -396,7 +396,9 @@ function setupMenus(): void {
     const menuId = trigger.getAttribute('aria-controls');
     const menu = menuId ? document.getElementById(menuId) : undefined;
     menu?.addEventListener('click', (event) => {
-      if ((event.target as Element | null)?.closest('.menu-item')) closeMenus();
+      const target = event.target as Element | null;
+      // A nested dropdown trigger keeps its parent menu open while it opens its own.
+      if (target?.closest('.menu-item') && !target.closest('[data-menu-trigger]')) closeMenus();
     });
   }
   document.addEventListener('pointerdown', (event) => {
@@ -608,6 +610,7 @@ function currentSystemRoomView(): SystemRoomView {
       role: participant.role,
     })),
     activeScene: roomState?.activeScene,
+    catalog: roomState?.catalog,
   };
 }
 
@@ -631,6 +634,7 @@ const systemHost = new SystemHost({
       },
       services: {
         command: (type, data) => runCommand(type, data),
+        commandResult: (type, data) => runCommandWithResult(type, data),
         message: (text, error) => showCanvasMessage(text, error),
         getState: currentSystemRoomView,
         getIdentity: () => currentSystemIdentity() ?? fallbackIdentity,
@@ -693,6 +697,7 @@ function syncSystemModule(): Promise<void> {
       return;
     }
     renderDicePanel();
+    updateSheetsCatalogButton();
     if (openSheetId) renderSheetPanel();
   });
   systemActivation = activation;
@@ -1780,6 +1785,7 @@ function updateBoard(state: RoomMessage) {
   select<HTMLButtonElement>('#sticker-create').hidden = false;
   refreshCreateToggle();
   updateTokenUi();
+  updateSheetsCatalogButton();
   scheduleTopbarLayout();
   updateBattleControls();
   renderLayers();
@@ -2293,6 +2299,20 @@ function renderSheetsCatalog() {
 
 function tokenSystemEnabled(): boolean {
   return roomState?.system.fixed === true && roomState.system.id === 'nechronica';
+}
+
+/**
+ * The sheet list opens the same system-owned catalog without selecting a
+ * sheet. Availability follows the mounted module, so unsupported versions and
+ * other systems never show the entry point.
+ */
+function updateSheetsCatalogButton(): void {
+  const button = select<HTMLButtonElement>('#sheets-catalog');
+  const available = identity?.role === 'gm'
+    && roomState?.system.fixed === true
+    && roomState.system.id === 'nechronica'
+    && Boolean(systemHost.instance?.openCatalog);
+  button.hidden = !available;
 }
 
 function updateTokenUi(): void {
@@ -3352,6 +3372,7 @@ const ASSET_USAGE_LABELS: Record<BoardAssetUsage['kind'], string> = {
   'sheet-system': 'Изображения на системных листах',
   'dice-reference': 'Изображения в истории',
   'token': 'Токены',
+  'catalog-preset': 'Пресеты каталога Nechronica',
 };
 
 function renderAssetUsage(usage: BoardAssetUsage[]): void {
@@ -3501,6 +3522,9 @@ select<HTMLButtonElement>('#sheets-close').addEventListener('click', () => {
   sheetsPanel.hidden = true;
   select<HTMLButtonElement>('#sheets-toggle').setAttribute('aria-expanded', 'false');
 });
+select<HTMLButtonElement>('#sheets-catalog').addEventListener('click', () => {
+  systemHost.openCatalog();
+});
 select<HTMLButtonElement>('#tokens-toggle').addEventListener('click', () => {
   if (identity?.role !== 'gm' || !tokenSystemEnabled()) return;
   tokensPanel.hidden = !tokensPanel.hidden;
@@ -3521,6 +3545,11 @@ select<HTMLButtonElement>('#token-image-pick').addEventListener('click', () => o
 select<HTMLButtonElement>('#token-open-sheet').addEventListener('click', () => {
   const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
   if (token) openTokenSheet(token);
+});
+select<HTMLButtonElement>('#token-duplicate').addEventListener('click', () => {
+  const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
+  if (!token) return;
+  void runCommand('board-token:duplicate', { id: token.id });
 });
 select<HTMLButtonElement>('#token-remove').addEventListener('click', () => {
   const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);

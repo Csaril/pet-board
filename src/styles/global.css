@@ -203,8 +203,21 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .topbar-more-menu .topbar-group:first-child { border-top: 0; }
 .topbar-more-menu .topbar-group-actions { flex-wrap: wrap; gap: 5px; }
 .topbar-more-menu .board-background-control { width: 100%; }
-.topbar-theme-control { display: grid; gap: 5px; padding: 8px 4px; border-top: 1px solid var(--border-subtle); }
-.topbar-theme-control:first-child { border-top: 0; }
+/* Tool entries inside «Ещё» reuse the compact navigation-item look of «Заметки»/«Библиотека». */
+.topbar-nav-icon { display: none; }
+.topbar-more-menu [data-topbar-group="battle"],
+.topbar-more-menu [data-topbar-group="sheets"],
+.topbar-more-menu [data-topbar-group="tokens"] { display: block; width: 100%; padding: 0; }
+.topbar-more-menu [data-topbar-group="battle"] > .topbar-group-label,
+.topbar-more-menu [data-topbar-group="sheets"] > .topbar-group-label,
+.topbar-more-menu [data-topbar-group="tokens"] > .topbar-group-label { display: none; }
+.topbar-more-menu [data-topbar-group="battle"] > .topbar-group-actions,
+.topbar-more-menu [data-topbar-group="sheets"] > .topbar-group-actions,
+.topbar-more-menu [data-topbar-group="tokens"] > .topbar-group-actions { display: block; }
+.topbar-more-menu [data-topbar-group="battle"] .menu-anchor { display: block; width: 100%; }
+.topbar-more-menu .topbar-nav-icon { display: inline-block; }
+.topbar-more-menu .menu-item .menu-caret { margin-left: auto; }
+.topbar-theme-control { display: grid; gap: 5px; padding: 8px 4px; border-bottom: 1px solid var(--border-subtle); }
 .theme-toggle { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
 .theme-toggle button { height: 30px; flex: 1 1 0; margin: 0; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .theme-toggle button:hover { background: var(--hover); color: var(--text-primary); }
@@ -241,6 +254,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .layers-expand { align-self: flex-start; width: 36px; height: 42px; flex: 0 0 36px; margin: 18px 0 0; padding: 0; border: 1px solid var(--border); border-left: 0; border-radius: 0 8px 8px 0; background: var(--surface); color: var(--text-secondary); font-size: 17px; box-shadow: 3px 3px 9px var(--shadow-soft); }
 .layers-expand:hover { background: var(--hover-bg); }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-heading-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
 .panel-heading .eyebrow { margin: 0 0 5px; }
 .panel-heading h2 { font-size: 17px; }
 .icon-button { width: 32px; padding: 0; font-size: 19px; }
@@ -1180,3 +1194,127 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   #create-toggle { padding: 0 9px; }
 }
 .topbar-more-menu .topbar-group-label { display: block; }
+
+/* ---------- Nechronica catalog ---------- */
+.nechronica-catalog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: var(--overlay);
+}
+.nechronica-catalog-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 100%);
+  max-height: min(90vh, 940px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: 0 22px 70px var(--shadow-float);
+}
+.nechronica-catalog-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.nechronica-catalog-title h2 { margin: 0; font-size: 19px; }
+.nechronica-catalog-title p { margin: 4px 0 0; }
+.nechronica-catalog-header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nechronica-catalog-header-tools button { width: auto; height: 32px; margin: 0; padding: 0 12px; font-size: 11px; }
+.nechronica-catalog-scope-switch { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
+.nechronica-catalog-scope-switch button { height: 26px; margin: 0; padding: 0 10px; font-size: 11px; }
+.nechronica-catalog-settings-button { display: inline-flex; align-items: center; gap: 6px; }
+.nechronica-catalog-settings-button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.nechronica-catalog-settings-icon { font-size: 13px; line-height: 1; }
+.nechronica-catalog-layout { display: grid; grid-template-columns: 208px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; }
+.nechronica-catalog-nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; padding: 10px 10px 16px 14px; border-right: 1px solid var(--border-subtle); }
+.nechronica-catalog-nav-item { display: flex; align-items: center; gap: 9px; width: 100%; height: 36px; margin: 0; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-body); font-size: 12px; font-weight: 600; text-align: left; }
+.nechronica-catalog-nav-item:hover { background: var(--hover); color: var(--text-primary); }
+.nechronica-catalog-nav-item.active { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 2px 0 0 var(--accent); }
+.nechronica-catalog-nav-icon { width: 16px; flex: 0 0 16px; color: var(--text-secondary); font-size: 13px; text-align: center; }
+.nechronica-catalog-nav-item.active .nechronica-catalog-nav-icon { color: var(--accent-text); }
+.nechronica-catalog-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nechronica-catalog-content { min-height: 0; overflow-y: auto; padding: 12px 18px 16px; }
+.nechronica-catalog-add-hint { margin: 0 0 12px; padding: 9px 11px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent-border); border-radius: 8px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
+.nechronica-catalog-settings-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 18px 18px; }
+.nechronica-catalog-settings-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.nechronica-catalog-settings-head h3 { margin: 0; font-size: 16px; }
+.nechronica-catalog-settings-head p { margin: 4px 0 0; }
+.nechronica-catalog-settings-head button { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
+.nechronica-catalog-settings-group { margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-secondary); }
+.nechronica-catalog-settings-group h3 { margin: 0 0 3px; font-size: 14px; }
+.nechronica-catalog-settings-group > p { margin: 0 0 6px; }
+.nechronica-catalog-switch { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 8px 0; border-top: 1px solid var(--border-subtle); color: var(--text-body); font-size: 12px; cursor: pointer; }
+.nechronica-catalog-switch-label { min-width: 0; }
+.nechronica-catalog-switch input { position: relative; flex: 0 0 38px; width: 38px; height: 22px; margin: 0; padding: 0; appearance: none; -webkit-appearance: none; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.nechronica-catalog-switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-secondary); transition: transform .15s ease, background .15s ease; }
+.nechronica-catalog-switch input:checked { border-color: var(--accent); background: var(--accent-soft); }
+.nechronica-catalog-switch input:checked::after { transform: translateX(16px); background: var(--accent-text); }
+.nechronica-catalog-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nechronica-catalog-settings-note { margin: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
+.nechronica-catalog-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.nechronica-catalog-toolbar button { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
+.nechronica-catalog-group-list { display: grid; gap: 8px; }
+.nechronica-catalog-group-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-secondary); }
+.nechronica-catalog-group-open { flex: 1 1 180px; width: auto; height: 32px; margin: 0; padding: 0 10px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.nechronica-catalog-group-meta { color: var(--text-secondary); font-size: 11px; }
+.nechronica-catalog-group-heading { margin: 0 0 10px; font-size: 16px; }
+.nechronica-catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.nechronica-catalog-card { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-secondary); }
+.nechronica-catalog-card-head { display: flex; align-items: start; gap: 8px; min-width: 0; }
+.nechronica-catalog-thumb { width: 46px; height: 46px; flex: 0 0 46px; object-fit: contain; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.nechronica-catalog-thumb.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 18px; font-weight: 700; }
+.nechronica-catalog-card-title { min-width: 0; flex: 1 1 auto; }
+.nechronica-catalog-card-title h4 { margin: 0; overflow: hidden; color: var(--text-primary); font-size: 13px; line-height: 1.35; text-overflow: ellipsis; }
+.nechronica-catalog-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.nechronica-catalog-badge { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.nechronica-catalog-badge.type-ordinary { border-color: var(--accent-border); color: var(--accent-text); }
+.nechronica-catalog-badge.type-special { border-color: #9b6bc4; color: #7b4aa6; }
+.nechronica-catalog-badge.type-dod { border-color: #bd7b20; color: #8a5812; }
+.nechronica-catalog-badge.type-hidden { border-color: var(--danger); color: var(--danger); }
+.nechronica-catalog-badge.scope-npc { border-color: #5b7fa8; color: #3f6288; }
+.nechronica-catalog-effect { display: -webkit-box; overflow: hidden; margin: 0; color: var(--text-body); font-size: 11px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.nechronica-catalog-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: auto; }
+.nechronica-catalog-card-actions button, .nechronica-catalog-card-actions select { width: auto; height: 29px; margin: 0; padding: 0 9px; font-size: 10px; }
+.nechronica-catalog-tier { margin-bottom: 14px; }
+.nechronica-catalog-tier-heading { margin: 0 0 7px; color: var(--text-label); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+.nechronica-catalog-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; max-width: 760px; }
+.nechronica-catalog-form-heading, .nechronica-catalog-form > .nechronica-catalog-field:has(textarea), .nechronica-catalog-image-control, .nechronica-catalog-form-actions { grid-column: 1 / -1; }
+.nechronica-catalog-form-heading h3 { margin: 0 0 2px; font-size: 16px; }
+.nechronica-catalog-field { display: grid; gap: 4px; min-width: 0; }
+.nechronica-catalog-field-label { color: var(--text-label); font-size: 11px; }
+.nechronica-catalog-field input, .nechronica-catalog-field select, .nechronica-catalog-field textarea { width: 100%; min-width: 0; padding: 0 9px; border: 1px solid var(--input-border); border-radius: 7px; font: inherit; font-size: 12px; }
+.nechronica-catalog-field input, .nechronica-catalog-field select { height: 34px; }
+.nechronica-catalog-field textarea { min-height: 96px; padding: 8px 9px; line-height: 1.5; resize: vertical; }
+.nechronica-catalog-image-control { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.nechronica-catalog-image-control button { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
+.nechronica-catalog-form-thumb { width: 48px; height: 48px; flex: 0 0 48px; object-fit: contain; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.nechronica-catalog-form-thumb.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 18px; font-weight: 700; }
+.nechronica-catalog-form-actions { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 4px; }
+.nechronica-catalog-form-actions button { width: auto; height: 32px; margin: 0; padding: 0 12px; font-size: 11px; }
+.nechronica-catalog-delete-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px; border: 1px solid var(--danger); border-radius: 7px; background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--danger); font-size: 11px; }
+.nechronica-catalog-delete-confirm button { width: auto; height: 27px; margin: 0; padding: 0 9px; font-size: 10px; }
+.nechronica-catalog-notice { min-height: 16px; margin: 0; padding: 0 18px 12px; color: var(--text-secondary); font-size: 11px; }
+@media (max-width: 760px) {
+  .nechronica-catalog-layout { display: flex; flex-direction: column; }
+  .nechronica-catalog-nav { flex: 0 0 auto; flex-direction: row; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .nechronica-catalog-nav-item { width: auto; flex: 0 0 auto; height: 32px; padding: 0 10px; white-space: nowrap; }
+  .nechronica-catalog-nav-item.active { box-shadow: inset 0 -2px 0 var(--accent); }
+  .nechronica-catalog-content { flex: 1 1 auto; }
+}
+@media (max-width: 640px) {
+  .nechronica-catalog-overlay { padding: 8px; }
+  .nechronica-catalog-dialog { max-height: 94vh; }
+  .nechronica-catalog-grid { grid-template-columns: 1fr; }
+  .nechronica-catalog-form { grid-template-columns: 1fr; }
+}

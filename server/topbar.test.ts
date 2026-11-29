@@ -14,6 +14,15 @@ function sliceBetween(source: string, start: string, end: string): string {
   return source.slice(from, to);
 }
 
+test('theme control is the first entry in the More menu', () => {
+  const themeIndex = indexSource.indexOf('id="topbar-theme-control"');
+  const notesIndex = indexSource.indexOf('id="notes-toggle"');
+  const libraryIndex = indexSource.indexOf('id="library-toggle"');
+  assert.ok(themeIndex >= 0, 'theme control exists');
+  assert.ok(themeIndex < notesIndex, 'theme sits above Notes');
+  assert.ok(themeIndex < libraryIndex, 'theme sits above Library');
+});
+
 test('topbar: three zones and a shared create menu for GM and players', async (t) => {
   await t.test('1. GM sees both creation actions, player only sticker creation', () => {
     assert.equal(shouldHideGmOnlyElement('gm', { manual: false, hidden: true }), false);

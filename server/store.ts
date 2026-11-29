@@ -6,6 +6,7 @@ import type { BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground,
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
 import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
+import { ensureNechronicaCatalogSchema, getNechronicaCatalogFor, isNechronicaCatalogAssetReadable } from './nechronica-catalog.js';
 
 export type Role = 'gm' | 'player';
 export interface Identity { participantId: string; name: string; role: Role }
@@ -410,8 +411,8 @@ export class RoomStore {
       CREATE INDEX IF NOT EXISTS nechronica_tokens_asset ON nechronica_tokens(asset_id);
       CREATE TABLE IF NOT EXISTS board_tokens (
         id TEXT PRIMARY KEY,
-        token_id TEXT UNIQUE REFERENCES nechronica_tokens(id) ON DELETE CASCADE,
-        sheet_id TEXT UNIQUE REFERENCES character_sheets(id) ON DELETE CASCADE,
+        token_id TEXT REFERENCES nechronica_tokens(id) ON DELETE CASCADE,
+        sheet_id TEXT REFERENCES character_sheets(id) ON DELETE CASCADE,
         layer_id TEXT NOT NULL REFERENCES board_layers(id) ON DELETE CASCADE,
         x REAL NOT NULL,
         y REAL NOT NULL,
@@ -421,6 +422,8 @@ export class RoomStore {
         CHECK (token_id IS NOT NULL OR sheet_id IS NOT NULL)
       );
       CREATE INDEX IF NOT EXISTS board_tokens_layer_order ON board_tokens(layer_id, order_index);
+      CREATE INDEX IF NOT EXISTS board_tokens_token ON board_tokens(token_id);
+      CREATE INDEX IF NOT EXISTS board_tokens_sheet ON board_tokens(sheet_id);
       CREATE TABLE IF NOT EXISTS character_counters (
         id TEXT PRIMARY KEY,
         sheet_id TEXT NOT NULL REFERENCES character_sheets(id) ON DELETE CASCADE,
@@ -448,6 +451,7 @@ export class RoomStore {
       CREATE INDEX IF NOT EXISTS character_abilities_asset ON character_abilities(asset_id);
     `);
     this.migrateParticipantsAndSessions();
+    this.migrateBoardTokenUniqueness();
     this.db.exec('CREATE INDEX IF NOT EXISTS sessions_participant ON sessions(participant_id)');
     const sheetColumns = this.db.pragma('table_info(character_sheets)') as Array<{ name: string }>;
     if (sheetColumns.length > 0 && !sheetColumns.some((column) => column.name === 'creator_id')) {
@@ -652,11 +656,57 @@ export class RoomStore {
     this.db.prepare('INSERT OR IGNORE INTO room (id, name) VALUES (1, ?)').run(roomName);
     this.migrateRoomSystem();
     this.createRoomSystemTriggers();
+    ensureNechronicaCatalogSchema(this.db);
     this.ensureActiveSceneSupported();
     for (const scene of ['board', 'battle'] as const) {
       const layerCount = (this.db.prepare('SELECT COUNT(*) AS count FROM board_layers WHERE scene = ?').get(scene) as { count: number }).count;
       if (layerCount === 0) this.createLayer(scene === 'board' ? 'Основной слой' : 'Боевая карта', 'all-players', scene);
     }
+  }
+
+  /**
+   * Earlier rooms allowed only one placement per token entity or sheet. Several
+   * board copies now share one entity, so the UNIQUE constraints must go. SQLite
+   * cannot drop them in place; the table is rebuilt while every placement row,
+   * including its order, is copied verbatim.
+   */
+  private migrateBoardTokenUniqueness(): void {
+    const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'board_tokens'").get() as { sql: string } | undefined;
+    if (!row || !/token_id\s+TEXT\s+UNIQUE|sheet_id\s+TEXT\s+UNIQUE/i.test(row.sql)) {
+      this.db.exec('CREATE INDEX IF NOT EXISTS board_tokens_token ON board_tokens(token_id)');
+      this.db.exec('CREATE INDEX IF NOT EXISTS board_tokens_sheet ON board_tokens(sheet_id)');
+      return;
+    }
+    const indexes = (this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'board_tokens' AND sql IS NOT NULL").all() as Array<{ sql: string }>).map((entry) => entry.sql);
+    this.db.pragma('foreign_keys = OFF');
+    try {
+      this.db.transaction(() => {
+        this.db.exec('DROP TABLE IF EXISTS board_tokens_new');
+        this.db.exec(`CREATE TABLE board_tokens_new (
+          id TEXT PRIMARY KEY,
+          token_id TEXT REFERENCES nechronica_tokens(id) ON DELETE CASCADE,
+          sheet_id TEXT REFERENCES character_sheets(id) ON DELETE CASCADE,
+          layer_id TEXT NOT NULL REFERENCES board_layers(id) ON DELETE CASCADE,
+          x REAL NOT NULL,
+          y REAL NOT NULL,
+          width REAL NOT NULL,
+          height REAL NOT NULL,
+          order_index INTEGER NOT NULL,
+          CHECK (token_id IS NOT NULL OR sheet_id IS NOT NULL)
+        )`);
+        this.db.exec(`INSERT INTO board_tokens_new (id, token_id, sheet_id, layer_id, x, y, width, height, order_index)
+          SELECT id, token_id, sheet_id, layer_id, x, y, width, height, order_index FROM board_tokens`);
+        this.db.exec('DROP TABLE board_tokens');
+        this.db.exec('ALTER TABLE board_tokens_new RENAME TO board_tokens');
+        for (const sql of indexes) this.db.exec(sql);
+      })();
+    } finally {
+      this.db.pragma('foreign_keys = ON');
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS board_tokens_token ON board_tokens(token_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS board_tokens_sheet ON board_tokens(sheet_id)');
+    const violations = this.db.pragma('foreign_key_check') as unknown[];
+    if (violations.length > 0) throw new Error('Не удалось проверить целостность размещений токенов после миграции.');
   }
 
   /**
@@ -1069,6 +1119,9 @@ export class RoomStore {
       UNION ALL SELECT 'sheet-portrait', COUNT(*) FROM character_sheets WHERE portrait_asset_id = @id
       UNION ALL SELECT 'sheet-ability', COUNT(*) FROM character_abilities WHERE asset_id = @id
       UNION ALL SELECT 'token', COUNT(*) FROM nechronica_tokens WHERE asset_id = @id
+      UNION ALL SELECT 'catalog-preset',
+        (SELECT COUNT(*) FROM nechronica_catalog_abilities WHERE image_asset_id = @id)
+        + (SELECT COUNT(*) FROM nechronica_catalog_body_presets WHERE image_asset_id = @id)
     `).all({ id: assetId }) as Array<{ kind: BoardAssetUsageKind; count: number }>;
     const systemSheets = this.db.prepare("SELECT system_data_json FROM character_sheets WHERE system_data_json IS NOT NULL AND instr(system_data_json, @id) > 0")
       .all({ id: assetId }) as Array<{ system_data_json: string }>;
@@ -1290,6 +1343,7 @@ export class RoomStore {
     if (this.isAssetUsedByPublicObject(assetId, scene)) return true;
     if (this.isAssetUploadedBy(assetId, identity.participantId)) return true;
     if (this.isAssetUsedBySheet(assetId, identity)) return true;
+    if (isNechronicaCatalogAssetReadable(this.db, assetId, identity)) return true;
     const noteIds = this.db.prepare('SELECT note_id FROM note_assets WHERE asset_id = ?').all(assetId) as Array<{ note_id: string }>;
     const markerNoteIds = this.db.prepare("SELECT id AS note_id FROM notes WHERE marker_asset_id = ? AND marker_type = 'image'").all(assetId) as Array<{ note_id: string }>;
     return [...noteIds, ...markerNoteIds].some(({ note_id }) => this.canReadNote(note_id, identity));
@@ -1441,8 +1495,9 @@ export class RoomStore {
   }
   /**
    * Removes a board placement. A GM/NPC token from the library also hides all
-   * revealed Nechronica abilities and body parts of its sheet again, in the
-   * same transaction, so the next placement starts unknown to players.
+   * revealed Nechronica abilities and body parts of its sheet again, but only
+   * when the last placement of that token entity is gone. Several placements
+   * may share one entity, so the reveal state survives while any copy remains.
    * Player character placements (`token_id` is null) are untouched.
    */
   deleteBoardToken(id: string): void {
@@ -1450,6 +1505,8 @@ export class RoomStore {
       const row = this.db.prepare('SELECT token_id FROM board_tokens WHERE id = ?').get(id) as { token_id: string | null } | undefined;
       this.db.prepare('DELETE FROM board_tokens WHERE id = ?').run(id);
       if (!row?.token_id) return;
+      const remaining = this.db.prepare('SELECT 1 FROM board_tokens WHERE token_id = ? LIMIT 1').get(row.token_id);
+      if (remaining) return;
       const token = this.getToken(row.token_id);
       if (token) this.resetTokenSheetReveals(token.sheetId);
     })();
@@ -1843,6 +1900,7 @@ export class RoomStore {
       diceRolls: this.getDiceRolls(),
       sheets: this.getSheetsFor(identity),
       personalNotes: this.listPersonalNotes(identity),
+      catalog: getNechronicaCatalogFor(this, identity),
     };
     if (role === 'gm') {
       const tokens = this.getTokens();

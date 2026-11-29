@@ -14,6 +14,7 @@ import {
   NECHRONICA_DEFAULT_BODY_NAME_FONT,
   NECHRONICA_DEFAULT_FETTER_NAME_FONT,
   NECHRONICA_DEFAULT_MEMORY_FONT,
+  NECHRONICA_BODY_ZONES,
   NECHRONICA_LIMITS,
   NECHRONICA_SHEET_SCHEMA_VERSION,
   NechronicaSheetSchemaError,
@@ -35,6 +36,7 @@ import type {
   SystemSheetCommandContext,
 } from '../../system-contract.js';
 import { takeRandomMemoryFragment } from './memory-fragments.js';
+import { resolveCatalogAdditions } from '../../nechronica-catalog.js';
 import {
   processedRandomMemory,
   randomMemoryRequestKey,
@@ -534,6 +536,28 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       // failed save can never announce a memory that is not actually there.
       saveReferenceCard(store, identity, fresh, referenceForMemory(memory, fresh.id));
       rememberRandomMemory(requestKey, memory.id);
+      return true;
+    }
+    case 'sheet:nechronica:catalog:add': {
+      assertKeys(command, ['entries']);
+      const existingBasicPresetIds = new Set<string>();
+      for (const zone of NECHRONICA_BODY_ZONES) {
+        for (const part of data.bodyParts[zone]) {
+          if (typeof part.catalogPresetId === 'string') existingBasicPresetIds.add(part.catalogPresetId);
+        }
+      }
+      const { additions, skipped } = resolveCatalogAdditions(store, identity, sheet, command.entries, existingBasicPresetIds);
+      for (const addition of additions) {
+        if (addition.kind === 'ability') {
+          data.abilities.push(newAbility(addition.preset, store, identity, sheet.kind === 'token'));
+          continue;
+        }
+        const part = newBodyPart(addition.preset, store, identity, sheet.kind === 'token');
+        if (addition.basicPresetId) part.catalogPresetId = addition.basicPresetId;
+        data.bodyParts[addition.zone].push(part);
+      }
+      if (additions.length > 0) saveData(context, data);
+      context.result = { added: additions.length, skipped };
       return true;
     }
     case 'sheet:nechronica:create': {

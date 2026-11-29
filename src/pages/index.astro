@@ -63,7 +63,7 @@ import '../styles/global.css';
             <span class="topbar-group-label">Боевая карта</span>
             <div class="topbar-group-actions">
               <div class="menu-anchor">
-                <button id="battle-map-toggle" class="tool-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="battle-map-menu" data-menu-trigger="battle-map-menu">Боевая карта <span class="menu-caret" aria-hidden="true">▾</span></button>
+                <button id="battle-map-toggle" class="tool-button menu-item" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="battle-map-menu" data-menu-trigger="battle-map-menu"><span class="topbar-nav-icon" aria-hidden="true">▣</span> Боевая карта <span class="menu-caret" aria-hidden="true">▾</span></button>
                 <div id="battle-map-menu" class="dropdown-menu" role="menu" aria-label="Боевая карта" hidden>
                   <button id="battle-preview-toggle" class="menu-item" type="button" role="menuitem" aria-pressed="false"><span aria-hidden="true">✎</span> Редактировать боевую карту</button>
                   <button id="battle-activate" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">▶</span> Вызвать боевую карту</button>
@@ -75,13 +75,13 @@ import '../styles/global.css';
           <section class="topbar-group" data-topbar-group="sheets" aria-label="Персонажи">
             <span class="topbar-group-label">Персонажи</span>
             <div class="topbar-group-actions">
-              <button id="sheets-toggle" class="tool-button" type="button" aria-controls="sheets-panel" aria-expanded="false">Листы</button>
+              <button id="sheets-toggle" class="tool-button menu-item" type="button" aria-controls="sheets-panel" aria-expanded="false"><span class="topbar-nav-icon" aria-hidden="true">▤</span> Листы</button>
             </div>
           </section>
           <section class="topbar-group gm-only" data-topbar-group="tokens" aria-label="Токены" hidden>
             <span class="topbar-group-label">Токены</span>
             <div class="topbar-group-actions">
-              <button id="tokens-toggle" class="tool-button" type="button" aria-controls="tokens-panel" aria-expanded="false">Токены</button>
+              <button id="tokens-toggle" class="tool-button menu-item" type="button" aria-controls="tokens-panel" aria-expanded="false"><span class="topbar-nav-icon" aria-hidden="true">◉</span> Токены</button>
             </div>
           </section>
           <div class="menu-anchor topbar-create">
@@ -98,16 +98,16 @@ import '../styles/global.css';
           <span id="connection" class="status"><i></i><span>Подключение…</span></span>
           <button id="topbar-more-toggle" class="tool-button topbar-more-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-more-menu" data-menu-trigger="topbar-more-menu" hidden>Ещё <span class="menu-caret" aria-hidden="true">▾</span></button>
           <div id="topbar-more-menu" class="dropdown-menu topbar-more-menu" role="menu" aria-label="Ещё" hidden>
-            <div id="topbar-more-static" class="topbar-more-static" role="none">
-              <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
-              <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
-            </div>
             <div id="topbar-theme-control" class="topbar-theme-control" role="none">
               <span class="topbar-group-label">Тема интерфейса</span>
               <div class="theme-toggle" role="group" aria-label="Тема интерфейса">
                 <button id="theme-light" type="button" aria-pressed="true" title="Светлая тема">☀ Светлая</button>
                 <button id="theme-dark" type="button" aria-pressed="false" title="Тёмная тема">☾ Тёмная</button>
               </div>
+            </div>
+            <div id="topbar-more-static" class="topbar-more-static" role="none">
+              <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
+              <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
             </div>
           </div>
           <button id="leave" class="tool-button secondary" type="button">Выйти</button>
@@ -155,6 +155,7 @@ import '../styles/global.css';
           <div id="token-tools" class="object-tools token-tools" hidden>
             <span id="token-selection-name" class="selection-name">Токен</span>
             <button id="token-open-sheet" type="button">Открыть лист</button>
+            <button id="token-duplicate" type="button">Дублировать на доске</button>
             <button id="token-remove" class="danger" type="button" hidden>Убрать с доски</button>
           </div>
           <div id="note-place-hint" class="canvas-message" role="status" hidden>Нажмите на доске, чтобы поставить метку заметки · Esc — отмена</div>
@@ -227,7 +228,7 @@ import '../styles/global.css';
       </aside>
 
       <aside id="sheets-panel" class="library-panel sheets-panel" hidden>
-        <div class="panel-heading"><div><p class="eyebrow">Персонажи</p><h2>Листы</h2></div><button id="sheets-close" class="icon-button" type="button" aria-label="Закрыть каталог листов">×</button></div>
+        <div class="panel-heading"><div><p class="eyebrow">Персонажи</p><h2>Листы</h2></div><div class="panel-heading-actions"><button id="sheets-catalog" class="sheet-catalog-action" type="button" hidden>Каталог</button><button id="sheets-close" class="icon-button" type="button" aria-label="Закрыть каталог листов">×</button></div></div>
         <p class="panel-note">Один игрок может иметь несколько листов. Назначенный лист редактирует игрок, любой лист — ведущий. Остальные участники могут только просматривать.</p>
         <ul id="sheets-list" class="sheets-list"></ul>
       </aside>

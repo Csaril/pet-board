@@ -315,3 +315,24 @@ test('the NPC reveal reset survives a store restart', async () => {
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('duplicated NPC placements keep reveals until the last copy is removed', () => withStore('duplicate-reset', async (store) => {
+  const { boardTokenId, sheetId } = await createPlacedToken(store);
+  const abilityId = await addAbility(store, sheetId, 'Claw');
+  await executeSheetCommand(store, gm, { type: 'sheet:nechronica:reference', sheetId, kind: 'ability', id: abilityId });
+  assert.equal(rawData(store, sheetId).abilities[0]?.hidden, false);
+
+  const copy = await executeTokenCommand(store, gm, { type: 'board-token:duplicate', id: boardTokenId }) as { boardTokenId: string };
+  assert.notEqual(copy.boardTokenId, boardTokenId);
+
+  // One copy removed: the shared reveal must survive while the source remains.
+  await executeTokenCommand(store, gm, { type: 'board-token:delete', id: copy.boardTokenId });
+  assert.equal(rawData(store, sheetId).abilities[0]?.hidden, false);
+  assert.ok(store.getBoardToken(boardTokenId));
+  assert.ok(store.getSheet(sheetId), 'the shared sheet is preserved');
+
+  // The last placement removed: the reveal resets, but the sheet/entity stay.
+  await executeTokenCommand(store, gm, { type: 'board-token:delete', id: boardTokenId });
+  assert.equal(rawData(store, sheetId).abilities[0]?.hidden, true);
+  assert.ok(store.getSheet(sheetId));
+}));

@@ -24,6 +24,7 @@ import { rollFreeDice } from '../src/shared/dice.js';
 import { isRoomId } from '../src/shared/room.js';
 import { executeSheetCommand } from './sheets.js';
 import { executeTokenCommand } from './tokens.js';
+import { executeNechronicaCatalogCommand } from './nechronica-catalog.js';
 import { loadSystemServer } from './system-registry.js';
 import { acquireServerLock } from './instance-lock.js';
 import { initializeMemoryFragments } from './modules/nechronica/memory-fragments.js';
@@ -731,8 +732,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           lease.store.saveDiceRoll(entry);
         } else if (input.type === 'sheet:token:place' || (typeof input.type === 'string' && (input.type.startsWith('token:') || input.type.startsWith('board-token:')))) {
           result = await executeTokenCommand(lease.store, liveIdentity, input);
+        } else if (typeof input.type === 'string' && input.type.startsWith('catalog:')) {
+          result = executeNechronicaCatalogCommand(lease.store, liveIdentity, input);
         } else if (typeof input.type === 'string' && input.type.startsWith('sheet:')) {
-          await executeSheetCommand(lease.store, liveIdentity, input);
+          result = await executeSheetCommand(lease.store, liveIdentity, input);
         } else if (input.type === 'room:background:set') {
           if (liveIdentity.role !== 'gm') throw new BoardCommandError('Только ведущий может менять фон доски.');
           if (Object.keys(input).some((key) => !['type', 'requestId', 'background', 'scene'].includes(key))) throw new BoardCommandError('Некорректные настройки фона.');

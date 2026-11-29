@@ -27,6 +27,8 @@ export interface SystemSheetCommandContext {
   command: Record<string, unknown> & { type?: string };
   /** Sheet already checked against the active room system and edit rights. */
   sheet: CharacterSheet;
+  /** Optional value returned to the client as the acknowledged command result. */
+  result?: unknown;
 }
 
 export interface SystemRollContext {

@@ -124,6 +124,28 @@ function playerLayer(store: RoomStore, scene: BoardScene): ReturnType<RoomStore[
 }
 
 /**
+ * Finds a free spot for a board copy. Offsets are world units, so the result is
+ * independent of the camera zoom and the copy never lands on the source.
+ */
+const DUPLICATE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [32, 0], [0, 32], [32, 32], [-32, 0], [0, -32], [-32, -32],
+  [64, 0], [0, 64], [64, 64], [-64, 0], [0, -64], [-64, -64],
+];
+function overlaps(placement: BoardToken, x: number, y: number, width: number, height: number): boolean {
+  return x < placement.x + placement.width && x + width > placement.x
+    && y < placement.y + placement.height && y + height > placement.y;
+}
+function duplicatePosition(source: BoardToken, placements: BoardToken[]): { x: number; y: number } {
+  for (const [dx, dy] of DUPLICATE_OFFSETS) {
+    const x = source.x + dx;
+    const y = source.y + dy;
+    if (!placements.some((placement) => overlaps(placement, x, y, source.width, source.height))) return { x, y };
+  }
+  const [firstX, firstY] = DUPLICATE_OFFSETS[0]!;
+  return { x: source.x + firstX, y: source.y + firstY };
+}
+
+/**
  * Nechronica token commands.
  *
  * GM tokens live in `nechronica_tokens` with a dedicated sheet; player tokens
@@ -283,6 +305,38 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
       }
       store.updateBoardToken(token.id, patch);
       return;
+    }
+    case 'board-token:duplicate': {
+      const source = store.getBoardToken(text(command.id, 'ID токена на доске', 64));
+      if (!source) throw new BoardCommandError('Токен на доске не найден.');
+      const layer = store.getLayer(source.layerId);
+      if (!layer) throw new BoardCommandError('Слой токена не найден.');
+      if (layer.locked) throw new BoardCommandError('Слой заблокирован.');
+      if (identity.role !== 'gm') {
+        if (source.ownerId === null || source.ownerId !== identity.participantId) {
+          throw new BoardCommandError('Можно дублировать только свой токен.');
+        }
+        if (layer.audience !== 'all-players' || !layer.visible) throw new BoardCommandError('Токен недоступен.');
+        if (layer.scene !== store.activeScene) throw new BoardCommandError('Игрок не может изменять неактивную сцену.');
+      }
+      // Only the placement is copied. Both copies keep the same token entity
+      // and sheet, so every game-state change stays shared. The source itself
+      // is not an obstacle: the first copy appears 32 world units to the right,
+      // and only other placements push it to the next deterministic offset.
+      const position = duplicatePosition(
+        source,
+        store.getBoardTokens(layer.scene).filter((entry) => entry.layerId === layer.id && entry.id !== source.id),
+      );
+      const boardTokenId = randomUUID();
+      store.createBoardToken({
+        id: boardTokenId,
+        tokenId: source.tokenId,
+        sheetId: source.tokenId === null ? source.sheetId : null,
+        layerId: layer.id,
+        x: position.x, y: position.y,
+        width: source.width, height: source.height,
+      });
+      return { boardTokenId, tokenId: source.tokenId, sheetId: source.sheetId };
     }
     case 'board-token:delete': {
       const token = store.getBoardToken(text(command.id, 'ID токена на доске', 64));

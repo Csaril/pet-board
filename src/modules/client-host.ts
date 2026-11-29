@@ -121,6 +121,14 @@ export class SystemHost {
     this.mounted?.instance.renderRollControls?.();
   }
 
+  /** Opens the mounted system's sheet-independent management surface. */
+  openCatalog(): boolean {
+    const instance = this.mounted?.instance;
+    if (!instance?.openCatalog) return false;
+    instance.openCatalog();
+    return true;
+  }
+
   private disposeMounted(): void {
     const mounted = this.mounted;
     this.mounted = undefined;

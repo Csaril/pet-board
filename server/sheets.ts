@@ -5,7 +5,7 @@ import { findSystemMetadata, type SystemMetadata } from '../src/modules/manifest
 import { BoardCommandError, SYSTEM_MISMATCH } from './board.js';
 import type { RoomStore, Identity } from './store.js';
 import { loadSystemServer } from './system-registry.js';
-import type { SystemServerModule } from './system-contract.js';
+import type { SystemServerModule, SystemSheetCommandContext } from './system-contract.js';
 import { objectValue, owns, text } from './validation.js';
 
 type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
@@ -72,7 +72,7 @@ function requireAdvanced(module: SystemServerModule, active: SystemMetadata): Sy
  * The implementation is loaded lazily by the exact room pair. Common fields
  * (name, portrait, font, assignment, deletion) stay in the core.
  */
-export async function executeSheetCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<void> {
+export async function executeSheetCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
   const command = objectValue(raw, 'Команда') as Command;
   const active = activeSystemMetadata(store);
   switch (command.type) {
@@ -143,10 +143,11 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
       if (command.type && ADVANCED_COMMAND.test(command.type)) {
         const sheet = editableSheet(store, identity, command.sheetId);
         const module = requireAdvanced(await loadSystemServer(active.id, active.version), active);
-        if (!module.executeSheetCommand || !module.executeSheetCommand({ store, identity, command, sheet })) {
+        const context: SystemSheetCommandContext = { store, identity, command, sheet };
+        if (!module.executeSheetCommand || !module.executeSheetCommand(context)) {
           throw new BoardCommandError('Неизвестная команда листа персонажа.');
         }
-        return;
+        return context.result;
       }
       throw new BoardCommandError('Неизвестная команда листа персонажа.');
     }

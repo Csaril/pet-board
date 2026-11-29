@@ -1,4 +1,5 @@
 import type { BoardFontFamily, CharacterSheet, SheetCharacteristicKey } from '../shared/board.js';
+import type { NechronicaCatalog } from '../shared/nechronica-catalog.js';
 import type { SheetRollContext } from '../shared/sheet-ui.js';
 
 export type SystemRole = 'gm' | 'player';
@@ -28,6 +29,8 @@ export interface SystemRoomView {
   system: SystemRuntimeInfo;
   participants: readonly SystemParticipant[];
   activeScene?: 'board' | 'battle';
+  /** Filtered Nechronica catalog; absent in rooms of other systems. */
+  catalog?: NechronicaCatalog;
 }
 
 export type SheetFocusCollection = 'abilities' | 'body' | 'fetters' | 'memories';
@@ -60,6 +63,8 @@ export interface SheetAssetPickerRequest {
 export interface SystemClientServices {
   /** Resolves true only when the server acknowledged the command. */
   command(type: string, data?: Record<string, unknown>): Promise<boolean>;
+  /** Sends a command and returns the acknowledged result payload, if any. */
+  commandResult(type: string, data?: Record<string, unknown>): Promise<unknown>;
   message(text: string, error?: boolean): void;
   getState(): SystemRoomView;
   getIdentity(): SystemIdentity;
@@ -106,6 +111,11 @@ export interface SystemClientModule {
   readonly ownsProfile?: boolean;
   renderSheet?(sheet: CharacterSheet, options: SystemSheetRenderOptions): void;
   renderRollControls?(): void;
+  /**
+   * Opens a system-owned management surface that is not tied to a sheet,
+   * such as the Nechronica catalog from the GM sheet list.
+   */
+  openCatalog?(): void;
 }
 
 /** Dynamic imports expose a factory so every room/tab gets a fresh instance. */

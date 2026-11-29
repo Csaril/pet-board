@@ -19,6 +19,7 @@ import {
   type NechronicaMemory,
   type NechronicaSheetData,
 } from './schema.js';
+import { createNechronicaCatalogUi } from './catalog-ui.js';
 
 const ZONES: readonly NechronicaBodyZone[] = ['head', 'arms', 'torso', 'legs'];
 const ZONE_LABELS: Record<NechronicaBodyZone, string> = { head: 'Голова', arms: 'Руки', torso: 'Торс', legs: 'Ноги' };
@@ -104,6 +105,10 @@ export function createClientModule(): SystemClientModule {
   let previousMemoryIds: Set<string> | undefined;
 
   const services = () => context!.services;
+  const catalogUi = createNechronicaCatalogUi({
+    services: () => services(),
+    sheet: () => currentSheet,
+  });
 
   function send(type: string, data: Record<string, unknown>): void {
     if (!currentSheet) return;
@@ -439,7 +444,7 @@ export function createClientModule(): SystemClientModule {
         currentAssetId: sheet.portraitAssetId,
         select(assetId) { void services().command('sheet:update', { id: sheet.id, changes: { portraitAssetId: assetId } }); },
       }));
-      profileEditor.append(labeled('Имя персонажа', nameInput), pick);
+      profileEditor.append(labeled('Имя персонажа', nameInput), pick, catalogUi.button());
       headerNode.append(profileEditor);
     }
     return headerNode;
@@ -922,6 +927,7 @@ export function createClientModule(): SystemClientModule {
     },
 
     dispose() {
+      catalogUi.dispose();
       controls?.remove();
       controls = undefined;
       actorSelect = undefined;
@@ -961,6 +967,7 @@ export function createClientModule(): SystemClientModule {
       }
       currentSheet = sheet;
       currentOptions = options;
+      catalogUi.refresh();
       const container = context.elements.sheet;
       let data: NechronicaSheetData;
       try {
@@ -987,6 +994,9 @@ export function createClientModule(): SystemClientModule {
       else if (activeTab === 'Инфо') body.append(renderInfo(data, options));
       else body.append(renderMemories(data, options));
       container.append(body);
+    },
+    openCatalog() {
+      catalogUi.openList();
     },
   };
 }

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import Database from 'better-sqlite3';
 import WebSocket from 'ws';
 import { buildServer } from './index.js';
 import { executeSheetCommand } from './sheets.js';
@@ -440,8 +441,7 @@ test('WebSocket routing reaches token and board-token commands', async () => {
   }
 });
 
-test('token UI keeps a round dialog preview and an interactive board hit area', () => {
-  const css = readFileSync('src/styles/global.css', 'utf8');
+test('token UI keeps a round dialog preview and an interactive board hit area', () => {  const css = readFileSync('src/styles/global.css', 'utf8');
   const client = readFileSync('src/client/app.ts', 'utf8');
 
   // The preview must stay square even next to the image button.
@@ -455,4 +455,138 @@ test('token UI keeps a round dialog preview and an interactive board hit area', 
   assert.match(client, /fill: 'rgba\(0,0,0,0\)'/);
   assert.match(client, /radius: radius \+ 3/);
   assert.match(client, /sheetTokenPlace\.textContent = ownTokenPlacement \? 'Показать токен' : 'Создать токен'/);
+});
+
+test('board-token:duplicate copies only the placement and keeps one shared sheet', () => withStore('board-duplicate', async (store) => {
+  createAsset(store, 'art');
+  const { tokenId, sheetId } = await createToken(store, gm, 'Ghoul');
+  const layer = store.getLayers('board').find((entry) => entry.audience === 'all-players' && entry.visible && !entry.locked)!;
+  const source = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId, layerId: layer.id, x: 100, y: 100, size: 64,
+  }) as { boardTokenId: string };
+
+  const copy = await executeTokenCommand(store, gm, { type: 'board-token:duplicate', id: source.boardTokenId }) as {
+    boardTokenId: string; tokenId: string; sheetId: string;
+  };
+  assert.notEqual(copy.boardTokenId, source.boardTokenId);
+  assert.equal(copy.tokenId, tokenId);
+  assert.equal(copy.sheetId, sheetId);
+
+  const original = store.getBoardToken(source.boardTokenId);
+  const duplicate = store.getBoardToken(copy.boardTokenId);
+  assert.ok(original && duplicate);
+  assert.equal(duplicate.tokenId, tokenId);
+  assert.equal(duplicate.sheetId, sheetId);
+  assert.equal(duplicate.layerId, original.layerId);
+  assert.equal(duplicate.width, original.width);
+  assert.equal(duplicate.height, original.height);
+  assert.equal(duplicate.x, original.x + 32, 'the first copy is offset 32 world units');
+  assert.equal(duplicate.y, original.y);
+  assert.equal(store.getTokens().length, 1, 'no new token entity');
+  assert.equal(store.getSheets().filter((entry) => entry.kind === 'token').length, 1, 'no new token sheet');
+
+  // Moving or deleting one placement never touches the other or the entity.
+  await executeTokenCommand(store, gm, { type: 'board-token:update', id: copy.boardTokenId, changes: { x: 500, y: 500 } });
+  assert.equal(store.getBoardToken(source.boardTokenId)?.x, original.x);
+  assert.equal(store.getBoardToken(copy.boardTokenId)?.x, 500);
+  await executeTokenCommand(store, gm, { type: 'board-token:delete', id: copy.boardTokenId });
+  assert.equal(store.getBoardToken(copy.boardTokenId), undefined);
+  assert.ok(store.getBoardToken(source.boardTokenId));
+  assert.ok(store.getToken(tokenId));
+  assert.ok(store.getSheet(sheetId));
+}));
+
+test('board-token:duplicate enforces owner, NPC and layer rights', () => withStore('board-duplicate-rights', async (store) => {
+  createAsset(store, 'portrait');
+  store.recordAssetUploader('portrait', player.participantId);
+  const sheetId = await createPlayerSheet(store, player, 'Ari Doll');
+  await executeSheetCommand(store, player, { type: 'sheet:update', id: sheetId, changes: { portraitAssetId: 'portrait' } });
+  const own = await executeTokenCommand(store, player, {
+    type: 'sheet:token:place', sheetId, x: 10, y: 10, size: 64,
+  }) as { boardTokenId: string };
+
+  const ownCopy = await executeTokenCommand(store, player, { type: 'board-token:duplicate', id: own.boardTokenId }) as { boardTokenId: string };
+  assert.ok(ownCopy.boardTokenId);
+  assert.equal(store.getBoardToken(ownCopy.boardTokenId)?.sheetId, sheetId);
+  assert.equal(store.getBoardToken(ownCopy.boardTokenId)?.ownerId, player.participantId);
+
+  await assert.rejects(
+    () => executeTokenCommand(store, otherPlayer, { type: 'board-token:duplicate', id: own.boardTokenId }),
+    /только свой токен/i,
+  );
+
+  createAsset(store, 'art');
+  const npc = await createToken(store, gm, 'Ghoul');
+  const layer = store.getLayers('board').find((entry) => entry.audience === 'all-players' && entry.visible && !entry.locked)!;
+  const npcPlacement = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId: npc.tokenId, layerId: layer.id, x: 100, y: 100, size: 64,
+  }) as { boardTokenId: string };
+  await assert.rejects(
+    () => executeTokenCommand(store, player, { type: 'board-token:duplicate', id: npcPlacement.boardTokenId }),
+    /только свой токен/i,
+  );
+
+  const npcCopy = await executeTokenCommand(store, gm, { type: 'board-token:duplicate', id: npcPlacement.boardTokenId }) as { boardTokenId: string };
+  assert.ok(npcCopy.boardTokenId);
+  assert.equal(store.getBoardToken(npcCopy.boardTokenId)?.tokenId, npc.tokenId);
+
+  // A locked layer blocks even the GM.
+  const locked = store.createLayer('Закрыто', 'gm-only');
+  const lockedPlacementId = 'locked-placement';
+  store.createBoardToken({ id: lockedPlacementId, tokenId: npc.tokenId, sheetId: null, layerId: locked.id, x: 0, y: 0, width: 64, height: 64 });
+  store.updateLayer(locked.id, { locked: true });
+  await assert.rejects(
+    () => executeTokenCommand(store, gm, { type: 'board-token:duplicate', id: lockedPlacementId }),
+    /заблокирован/i,
+  );
+}));
+
+test('legacy unique board_tokens migrate to several placements per entity', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-tokens-migrate-'));
+  let tokenId = '';
+  let layerId = '';
+  let store = new RoomStore(dataDir, 'Campaign');
+  try {
+    store.initializeSystem('nechronica', '1.3.0');
+    createAsset(store, 'art');
+    tokenId = (await createToken(store, gm, 'Ghoul')).tokenId;
+    layerId = store.getLayers('board')[0]!.id;
+  } finally {
+    store.close();
+  }
+
+  const legacy = new Database(join(dataDir, 'room.sqlite'));
+  legacy.exec(`
+    DROP TABLE board_tokens;
+    CREATE TABLE board_tokens (
+      id TEXT PRIMARY KEY,
+      token_id TEXT UNIQUE REFERENCES nechronica_tokens(id) ON DELETE CASCADE,
+      sheet_id TEXT UNIQUE REFERENCES character_sheets(id) ON DELETE CASCADE,
+      layer_id TEXT NOT NULL REFERENCES board_layers(id) ON DELETE CASCADE,
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      width REAL NOT NULL,
+      height REAL NOT NULL,
+      order_index INTEGER NOT NULL,
+      CHECK (token_id IS NOT NULL OR sheet_id IS NOT NULL)
+    );
+    CREATE INDEX board_tokens_layer_order ON board_tokens(layer_id, order_index);
+  `);
+  legacy.prepare(`INSERT INTO board_tokens (id, token_id, sheet_id, layer_id, x, y, width, height, order_index)
+    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0)`).run('legacy-placement', tokenId, layerId, 10, 20, 64, 64);
+  legacy.close();
+
+  store = new RoomStore(dataDir, 'Campaign');
+  try {
+    const restored = store.getBoardToken('legacy-placement');
+    assert.equal(restored?.tokenId, tokenId);
+    assert.equal(restored?.x, 10);
+    const schema = store.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'board_tokens'").get() as { sql: string };
+    assert.doesNotMatch(schema.sql, /UNIQUE/i);
+    store.createBoardToken({ id: 'second-placement', tokenId, sheetId: null, layerId, x: 100, y: 100, width: 64, height: 64 });
+    assert.equal(store.getBoardTokens().filter((entry) => entry.tokenId === tokenId).length, 2);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

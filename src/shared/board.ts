@@ -1,3 +1,5 @@
+import type { NechronicaCatalog } from './nechronica-catalog.js';
+
 export type LayerAudience = 'gm-only' | 'all-players';
 export type BoardBackground = 'black' | 'gray';
 export type BoardFontFamily = 'default' | 'caveat' | 'amatic';
@@ -84,7 +86,7 @@ export interface BoardAsset {
   createdAt: string;
 }
 
-export type BoardAssetUsageKind = 'board-object' | 'note-attachment' | 'note-marker' | 'sheet-portrait' | 'sheet-ability' | 'sheet-system' | 'dice-reference' | 'token';
+export type BoardAssetUsageKind = 'board-object' | 'note-attachment' | 'note-marker' | 'sheet-portrait' | 'sheet-ability' | 'sheet-system' | 'dice-reference' | 'token' | 'catalog-preset';
 
 export interface BoardAssetUsage {
   kind: BoardAssetUsageKind;
@@ -260,6 +262,11 @@ export interface BoardSnapshot {
   sheets: CharacterSheet[];
   system: RoomSystemState;
   diceRolls: DiceRollEntry[];
+  /**
+   * Room-level Nechronica catalog, already filtered for the requesting identity.
+   * Players never receive NPC or hidden presets. Other systems leave it absent.
+   */
+  catalog?: NechronicaCatalog;
 }
 
 export interface BoardSceneSnapshot {
