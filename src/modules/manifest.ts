@@ -6,6 +6,13 @@
  * so the core can validate a room, expose capabilities and choose an exact
  * lazy loader without executing any system code.
  */
+import {
+  BLEACH_WTM_SHEET_SCHEMA_VERSION,
+  BLEACH_WTM_SYSTEM_ID,
+  BLEACH_WTM_SYSTEM_NAME,
+  BLEACH_WTM_SYSTEM_VERSION,
+} from './system/bleach-wtm/module.js';
+
 export interface SystemCapabilities {
   /** The system owns the second saved board scene used as its battle map. */
   battleMap: boolean;
@@ -26,7 +33,6 @@ export interface FeatureModuleDescriptor {
   version: string;
   name: string;
 }
-
 /** `id@version` is the only key used by loaders and caches. */
 export function systemKey(id: string, version: string): string {
   return `${id}@${version}`;
@@ -71,6 +77,13 @@ export const systemMetadata: readonly SystemMetadata[] = [
     name: 'Nechronica',
     sheetSchemaVersion: 1,
     capabilities: { battleMap: true },
+  },
+  {
+    id: BLEACH_WTM_SYSTEM_ID,
+    version: BLEACH_WTM_SYSTEM_VERSION,
+    name: BLEACH_WTM_SYSTEM_NAME,
+    sheetSchemaVersion: BLEACH_WTM_SHEET_SCHEMA_VERSION,
+    capabilities: { battleMap: false },
   },
 ] as const;
 

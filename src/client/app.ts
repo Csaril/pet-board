@@ -2026,16 +2026,7 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
     open.className = 'secondary';
     open.textContent = 'Открыть воспоминание';
     open.addEventListener('click', () => openMemoryReference(roll));
-    const copy = document.createElement('button');
-    copy.type = 'button';
-    copy.className = 'secondary';
-    copy.textContent = 'Скопировать ссылку';
-    copy.disabled = !memorySheetId || !memoryId;
-    copy.addEventListener('click', () => {
-      if (!memorySheetId || !memoryId) return;
-      void copyText(sheetMemoryUrl(location.href, memorySheetId, memoryId), 'Ссылка на воспоминание скопирована.');
-    });
-    actions.append(open, copy);
+    actions.append(open);
     card.append(actions);
   } else {
     const descriptionText = reference?.description || '';
@@ -2435,6 +2426,8 @@ function renderTokensLibrary(): void {
     const placed = allBoardTokens().some((entry) => entry.tokenId === token.id);
     const item = document.createElement('li');
     item.className = 'token-library-item';
+    const identityBlock = document.createElement('div');
+    identityBlock.className = 'token-library-identity';
     const thumb = document.createElement('img');
     thumb.className = 'token-library-thumb';
     thumb.src = assetUrl(token.assetId);
@@ -2450,8 +2443,9 @@ function renderTokensLibrary(): void {
       badge.textContent = 'На доске';
       copy.append(badge);
     }
+    identityBlock.append(thumb, copy);
     const actions = document.createElement('div');
-    actions.className = 'sheet-catalog-actions';
+    actions.className = 'token-library-actions';
     const open = document.createElement('button');
     open.type = 'button'; open.className = 'sheet-catalog-action'; open.textContent = 'Лист';
     open.addEventListener('click', () => openSheetById(token.sheetId, true));
@@ -2478,7 +2472,7 @@ function renderTokensLibrary(): void {
       void runCommand('token:delete', { id: token.id });
     });
     actions.append(open, place, edit, duplicate, remove);
-    item.append(thumb, copy, actions);
+    item.append(identityBlock, actions);
     tokensList.append(item);
   }
 }
@@ -2552,15 +2546,6 @@ function openMemoryLink(sheetId: string, memoryId: string): void {
   openSheet(sheet);
 }
 
-async function copyText(text: string, success: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    showCanvasMessage(success);
-  } catch {
-    window.prompt('Скопируйте ссылку', text);
-  }
-}
-
 function openMemoryReference(roll: DiceRollEntry): void {
   const sheetId = roll.reference?.sheetId ?? roll.characterId;
   const memoryId = roll.reference?.itemId;
@@ -2603,6 +2588,7 @@ function openSheet(sheet: CharacterSheet, compact = false) {
   const modeChanged = compact !== sheetPanelCompact;
   sheetPanelCompact = compact;
   sheetPanel.classList.toggle('is-compact-sheet', compact);
+  sheetPanel.classList.toggle('is-token-sheet', compact && sheet.kind === 'token');
   // The fixed sidebar is always expanded when it opens.
   if (compact && sheetPanel.classList.contains('is-collapsed')) setSheetCollapsed(false, false);
   openSheetId = sheet.id;
@@ -2631,7 +2617,7 @@ function closeSheetPanel() {
   editingAbilityId = undefined;
   sheetPanel.hidden = true;
   sheetPanelCompact = false;
-  sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet');
+  sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-token-sheet');
   saveSheetPanelPreference(wasCompact);
 }
 
@@ -2663,12 +2649,13 @@ function renderSheetPanel() {
     openSheetId = undefined;
     sheetPanel.hidden = true;
     sheetPanelCompact = false;
-    sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet');
+    sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-token-sheet');
     closeSheetRollPanel();
     saveSheetPanelPreference(wasCompact);
     return;
   }
   sheetPanel.classList.toggle('nechronica-theme', sheet.systemId === 'nechronica');
+  sheetPanel.classList.toggle('is-token-sheet', sheetPanelCompact && sheet.kind === 'token');
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
   const canEdit = canEditSheet(sheet);
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;

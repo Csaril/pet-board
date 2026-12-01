@@ -428,11 +428,17 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .sheet-catalog-assign select { min-width: 96px; flex: 1; height: 28px; padding: 0 6px; font-size: 10px; }
 .tokens-panel { width: min(390px, 92vw); }
 .tokens-list { display: grid; gap: 7px; margin: 12px 0 0; padding: 0; list-style: none; }
-.token-library-item { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.token-library-thumb { width: 46px; height: 46px; object-fit: cover; border: 1px solid #000; border-radius: 50%; background: var(--surface-secondary); }
-.token-library-copy { min-width: 0; display: grid; gap: 3px; }
+.token-library-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.token-library-identity { min-width: 0; display: flex; align-items: center; gap: 9px; }
+.token-library-thumb { width: 40px; height: 40px; flex: 0 0 40px; object-fit: cover; border: 1px solid #000; border-radius: 50%; background: var(--surface-secondary); }
+.token-library-copy { min-width: 0; display: grid; gap: 2px; }
 .token-library-copy strong { overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .token-library-copy .panel-note { margin: 0; color: var(--accent-text); font-size: 10px; font-weight: 700; }
+.token-library-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center; gap: 3px 4px; }
+.token-library-actions .sheet-catalog-action { width: 100%; height: 25px; margin: 0; padding: 0 6px; font-size: 9px; }
+@media (max-width: 460px) {
+  .token-library-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .token-image-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .token-image-preview { display: grid; flex: 0 0 auto; place-items: center; width: 72px; height: 72px; min-width: 72px; min-height: 72px; aspect-ratio: 1 / 1; overflow: hidden; border: 1px solid #000; border-radius: 50%; background: var(--surface-secondary); color: var(--text-tertiary); font-size: 26px; }
 .token-image-preview img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
@@ -594,6 +600,8 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .floating-sheet-panel.is-compact-sheet .nechronica-stat-label { font-size: 9px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-stat-value { font-size: 15px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-tabs { justify-content: flex-start; gap: 4px; padding: 7px 0; }
+/* Compact NPC token sheets center their tabs; player sheets keep the left alignment. */
+.floating-sheet-panel.is-compact-sheet.is-token-sheet .nechronica-tabs { justify-content: center; }
 .floating-sheet-panel.is-compact-sheet .nechronica-tab { flex: 0 1 auto; height: 27px; padding: 0 8px; font-size: 10px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-toolbar { gap: 5px; margin-bottom: 6px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-toolbar button { height: 27px; padding: 0 8px; font-size: 10px; }
@@ -1318,3 +1326,20 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   .nechronica-catalog-grid { grid-template-columns: 1fr; }
   .nechronica-catalog-form { grid-template-columns: 1fr; }
 }
+
+/* Bleach-WTM neutral sheet skeleton: common name/portrait plus a reserved area. */
+.bleach-wtm-sheet { display: grid; gap: 14px; }
+.bleach-wtm-header { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.bleach-wtm-portrait { width: 86px; height: 112px; flex: 0 0 86px; object-fit: contain; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-secondary); }
+.bleach-wtm-portrait.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 34px; font-weight: 700; }
+.bleach-wtm-identity { min-width: 0; flex: 1; display: grid; gap: 8px; }
+.bleach-wtm-name { margin: 0; font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; }
+.bleach-wtm-caption { margin: 0; color: var(--text-secondary); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+.bleach-wtm-name-label { display: grid; gap: 4px; color: var(--text-label); font-size: 11px; }
+.bleach-wtm-name-input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid var(--input-border); border-radius: 7px; font: inherit; font-size: 16px; font-weight: 700; }
+.bleach-wtm-portrait-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bleach-wtm-portrait-actions button { width: auto; height: 29px; margin: 0; padding: 0 10px; font-size: 11px; }
+.bleach-wtm-placeholder { display: grid; place-items: center; min-height: 150px; padding: 22px 16px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-secondary); text-align: center; }
+.bleach-wtm-placeholder p { max-width: 420px; margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-header { gap: 10px; }
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-portrait { width: 64px; height: 84px; flex-basis: 64px; }

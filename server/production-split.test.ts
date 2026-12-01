@@ -13,10 +13,14 @@ test('production build splits client and server system code', { skip: distReady 
   const pbtaChunk = [...sources].find(([, source]) => source.includes('Проверка PbtA'));
   const nechronicaChunk = [...sources].find(([, source]) => source.includes('Броски Nechronica'));
   const nechronicaAdvancedChunk = [...sources].find(([, source]) => source.includes('Узы и безумие'));
+  const bleachChunk = [...sources].find(([, source]) => source.includes('Структура листа Bleach-WTM будет добавлена на следующем этапе'));
   assert.ok(pbtaChunk, 'the PbtA client implementation must live in its own chunk');
   assert.ok(nechronicaChunk, 'the Nechronica client implementation must live in its own chunk');
   assert.ok(nechronicaAdvancedChunk, 'the Nechronica 1.3.0 sheet must live in its own chunk');
+  assert.ok(bleachChunk, 'the Bleach-WTM client implementation must live in its own chunk');
   assert.notEqual(pbtaChunk[0], nechronicaChunk[0], 'PbtA and Nechronica must not share a chunk');
+  assert.notEqual(bleachChunk[0], pbtaChunk[0], 'Bleach-WTM must not share the PbtA chunk');
+  assert.notEqual(bleachChunk[0], nechronicaChunk[0], 'Bleach-WTM must not share the Nechronica chunk');
 
   // The entry shell must not statically carry either system implementation.
   const entry = readFileSync('dist/index.html', 'utf8');
@@ -28,6 +32,7 @@ test('production build splits client and server system code', { skip: distReady 
     if (!source) continue;
     assert.doesNotMatch(source, /Проверка PbtA/);
     assert.doesNotMatch(source, /Броски Nechronica/);
+    assert.doesNotMatch(source, /Структура листа Bleach-WTM/);
   }
 
   assert.ok(existsSync('dist-server/server/modules/pbta-2d6/server.js'));
@@ -35,6 +40,7 @@ test('production build splits client and server system code', { skip: distReady 
   assert.ok(existsSync('dist-server/server/modules/nechronica/server-1.1.0.js'));
   assert.ok(existsSync('dist-server/server/modules/nechronica/server-1.2.0.js'));
   assert.ok(existsSync('dist-server/server/modules/nechronica/server-1.3.0.js'));
+  assert.ok(existsSync('dist-server/server/modules/bleach-wtm/server.js'));
   assert.equal(existsSync('dist-server/src/modules/system/pbta-2d6/client.js'), false, 'server build must not emit client chunks');
 
   const registry = readFileSync('dist-server/server/system-registry.js', 'utf8');
@@ -44,6 +50,7 @@ test('production build splits client and server system code', { skip: distReady 
   assert.match(registry, /nechronica@1\.1\.0/);
   assert.match(registry, /nechronica@1\.2\.0/);
   assert.match(registry, /nechronica@1\.3\.0/);
+  assert.match(registry, /bleach-wtm@1\.0\.0/);
 
   const entryServer = readFileSync('dist-server/server/index.js', 'utf8');
   assert.doesNotMatch(entryServer, /calculatePbtARoll/);

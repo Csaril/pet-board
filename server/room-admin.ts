@@ -103,7 +103,7 @@ export async function createRoom(options: {
   if (!name || name.length > 120) throw new RoomAdminError('Название комнаты должно содержать от 1 до 120 символов.');
   const module = findLatestSystemMetadata(options.systemId);
   if (!module) {
-    throw new RoomAdminError(`Неизвестная игровая система «${options.systemId}». Доступны: pbta-2d6, nechronica.`);
+    throw new RoomAdminError(`Неизвестная игровая система «${options.systemId}». Доступны: pbta-2d6, nechronica, bleach-wtm.`);
   }
   if (options.gmPassword.length < 10) throw new RoomAdminError('Пароль ведущего должен содержать не менее 10 символов.');
 

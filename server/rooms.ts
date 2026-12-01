@@ -88,7 +88,7 @@ function printUsage(): void {
   console.log([
     'Управление игровыми комнатами:',
     '  npm run rooms:init',
-    '  npm run rooms:create -- --name "Название" --system pbta-2d6|nechronica',
+    '  npm run rooms:create -- --name "Название" --system pbta-2d6|nechronica|bleach-wtm',
     '  npm run rooms:list',
     '  npm run rooms:disable -- <room-id>',
     '  npm run rooms:enable -- <room-id>',

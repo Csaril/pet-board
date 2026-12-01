@@ -72,6 +72,7 @@ test('system metadata is trusted, exact and contains no implementation imports',
   assert.doesNotMatch(registrySource, /modules\/system\//);
 
   assert.deepEqual(systemMetadata.map((entry) => systemKey(entry.id, entry.version)).sort(), [
+    'bleach-wtm@1.0.0',
     'nechronica@1.0.0',
     'nechronica@1.1.0',
     'nechronica@1.2.0',
@@ -99,13 +100,13 @@ test('only the exact id@version pair resolves; no implicit upgrade or downgrade'
   assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.3.0');
   assert.equal(findLatestSystemMetadata('nechronica')?.sheetSchemaVersion, 3);
   assert.equal(findLatestSystemMetadata('unknown'), undefined);
-  assert.deepEqual(systemMetadataOptions().map((entry) => entry.id).sort(), ['nechronica', 'pbta-2d6']);
+  assert.deepEqual(systemMetadataOptions().map((entry) => entry.id).sort(), ['bleach-wtm', 'nechronica', 'pbta-2d6']);
   assert.equal(systemMetadataOptions().find((entry) => entry.id === 'nechronica')?.version, '1.3.0');
 });
 
 test('server loader allowlist loads exact versions and caches a code promise', async () => {
   clearSystemServerCacheForTests();
-  assert.deepEqual([...serverLoaderKeys].sort(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...serverLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.deepEqual(loadedSystemKeys(), []);
 
   const first = loadSystemServer('pbta-2d6', '1.0.0');
@@ -153,7 +154,7 @@ test('server loader rejects unknown ids and mismatched versions with a migration
 
 test('client loader allowlist caches the module promise but not a UI instance', async () => {
   clearClientModuleCacheForTests();
-  assert.deepEqual([...clientLoaderKeys].sort(), ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...clientLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.equal(isClientModuleCached('pbta-2d6', '1.0.0'), false);
 
   const first = loadSystemClient('pbta-2d6', '1.0.0');
@@ -357,5 +358,72 @@ test('Nechronica capabilities own the battle map and reject PbtA-only sheet mech
     pbta.close();
     rmSync(nechDir, { recursive: true, force: true });
     rmSync(pbtaDir, { recursive: true, force: true });
+  }
+});
+
+test('Bleach-WTM loads its own module and persists a neutral name/portrait sheet', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tabletop-load-bleach-'));
+  const store = new RoomStore(dir, 'Bleach-WTM');
+  try {
+    assert.equal(findLatestSystemMetadata('bleach-wtm')?.version, '1.0.0');
+    assert.equal(findLatestSystemMetadata('bleach-wtm')?.sheetSchemaVersion, 1);
+    store.initializeSystem('bleach-wtm', '1.0.0');
+    assert.equal(store.capabilities.battleMap, false);
+
+    const server = await loadSystemServer('bleach-wtm', '1.0.0');
+    assert.equal(server.id, 'bleach-wtm');
+    assert.equal(server.version, '1.0.0');
+    assert.equal(server.advancedSheet, true);
+    assert.deepEqual(server.sheetDefaults(), {
+      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+      fate: 0,
+      systemData: { schemaVersion: 1 },
+    });
+    assert.equal(server.createRoll, undefined, 'Bleach-WTM must not expose a roll implementation');
+    assert.equal(server.handlesRollCommand, undefined);
+
+    await executeSheetCommand(store, gm, { type: 'sheet:create', characterName: 'Ichigo' });
+    const created = store.getSheetsFor(gm)[0]!;
+    assert.equal(created.systemId, 'bleach-wtm');
+    assert.equal(created.systemVersion, '1.0.0');
+    assert.equal(created.schemaVersion, 1);
+    assert.deepEqual(created.systemData, { schemaVersion: 1 });
+    assert.deepEqual(created.characteristics, { might: 0, insight: 0, glory: 0, will: 0 });
+    assert.equal(created.fate, 0);
+    assert.equal(created.portraitAssetId, null);
+
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:update',
+      id: created.id,
+      changes: { characterName: 'Ichigo Kurosaki', portraitAssetId: null },
+    });
+    const updated = store.getSheet(created.id)!;
+    assert.equal(updated.characterName, 'Ichigo Kurosaki');
+    assert.equal(updated.portraitAssetId, null);
+
+    await assert.rejects(
+      () => executeSheetCommand(store, gm, { type: 'sheet:update', id: created.id, changes: { characteristics: { might: 1 } } }),
+      /следующем этапе/,
+    );
+    await assert.rejects(
+      () => executeSheetCommand(store, gm, { type: 'sheet:update', id: created.id, changes: { fate: 1 } }),
+      /следующем этапе/,
+    );
+    await assert.rejects(
+      () => executeSheetCommand(store, gm, { type: 'sheet:ability:create', sheetId: created.id, name: 'Shikai' }),
+      /Неизвестная команда/,
+    );
+
+    clearClientModuleCacheForTests();
+    const factory = await loadSystemClient('bleach-wtm', '1.0.0');
+    const left = factory.createClientModule();
+    const right = factory.createClientModule();
+    assert.equal(left.ownsProfile, true);
+    assert.notEqual(left, right);
+    left.dispose();
+    right.dispose();
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
