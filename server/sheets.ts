@@ -10,7 +10,7 @@ import { objectValue, owns, text } from './validation.js';
 
 type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
 
-const ADVANCED_COMMAND = /^sheet:(?:fate|counter|ability|nechronica):/;
+const ADVANCED_COMMAND = /^sheet:(?:fate|counter|ability|nechronica|bleach):/;
 
 function fontFamilyValue(value: unknown): BoardFontFamily {
   if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт. Доступны «Стандартный», «Caveat» и «Amatic SC».');
@@ -126,7 +126,12 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
       if (owns(changes, 'characterName')) patch.characterName = text(changes.characterName, 'Имя персонажа', 80, true);
       if (owns(changes, 'portraitAssetId')) {
         if (sheet.kind === 'token' && changes.portraitAssetId === null) throw new BoardCommandError('У токена должно оставаться изображение.');
-        patch.portraitAssetId = accessibleAssetId(changes.portraitAssetId, store, identity, 'Портрет');
+        const portraitAssetId = accessibleAssetId(changes.portraitAssetId, store, identity, 'Портрет');
+        if (portraitAssetId !== null) {
+          const module = await loadSystemServer(active.id, active.version);
+          module.validatePortraitAsset?.(sheet, portraitAssetId);
+        }
+        patch.portraitAssetId = portraitAssetId;
       }
       if (owns(changes, 'fontFamily')) patch.fontFamily = fontFamilyValue(changes.fontFamily);
       if (owns(changes, 'characteristics') || owns(changes, 'fate')) {

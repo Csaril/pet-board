@@ -18,13 +18,18 @@ async function command(socket: WebSocket, payload: Record<string, unknown>): Pro
 test('the battle map is a Nechronica capability and is absent from a PbtA snapshot', () => {
   const pbtaDir = mkdtempSync(join(tmpdir(), 'tabletop-cap-pbta-'));
   const nechDir = mkdtempSync(join(tmpdir(), 'tabletop-cap-nech-'));
+  const bleachDir = mkdtempSync(join(tmpdir(), 'tabletop-cap-bleach-'));
   const pbta = new RoomStore(pbtaDir, 'PbtA');
   const nech = new RoomStore(nechDir, 'Nechronica');
+  const bleach = new RoomStore(bleachDir, 'Bleach-WTM');
   try {
     pbta.initializeSystem('pbta-2d6', '1.0.0');
     nech.initializeSystem('nechronica', '1.0.0');
+    bleach.initializeSystem('bleach-wtm', '1.0.0');
     assert.equal(pbta.roomSystem.capabilities.battleMap, false);
     assert.equal(nech.roomSystem.capabilities.battleMap, true);
+    assert.equal(bleach.roomSystem.capabilities.battleMap, true);
+    assert.equal(bleach.roomSystem.capabilities.tokens, true);
     assert.throws(() => pbta.setActiveScene('battle'), /BATTLE_MAP_UNAVAILABLE/);
     assert.equal(pbta.activeScene, 'board');
     const pbtaSnapshot = pbta.snapshot('gm');
@@ -40,8 +45,10 @@ test('the battle map is a Nechronica capability and is absent from a PbtA snapsh
   } finally {
     pbta.close();
     nech.close();
+    bleach.close();
     rmSync(pbtaDir, { recursive: true, force: true });
     rmSync(nechDir, { recursive: true, force: true });
+    rmSync(bleachDir, { recursive: true, force: true });
   }
 });
 
@@ -124,6 +131,73 @@ test('PbtA rejects battle-scene commands over WebSocket and ignores spoofed capa
     assert.equal(systemChange.ok, false);
     assert.equal(systemChange.code, 'ROOM_SYSTEM_IMMUTABLE');
     assert.equal(store.roomSystem.id, 'pbta-2d6');
+  } finally {
+    for (const socket of sockets) socket.close();
+    await app.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Bleach-WTM shares the battle map, keeps the board state and rejects players', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-cap-bleach-ws-'));
+  const config = configFor(dataDir);
+  const store = new RoomStore(dataDir, config.roomName);
+  store.initializeSystem('bleach-wtm', '1.0.0');
+  const boardLayer = store.getLayers('board')[0]!;
+  const battleLayer = store.getLayers('battle')[0]!;
+  store.createAsset({ id: 'board-art', sha256: 'board-hash', mimeType: 'image/png', originalName: 'board.png', size: 4, width: 1, height: 1 });
+  store.createObject({
+    id: 'board-object', assetId: 'board-art', layerId: boardLayer.id, x: 1, y: 2, width: 3, height: 4,
+    orderIndex: 0, flipX: false, flipY: false, crop: null, allowPlayerMove: false, freeStretch: false,
+  });
+  store.createObject({
+    id: 'battle-object', assetId: 'board-art', layerId: battleLayer.id, x: 5, y: 6, width: 3, height: 4,
+    orderIndex: 0, flipX: false, flipY: false, crop: null, allowPlayerMove: false, freeStretch: false,
+  });
+  const app = await buildServer({ config, store, logger: false });
+  const sockets: WebSocket[] = [];
+  try {
+    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
+    const { host } = new URL(baseUrl);
+    const origin = `http://${host}`;
+    const login = async (name: string, role: 'gm' | 'player') => {
+      const response = await app.inject({
+        method: 'POST', url: '/api/session', headers: { origin, host },
+        payload: role === 'gm'
+          ? { name, role, roomCode: config.roomCode, gmPassword: config.gmPassword }
+          : { name, role, roomCode: config.roomCode },
+      });
+      assert.equal(response.statusCode, 200);
+      return (response.headers['set-cookie'] as string).split(';')[0]!;
+    };
+    const connect = async (cookie: string) => {
+      const socket = new WebSocket(`ws://${host}/ws`, { headers: { origin, cookie } });
+      sockets.push(socket);
+      const state = nextMessage(socket, (message) => message.type === 'room:state');
+      await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+      await state;
+      return socket;
+    };
+    const gmSocket = await connect(await login('Keeper', 'gm'));
+    const playerSocket = await connect(await login('Ichigo', 'player'));
+
+    const activate = await command(gmSocket, { type: 'room:scene:set', scene: 'battle', requestId: 'activate' });
+    assert.equal(activate.ok, true);
+    assert.equal(store.activeScene, 'battle');
+    const battleSnapshot = store.snapshot('gm');
+    assert.ok(battleSnapshot.battle);
+    assert.ok(battleSnapshot.battle!.objects.some((object) => object.id === 'battle-object'));
+    assert.ok(store.getObjects('board').some((object) => object.id === 'board-object'));
+
+    const denied = await command(playerSocket, { type: 'room:scene:set', scene: 'board', requestId: 'player-switch' });
+    assert.equal(denied.ok, false);
+    assert.equal(store.activeScene, 'battle');
+
+    const back = await command(gmSocket, { type: 'room:scene:set', scene: 'board', requestId: 'back' });
+    assert.equal(back.ok, true);
+    assert.equal(store.activeScene, 'board');
+    assert.ok(store.getObjects('board').some((object) => object.id === 'board-object'));
+    assert.ok(store.getObjects('battle').some((object) => object.id === 'battle-object'));
   } finally {
     for (const socket of sockets) socket.close();
     await app.close();

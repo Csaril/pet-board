@@ -11,7 +11,7 @@ import { parseSheetMemoryHash, sheetMemoryHash, sheetMemoryUrl, type SheetMemory
 import { SystemHost } from '../modules/client-host.js';
 import { loadSystemClient } from '../modules/client-registry.js';
 import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } from '../modules/manifest.js';
-import type { SheetAssetPickerRequest, SheetFocusTarget, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
+import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerRequest, SheetGalleryRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
 import { makeSheetPortrait, sheetInitial, sheetSection } from './sheet-dom.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
 
@@ -55,6 +55,7 @@ const notesModeBoard = select<HTMLButtonElement>('#notes-mode-board');
 const notesModePlayers = select<HTMLButtonElement>('#notes-mode-players');
 const noteDialog = select<HTMLDialogElement>('#note-dialog');
 const assetPickerDialog = select<HTMLDialogElement>('#asset-picker-dialog');
+const sheetGalleryDialog = select<HTMLDialogElement>('#sheet-gallery-dialog');
 const assetDeleteDialog = select<HTMLDialogElement>('#asset-delete-dialog');
 const stickerCreateDialog = select<HTMLDialogElement>('#sticker-create-dialog');
 const noteImageDropZone = select<HTMLElement>('#note-image-drop-zone');
@@ -192,11 +193,14 @@ let noteEditorGeneration = 0;
 let editingAssetIds: string[] = [];
 let selectedMarkerAssetId: string | undefined;
 let pendingAssetDeleteId: string | undefined;
-type AssetPickerMode = 'attachments' | 'marker' | 'sheet-portrait' | 'ability' | 'sheet-item' | 'token-image';
+type AssetPickerMode = 'attachments' | 'marker' | 'sheet-portrait' | 'ability' | 'sheet-item' | 'sheet-gallery' | 'token-image';
 let assetPickerMode: AssetPickerMode = 'attachments';
 let selectedSheetPortraitAssetId: string | undefined;
 let selectedAbilityAssetId: string | undefined;
 let selectedSheetItemAssetId: string | undefined;
+let selectedSheetGalleryAssetIds: string[] = [];
+let sheetGalleryPickerRequest: SheetGalleryPickerRequest | undefined;
+let sheetGalleryRequest: SheetGalleryRequest | undefined;
 let selectedTokenAssetId: string | undefined;
 let tokenDialogMode: 'create' | 'edit' = 'create';
 let editingTokenId: string | undefined;
@@ -320,14 +324,16 @@ function setupTheme(participantId: string): void {
 }
 
 /**
- * The Nechronica palette is a room-level theme: it is scoped to the active
- * system, not to a sheet panel, so the top bar, menus and dialogs match too.
+ * System palettes are room-level themes: they are scoped to the active system,
+ * not to a sheet panel, so the top bar, menus and dialogs match too.
  * PbtA and rooms without a fixed system keep the default application palette.
  */
 function applySystemTheme(): void {
   const system = roomState?.system;
   const nechronica = Boolean(system?.fixed && system.id === 'nechronica' && system.version);
+  const bleachWtm = Boolean(system?.fixed && system.id === 'bleach-wtm' && system.version);
   document.documentElement.classList.toggle('nechronica-theme', nechronica);
+  document.documentElement.classList.toggle('bleach-wtm-theme', bleachWtm);
 }
 
 async function loadBoardFonts(): Promise<void> {
@@ -589,7 +595,10 @@ function runtimeSystemInfo(system: RoomMessage['system']): SystemRuntimeInfo | u
     id: system.id,
     version: system.version,
     name: metadata?.name ?? system.name ?? system.id,
-    capabilities: { battleMap: metadata?.capabilities.battleMap === true },
+    capabilities: {
+      battleMap: metadata?.capabilities.battleMap === true,
+      tokens: metadata?.capabilities.tokens === true,
+    },
   };
 }
 
@@ -602,14 +611,16 @@ function currentSystemRoomView(): SystemRoomView {
   return {
     roomId: currentRoomId,
     system: roomState
-      ? runtimeSystemInfo(roomState.system) ?? { id: '', version: '', name: '', capabilities: { battleMap: false } }
-      : { id: '', version: '', name: '', capabilities: { battleMap: false } },
+      ? runtimeSystemInfo(roomState.system) ?? { id: '', version: '', name: '', capabilities: { battleMap: false, tokens: false } }
+      : { id: '', version: '', name: '', capabilities: { battleMap: false, tokens: false } },
     participants: (roomState?.participants ?? []).map((participant) => ({
       participantId: participant.participantId,
       name: participant.name,
       role: participant.role,
     })),
     activeScene: roomState?.activeScene,
+    sheets: roomState?.sheets,
+    assets: roomState?.assets ?? roomState?.availableAssets,
     catalog: roomState?.catalog,
   };
 }
@@ -651,6 +662,12 @@ const systemHost = new SystemHost({
           selectedSheetItemAssetId = request.currentAssetId ?? undefined;
           openAssetPicker('sheet-item');
         },
+        openSheetGalleryPicker: (request) => {
+          sheetGalleryPickerRequest = request;
+          selectedSheetGalleryAssetIds = [...request.selectedAssetIds];
+          openAssetPicker('sheet-gallery');
+        },
+        openSheetGallery: (request) => openSheetGallery(request),
         openPersonalNotes: () => openPersonalNotesPanel(),
         applyFont: (element, font) => applyBoardFont(element, font),
         assetUrl,
@@ -1344,6 +1361,11 @@ function updateSelectionControls() {
     tokenTransformer?.nodes(identity?.role === 'gm' && canEditToken ? [tokenRendered.group] : []);
     tokenTools.hidden = !canEditToken;
     select<HTMLElement>('#token-selection-name').textContent = token.name || 'Токен';
+    const tokenSheet = token.sheetId ? roomState?.sheets.find((sheet) => sheet.id === token.sheetId) : undefined;
+    select<HTMLButtonElement>('#token-change-image').hidden = !canEditToken
+      || !tokenSheet
+      || tokenSheet.systemId !== 'bleach-wtm'
+      || !systemHost.instance?.openTokenImagePicker;
     select<HTMLButtonElement>('#token-remove').hidden = identity?.role !== 'gm'
       && (token.ownerId === null || token.ownerId !== identity?.participantId);
     return;
@@ -1794,6 +1816,14 @@ function updateBoard(state: RoomMessage) {
   renderSheetsCatalog();
   renderTokensLibrary();
   if (openSheetId) renderSheetPanel();
+  if (sheetGalleryDialog.open) renderSheetGallery();
+  if (tokenDialog.open) {
+    const linkedSheet = tokenDialogGallerySheet();
+    if (linkedSheet) {
+      selectedTokenAssetId = linkedSheet.portraitAssetId ?? linkedSheet.tokenAssetId ?? undefined;
+      updateTokenDialogPreview();
+    }
+  }
   if (openOwnSheetAfterCreate && identity) {
     const active = state.system;
     const ownSheet = state.sheets
@@ -2289,7 +2319,7 @@ function renderSheetsCatalog() {
 }
 
 function tokenSystemEnabled(): boolean {
-  return roomState?.system.fixed === true && roomState.system.id === 'nechronica';
+  return roomState?.system.fixed === true && roomState.system.capabilities.tokens;
 }
 
 /**
@@ -2337,9 +2367,16 @@ function openTokenDialog(mode: 'create' | 'edit', token?: NechronicaToken): void
   if (identity?.role !== 'gm' || !tokenSystemEnabled()) return;
   tokenDialogMode = mode;
   editingTokenId = mode === 'edit' ? token?.id : undefined;
-  selectedTokenAssetId = mode === 'edit' ? token?.assetId : undefined;
+  const linkedSheet = mode === 'edit' && token
+    ? roomState?.sheets.find((sheet) => sheet.id === token.sheetId)
+    : undefined;
+  const galleryDriven = linkedSheet?.systemId === 'bleach-wtm';
+  selectedTokenAssetId = galleryDriven
+    ? linkedSheet?.portraitAssetId ?? linkedSheet?.tokenAssetId ?? undefined
+    : mode === 'edit' ? token?.assetId : undefined;
   select<HTMLElement>('#token-dialog-heading').textContent = mode === 'edit' ? 'Изменить токен' : 'Новый токен';
   select<HTMLButtonElement>('#token-dialog-save').textContent = mode === 'edit' ? 'Сохранить' : 'Создать';
+  select<HTMLButtonElement>('#token-image-pick').textContent = galleryDriven ? 'Выбрать из галереи листа' : 'Выбрать изображение';
   select<HTMLInputElement>('#token-name').value = token?.name ?? '';
   select<HTMLElement>('#token-dialog-message').textContent = '';
   updateTokenDialogPreview();
@@ -2347,13 +2384,23 @@ function openTokenDialog(mode: 'create' | 'edit', token?: NechronicaToken): void
   select<HTMLInputElement>('#token-name').focus();
 }
 
+function tokenDialogGallerySheet(): CharacterSheet | undefined {
+  if (tokenDialogMode !== 'edit' || !editingTokenId) return undefined;
+  const token = roomState?.tokens?.find((entry) => entry.id === editingTokenId);
+  if (!token) return undefined;
+  const sheet = roomState?.sheets.find((entry) => entry.id === token.sheetId);
+  return sheet?.systemId === 'bleach-wtm' ? sheet : undefined;
+}
+
 async function saveTokenDialog(): Promise<void> {
   const name = select<HTMLInputElement>('#token-name').value.trim();
   const message = select<HTMLElement>('#token-dialog-message');
+  const gallerySheet = tokenDialogGallerySheet();
   if (!name) { message.textContent = 'Введите название токена.'; return; }
   if (!selectedTokenAssetId) { message.textContent = 'Выберите изображение токена.'; return; }
   if (tokenDialogMode === 'edit' && editingTokenId) {
-    const ok = await runCommand('token:update', { id: editingTokenId, changes: { name, assetId: selectedTokenAssetId } });
+    const changes = gallerySheet ? { name } : { name, assetId: selectedTokenAssetId };
+    const ok = await runCommand('token:update', { id: editingTokenId, changes });
     if (!ok) return;
     tokenDialog.close();
     showCanvasMessage('Токен обновлён.');
@@ -2687,7 +2734,9 @@ function renderSheetPanel() {
   sheetEditToggle.hidden = !canEdit;
   sheetEditToggle.textContent = sheetDialogMode === 'edit' ? 'Просмотр' : 'Редактировать';
   sheetEditToggle.setAttribute('aria-pressed', String(sheetDialogMode === 'edit'));
-  const ownCharacterSheet = identity?.role === 'player' && sheet.kind === 'character' && sheet.systemId === 'nechronica'
+  const ownCharacterSheet = identity?.role === 'player'
+    && tokenSystemEnabled()
+    && sheet.kind === 'character'
     && sheet.assignedPlayerId === identity.participantId;
   const ownTokenPlacement = ownCharacterSheet ? allBoardTokens().find((entry) => entry.sheetId === sheet.id) : undefined;
   sheetTokenPlace.hidden = !ownCharacterSheet;
@@ -2902,7 +2951,8 @@ function renderAssetPicker() {
         : assetPickerMode === 'ability' ? asset.id === selectedAbilityAssetId
           : assetPickerMode === 'sheet-item' ? asset.id === selectedSheetItemAssetId
             : assetPickerMode === 'token-image' ? asset.id === selectedTokenAssetId
-              : editingAssetIds.includes(asset.id);
+              : assetPickerMode === 'sheet-gallery' ? selectedSheetGalleryAssetIds.includes(asset.id)
+                : editingAssetIds.includes(asset.id);
     const image = document.createElement('img'); image.src = assetUrl(asset.id); image.alt = ''; image.loading = 'lazy';
     const name = document.createElement('span'); name.textContent = asset.originalName; name.title = asset.originalName;
     label.append(input, image, name); grid.append(label);
@@ -2924,6 +2974,70 @@ function openAssetPicker(mode: AssetPickerMode) {
   if (!pendingNoteUploads) clearNoteUploadStatuses();
   setAssetPickerLibraryMode();
   if (!assetPickerDialog.open) assetPickerDialog.showModal();
+}
+
+function renderSheetGallery(): void {
+  const grid = select<HTMLElement>('#sheet-gallery-grid');
+  grid.replaceChildren();
+  const request = sheetGalleryRequest;
+  if (!request) return;
+  const view = request.getView();
+  select<HTMLElement>('#sheet-gallery-heading').textContent = view.images.length
+    ? `Изображения персонажа · ${view.images.length}`
+    : 'Изображения персонажа';
+  const empty = select<HTMLElement>('#sheet-gallery-empty');
+  empty.hidden = view.images.length > 0;
+  empty.textContent = view.canEdit
+    ? 'В галерее пока нет изображений. Добавьте одно или несколько из библиотеки комнаты.'
+    : 'К листу пока не прикреплены изображения.';
+  select<HTMLButtonElement>('#sheet-gallery-add').hidden = !view.canEdit;
+
+  for (const image of view.images) {
+    const selected = image.assetId === view.selectedAssetId;
+    const card = document.createElement('div');
+    card.className = `sheet-gallery-card${selected ? ' is-selected' : ''}`;
+    const preview = document.createElement('img');
+    preview.src = assetUrl(image.assetId);
+    preview.alt = '';
+    preview.loading = 'lazy';
+    const name = document.createElement('span');
+    name.className = 'sheet-gallery-name';
+    name.textContent = image.label || 'Изображение';
+    name.title = name.textContent;
+    card.append(preview, name);
+    if (selected) {
+      const badge = document.createElement('span');
+      badge.className = 'sheet-gallery-badge';
+      badge.textContent = 'Используется';
+      card.append(badge);
+    }
+    if (view.canEdit) {
+      const actions = document.createElement('div');
+      actions.className = 'sheet-gallery-card-actions';
+      if (!selected) {
+        const choose = document.createElement('button');
+        choose.type = 'button';
+        choose.textContent = 'Выбрать';
+        choose.addEventListener('click', () => request.select(image.assetId));
+        actions.append(choose);
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'danger-text';
+      remove.textContent = 'Убрать';
+      remove.title = 'Открепить изображение от листа';
+      remove.addEventListener('click', () => request.remove(image.assetId));
+      actions.append(remove);
+      card.append(actions);
+    }
+    grid.append(card);
+  }
+}
+
+function openSheetGallery(request: SheetGalleryRequest): void {
+  sheetGalleryRequest = request;
+  renderSheetGallery();
+  if (!sheetGalleryDialog.open) sheetGalleryDialog.showModal();
 }
 
 interface NoteUploadRow {
@@ -3006,8 +3120,12 @@ async function uploadNoteImageFiles(files: File[]) {
         else if (sameSheetEditor && targetMode === 'ability') { selectedAbilityAssetId = result.asset.id; renderSheetPanel(); }
         else if (sameSheetEditor && targetMode === 'sheet-item') { selectedSheetItemAssetId = result.asset.id; renderAssetPicker(); }
         else if (targetMode === 'token-image') { selectedTokenAssetId = result.asset.id; updateTokenDialogPreview(); }
+        else if (targetMode === 'sheet-gallery') {
+          if (!selectedSheetGalleryAssetIds.includes(result.asset.id)) selectedSheetGalleryAssetIds = [...selectedSheetGalleryAssetIds, result.asset.id];
+          renderAssetPicker();
+        }
         const resultLabel = result.deduplicated ? 'Уже в библиотеке' : 'Загружено';
-        const selectedForSheet = sameSheetEditor && (targetMode === 'sheet-portrait' || targetMode === 'ability');
+        const selectedForSheet = sameSheetEditor && (targetMode === 'sheet-portrait' || targetMode === 'ability' || targetMode === 'sheet-gallery');
         setUploadRow(row, `${resultLabel} · ${selectedForSheet ? 'выбрано для листа' : sameEditor && (targetMode === 'marker' || attached || targetMode === 'attachments' && editingAssetIds.includes(result.asset.id)) ? 'прикреплено к заметке' : 'сохранено в библиотеке'}`, 'success');
         renderAssets(); renderAssetPicker(); renderNoteAttachments(); updateMarkerEditorFields();
       } catch (error) {
@@ -3355,6 +3473,7 @@ const ASSET_USAGE_LABELS: Record<BoardAssetUsage['kind'], string> = {
   'note-attachment': 'Изображения заметок',
   'note-marker': 'Метки заметок',
   'sheet-portrait': 'Портреты персонажей',
+  'sheet-token': 'Изображения токенов',
   'sheet-ability': 'Изображения способностей',
   'sheet-system': 'Изображения на системных листах',
   'dice-reference': 'Изображения в истории',
@@ -3528,7 +3647,21 @@ select<HTMLButtonElement>('#token-dialog-close').addEventListener('click', () =>
 select<HTMLButtonElement>('#token-dialog-cancel').addEventListener('click', () => tokenDialog.close());
 select<HTMLButtonElement>('#token-dialog-save').addEventListener('click', () => void saveTokenDialog());
 tokenDialog.addEventListener('close', () => { editingTokenId = undefined; selectedTokenAssetId = undefined; select<HTMLElement>('#token-dialog-message').textContent = ''; });
-select<HTMLButtonElement>('#token-image-pick').addEventListener('click', () => openAssetPicker('token-image'));
+select<HTMLButtonElement>('#token-image-pick').addEventListener('click', () => {
+  const gallerySheet = tokenDialogGallerySheet();
+  if (gallerySheet && systemHost.openTokenImagePicker(gallerySheet.id, (assetId) => {
+    selectedTokenAssetId = assetId;
+    updateTokenDialogPreview();
+  })) return;
+  openAssetPicker('token-image');
+});
+select<HTMLButtonElement>('#token-change-image').addEventListener('click', () => {
+  const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
+  if (!token?.sheetId) return;
+  if (!systemHost.openTokenImagePicker(token.sheetId)) {
+    showCanvasMessage('Для этого токена галерея изображений недоступна.', true);
+  }
+});
 select<HTMLButtonElement>('#token-open-sheet').addEventListener('click', () => {
   const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
   if (token) openTokenSheet(token);
@@ -3649,7 +3782,11 @@ select<HTMLButtonElement>('#note-marker-image-pick').addEventListener('click', (
 select<HTMLInputElement>('#note-image-upload').addEventListener('change', (event) => { void uploadNoteImageFilesFromInput(event); });
 select<HTMLButtonElement>('#asset-picker-close').addEventListener('click', () => assetPickerDialog.close());
 select<HTMLButtonElement>('#asset-picker-cancel').addEventListener('click', () => assetPickerDialog.close());
-assetPickerDialog.addEventListener('close', () => { sheetAssetPickerRequest = undefined; });
+assetPickerDialog.addEventListener('close', () => { sheetAssetPickerRequest = undefined; sheetGalleryPickerRequest = undefined; });
+select<HTMLButtonElement>('#sheet-gallery-close').addEventListener('click', () => sheetGalleryDialog.close());
+select<HTMLButtonElement>('#sheet-gallery-cancel').addEventListener('click', () => sheetGalleryDialog.close());
+select<HTMLButtonElement>('#sheet-gallery-add').addEventListener('click', () => sheetGalleryRequest?.add());
+sheetGalleryDialog.addEventListener('close', () => { sheetGalleryRequest = undefined; });
 select<HTMLButtonElement>('#asset-delete-close').addEventListener('click', () => assetDeleteDialog.close());
 select<HTMLButtonElement>('#asset-delete-cancel').addEventListener('click', () => assetDeleteDialog.close());
 select<HTMLButtonElement>('#asset-delete-confirm').addEventListener('click', () => void confirmAssetDelete());
@@ -3667,6 +3804,10 @@ select<HTMLButtonElement>('#asset-picker-add').addEventListener('click', () => {
     const request = sheetAssetPickerRequest;
     sheetAssetPickerRequest = undefined;
     request?.select(values[0] ?? null);
+  } else if (assetPickerMode === 'sheet-gallery') {
+    const request = sheetGalleryPickerRequest;
+    sheetGalleryPickerRequest = undefined;
+    request?.select(values);
   } else if (assetPickerMode === 'token-image') {
     if (values[0]) { selectedTokenAssetId = values[0]; updateTokenDialogPreview(); }
   } else editingAssetIds = [...new Set([...editingAssetIds, ...values])];

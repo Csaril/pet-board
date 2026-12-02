@@ -64,3 +64,73 @@ test('theme: local light/dark interface theme', async (t) => {
     assert.doesNotMatch(clientSource, /setThemePreference[\s\S]{0,200}applyBoardBackground/);
   });
 });
+
+test('theme: Bleach-WTM owns scoped ice-blue and burnt-orange palettes', async (t) => {
+  await t.test('1. Light palette is ice blue, white and blue', () => {
+    const light = sliceBetween(styleSource, '.bleach-wtm-theme {', '}');
+    assert.match(light, /--background:\s*#DCEBF5/i);
+    assert.match(light, /--workspace-background:\s*#DCEBF5/i);
+    assert.match(light, /--surface:\s*#EAF4FA/i);
+    assert.match(light, /--surface-secondary:\s*#C5DDED/i);
+    assert.match(light, /--content-surface:\s*#FFFFFF/i);
+    assert.match(light, /--hover-bg:\s*#EAF4FA/i);
+    assert.match(light, /--text-primary:\s*#172B3B/i);
+    assert.match(light, /--text-secondary:\s*#506675/i);
+    assert.match(light, /--border:\s*#A9C9DE/i);
+    assert.match(light, /--accent:\s*#286FA8/i);
+    assert.match(light, /--accent-hover:\s*#1D5689/i);
+    assert.match(light, /--accent-contrast:\s*#FFFFFF/i);
+    assert.match(light, /color-scheme:\s*light/);
+    assert.match(styleSource, /\.bleach-wtm-theme \.note-dialog,[\s\S]*?\.bleach-wtm-placeholder\s*\{\s*background:\s*var\(--content-surface\)/);
+  });
+
+  await t.test('2. Dark palette is black, white and burnt orange', () => {
+    const dark = sliceBetween(styleSource, ':root[data-theme="dark"].bleach-wtm-theme,', '}');
+    assert.match(dark, /--background:\s*#101010/i);
+    assert.match(dark, /--workspace-background:\s*#101010/i);
+    assert.match(dark, /--surface:\s*#191919/i);
+    assert.match(dark, /--surface-secondary:\s*#252525/i);
+    assert.match(dark, /--content-surface:\s*#191919/i);
+    assert.match(dark, /--accent-soft:\s*#30251E/i);
+    assert.match(dark, /--hover:\s*#30251E/i);
+    assert.match(dark, /--hover-bg:\s*#202020/i);
+    assert.match(dark, /--text-primary:\s*#FFFFFF/i);
+    assert.match(dark, /--text-secondary:\s*#C9C9C9/i);
+    assert.match(dark, /--border:\s*#454545/i);
+    assert.match(dark, /--accent:\s*#F07818/i);
+    assert.match(dark, /--accent-hover:\s*#FF9638/i);
+    assert.match(dark, /--accent-contrast:\s*#111111/i);
+    assert.match(dark, /color-scheme:\s*dark/);
+  });
+
+  await t.test('3. Shared buttons use the palette-specific readable text colour', () => {
+    assert.match(styleSource, /button \{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--accent-contrast\)/s);
+    assert.match(styleSource, /\.asset-picker-modes button\.active \{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--accent-contrast\)/s);
+    assert.match(styleSource, /\.bleach-wtm-theme \.dice-new-count \{\s*background:\s*var\(--accent\);\s*color:\s*var\(--accent-contrast\)/s);
+    assert.match(styleSource, /\.sheet-gallery-badge \{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--accent-contrast\)/s);
+  });
+
+  await t.test('4. The room theme is chosen by the active fixed system only', () => {
+    const body = sliceBetween(clientSource, 'function applySystemTheme(): void {', '\n}');
+    assert.match(body, /system\.id === 'nechronica'/);
+    assert.match(body, /system\.id === 'bleach-wtm'/);
+    assert.match(body, /classList\.toggle\('nechronica-theme', nechronica\)/);
+    assert.match(body, /classList\.toggle\('bleach-wtm-theme', bleachWtm\)/);
+    assert.match(body, /system\?\.fixed/);
+    assert.doesNotMatch(body, /localStorage|room:state|socket/i);
+  });
+
+  await t.test('5. Nechronica keeps its Gothic Monochrome / Burgundy palette', () => {
+    const light = sliceBetween(styleSource, '.nechronica-theme {', '}');
+    assert.match(light, /--accent:\s*#762D46/i);
+    assert.match(light, /--background:\s*#F7F5F6/i);
+    const dark = sliceBetween(styleSource, ':root[data-theme="dark"].nechronica-theme,', '}');
+    assert.match(dark, /--accent:\s*#A94D68/i);
+    assert.match(dark, /--background:\s*#171416/i);
+  });
+
+  await t.test('6. Token chrome follows the Bleach palette', () => {
+    assert.match(styleSource, /\.bleach-wtm-theme \.token-library-thumb,[\s\S]*?border-color:\s*var\(--text-primary\)/);
+    assert.match(styleSource, /\.bleach-wtm-theme \.token-image-preview/);
+  });
+});

@@ -5,6 +5,7 @@ import { BoardCommandError } from './errors.js';
 import { activeSystemMetadata } from './sheets.js';
 import type { Identity, RoomStore } from './store.js';
 import { loadSystemServer } from './system-registry.js';
+import type { SystemTokenImageChanges } from './system-contract.js';
 import { objectValue, owns, text } from './validation.js';
 
 type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
@@ -70,10 +71,14 @@ function number(value: unknown, label: string, min: number, max: number): number
 function gmOnly(identity: Identity): void {
   if (identity.role !== 'gm') throw new BoardCommandError('Это действие доступно только ведущему.');
 }
-function requireNechronica(store: RoomStore): void {
-  const active = activeSystemMetadata(store);
-  if (active.id !== 'nechronica') {
-    throw new BoardCommandError('Токены доступны только системе Nechronica.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+/**
+ * Tokens are shared core infrastructure. The fixed system opts in through its
+ * manifest capability, so adding another token-enabled system never requires
+ * duplicating the command handlers.
+ */
+function requireTokenSystem(store: RoomStore): void {
+  if (!store.supportsTokens) {
+    throw new BoardCommandError('Токены недоступны для игровой системы этой комнаты.', { code: SYSTEM_MISMATCH, statusCode: 409 });
   }
 }
 function sceneValue(store: RoomStore, identity: Identity, value: unknown): BoardScene {
@@ -146,15 +151,16 @@ function duplicatePosition(source: BoardToken, placements: BoardToken[]): { x: n
 }
 
 /**
- * Nechronica token commands.
+ * Shared token commands for every system that declares the `tokens` capability.
  *
- * GM tokens live in `nechronica_tokens` with a dedicated sheet; player tokens
- * point directly at the player's assigned sheet. Board placements are stored
- * separately, so moving or resizing never copies token content.
+ * GM token entities live in `nechronica_tokens` (the historical table name)
+ * with a dedicated system-owned sheet; player tokens point directly at the
+ * player's assigned sheet. Board placements are stored separately, so moving or
+ * resizing never copies token content.
  */
 export async function executeTokenCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
   const command = objectValue(raw, 'Команда') as Command;
-  requireNechronica(store);
+  requireTokenSystem(store);
   switch (command.type) {
     case 'token:create': {
       gmOnly(identity);
@@ -164,17 +170,19 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
       const active = activeSystemMetadata(store);
       const module = await loadSystemServer(active.id, active.version);
       const defaults = module.sheetDefaults();
+      const prepared = module.prepareTokenSheet?.(defaults, assetId);
       const sheetId = randomUUID();
       const tokenId = randomUUID();
       store.createToken(
-        { id: tokenId, name, assetId, sheetId },
+        { id: tokenId, name, assetId: prepared?.tokenAssetId ?? assetId, sheetId },
         {
           id: sheetId, creatorId: identity.participantId, creatorName: identity.name,
           assignedPlayerId: null, assignedPlayerName: null,
           systemId: active.id, systemVersion: active.version, schemaVersion: active.sheetSchemaVersion,
-          characterName: name, portraitAssetId: assetId,
+          characterName: name, portraitAssetId: prepared?.portraitAssetId ?? assetId,
+          tokenAssetId: prepared?.tokenAssetId ?? null,
           characteristics: defaults.characteristics as Record<SheetCharacteristicKey, number>,
-          fate: defaults.fate, systemData: defaults.systemData,
+          fate: defaults.fate, systemData: prepared?.systemData ?? defaults.systemData,
         },
       );
       return { tokenId, sheetId };
@@ -189,12 +197,27 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
       }
       const patch: { name?: string; assetId?: string } = {};
       if (owns(changes, 'name')) patch.name = text(changes.name, 'Название токена', 80);
+      let systemImage: SystemTokenImageChanges | undefined;
       if (owns(changes, 'assetId')) {
         const assetId = text(changes.assetId, 'ID ресурса', 64);
         if (!store.getAsset(assetId)) throw new BoardCommandError('Изображение токена не найдено.');
-        patch.assetId = assetId;
+        const sheet = store.getSheet(token.sheetId);
+        const active = activeSystemMetadata(store);
+        const module = await loadSystemServer(active.id, active.version);
+        if (sheet && module.applyTokenImage) {
+          systemImage = module.applyTokenImage(sheet, assetId);
+        } else {
+          patch.assetId = assetId;
+        }
       }
       store.updateToken(token.id, patch);
+      if (systemImage) {
+        store.updateSheet(token.sheetId, {
+          tokenAssetId: systemImage.tokenAssetId,
+          ...(systemImage.portraitAssetId !== undefined ? { portraitAssetId: systemImage.portraitAssetId } : {}),
+          ...(systemImage.systemData !== undefined ? { systemData: systemImage.systemData } : {}),
+        });
+      }
       return { tokenId: token.id, sheetId: token.sheetId };
     }
     case 'token:duplicate': {
@@ -218,6 +241,7 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
           assignedPlayerId: null, assignedPlayerName: null,
           systemId: sheet.systemId, systemVersion: sheet.systemVersion, schemaVersion: sheet.schemaVersion,
           characterName: name, portraitAssetId: sheet.portraitAssetId,
+          tokenAssetId: sheet.tokenAssetId,
           characteristics: { ...sheet.characteristics },
           fate: sheet.fate, fontFamily: sheet.fontFamily,
           systemData: duplicateSheetData(sheet.systemData),

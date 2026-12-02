@@ -21,6 +21,22 @@ export interface SystemSheetChanges {
   systemData?: unknown;
 }
 
+/** Core fields a system may prepare for a newly created token sheet. */
+export interface SystemTokenSheetDefaults {
+  systemData?: unknown;
+  portraitAssetId?: string | null;
+  tokenAssetId?: string | null;
+}
+
+/** Core fields a system may change when its token image is selected. */
+export interface SystemTokenImageChanges {
+  systemData?: unknown;
+  /** Cleared when the system uses one active image for both sheet and token. */
+  tokenAssetId: string | null;
+  /** Single active image to mirror into the shared portrait field. */
+  portraitAssetId?: string | null;
+}
+
 export interface SystemSheetCommandContext {
   store: RoomStore;
   identity: Identity;
@@ -80,6 +96,19 @@ export interface SystemServerModule {
   readonly advancedSheet: boolean;
   /** Initial persisted values for a newly created sheet. */
   sheetDefaults(): SystemSheetDefaults;
+  /**
+   * Adds the GM's initial token image to the system gallery and selects it for
+   * the new token. Systems without a gallery keep the core portrait only.
+   */
+  prepareTokenSheet?(defaults: SystemSheetDefaults, assetId: string): SystemTokenSheetDefaults;
+  /** Rejects a portrait that the system does not keep in its sheet gallery. */
+  validatePortraitAsset?(sheet: CharacterSheet, assetId: string): void;
+  /**
+   * Validates a token image change against the system gallery and returns the
+   * core fields to persist. Without this hook the core keeps the legacy
+   * behaviour where the token image mirrors the portrait.
+   */
+  applyTokenImage?(sheet: CharacterSheet, assetId: string): SystemTokenImageChanges;
   /**
    * Migrates every sheet of this system inside the room to the exact target
    * pair. Must be additive, idempotent and must leave incompatible data intact

@@ -1,4 +1,4 @@
-import type { BoardFontFamily, CharacterSheet, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardFontFamily, CharacterSheet, SheetCharacteristicKey } from '../shared/board.js';
 import type { NechronicaCatalog } from '../shared/nechronica-catalog.js';
 import type { SheetRollContext } from '../shared/sheet-ui.js';
 
@@ -14,7 +14,7 @@ export interface SystemRuntimeInfo {
   id: string;
   version: string;
   name: string;
-  capabilities: { battleMap: boolean };
+  capabilities: { battleMap: boolean; tokens: boolean };
 }
 
 export interface SystemParticipant {
@@ -29,6 +29,10 @@ export interface SystemRoomView {
   system: SystemRuntimeInfo;
   participants: readonly SystemParticipant[];
   activeScene?: 'board' | 'battle';
+  /** Sheets visible to this participant, including the linked token sheet. */
+  sheets?: readonly CharacterSheet[];
+  /** Room assets visible to this participant, used for gallery labels. */
+  assets?: readonly BoardAsset[];
   /** Filtered Nechronica catalog; absent in rooms of other systems. */
   catalog?: NechronicaCatalog;
 }
@@ -60,6 +64,34 @@ export interface SheetAssetPickerRequest {
   select(assetId: string | null): void;
 }
 
+/** Multi-select request used to attach several room assets to a sheet gallery. */
+export interface SheetGalleryPickerRequest {
+  selectedAssetIds: readonly string[];
+  /** Called with the final ordered selection after the user confirms. */
+  select(assetIds: string[]): void;
+}
+
+/** One image attached to a sheet gallery. */
+export interface SheetGalleryImage {
+  assetId: string;
+  label?: string;
+}
+
+/** Current state of a sheet gallery, re-read after every room update. */
+export interface SheetGalleryView {
+  images: readonly SheetGalleryImage[];
+  selectedAssetId: string | null;
+  canEdit: boolean;
+}
+
+/** Compact gallery dialog: one active image, add/select/remove operations. */
+export interface SheetGalleryRequest {
+  getView(): SheetGalleryView;
+  add(): void;
+  select(assetId: string): void;
+  remove(assetId: string): void;
+}
+
 export interface SystemClientServices {
   /** Resolves true only when the server acknowledged the command. */
   command(type: string, data?: Record<string, unknown>): Promise<boolean>;
@@ -76,6 +108,10 @@ export interface SystemClientServices {
   openAbilityAssetPicker(abilityId: string, assetId: string | null): void;
   /** Opens the shared image picker for an arbitrary system-owned sheet item. */
   openSheetAssetPicker(request: SheetAssetPickerRequest): void;
+  /** Opens the shared multi-select picker for a sheet image gallery. */
+  openSheetGalleryPicker(request: SheetGalleryPickerRequest): void;
+  /** Opens the compact sheet gallery with one active image. */
+  openSheetGallery(request: SheetGalleryRequest): void;
   /** Opens the existing Personal Notes panel without creating a second store. */
   openPersonalNotes(): void;
   applyFont(element: HTMLElement, font: BoardFontFamily | null | undefined): void;
@@ -111,6 +147,11 @@ export interface SystemClientModule {
   readonly ownsProfile?: boolean;
   renderSheet?(sheet: CharacterSheet, options: SystemSheetRenderOptions): void;
   renderRollControls?(): void;
+  /**
+   * Opens the system-owned token image picker for a linked sheet. Returns false
+   * when the system has no gallery for that sheet.
+   */
+  openTokenImagePicker?(sheetId: string, onSelected?: (assetId: string) => void): boolean;
   /**
    * Opens a system-owned management surface that is not tied to a sheet,
    * such as the Nechronica catalog from the GM sheet list.

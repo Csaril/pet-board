@@ -154,6 +154,7 @@ import '../styles/global.css';
           </div>
           <div id="token-tools" class="object-tools token-tools" hidden>
             <span id="token-selection-name" class="selection-name">Токен</span>
+            <button id="token-change-image" type="button">Сменить изображение</button>
             <button id="token-open-sheet" type="button">Открыть лист</button>
             <button id="token-duplicate" type="button">Дублировать на доске</button>
             <button id="token-remove" class="danger" type="button" hidden>Убрать с доски</button>
@@ -329,6 +330,12 @@ import '../styles/global.css';
         <ul id="note-image-upload-status" class="note-image-upload-status" aria-live="polite"></ul>
       </section>
       <div class="note-dialog-actions"><button id="asset-picker-cancel" class="secondary" type="button">Отмена</button><button id="asset-picker-add" type="button">Добавить выбранные</button></div>
+    </dialog>
+    <dialog id="sheet-gallery-dialog" class="asset-picker-dialog sheet-gallery-dialog">
+      <div class="note-dialog-heading"><div><p class="eyebrow">Галерея листа</p><h2 id="sheet-gallery-heading">Изображения персонажа</h2></div><button id="sheet-gallery-close" class="icon-button" type="button" aria-label="Закрыть галерею">×</button></div>
+      <div id="sheet-gallery-grid" class="sheet-gallery-grid"></div>
+      <p id="sheet-gallery-empty" class="panel-note" hidden></p>
+      <div class="note-dialog-actions"><button id="sheet-gallery-cancel" class="secondary" type="button">Закрыть</button><button id="sheet-gallery-add" class="secondary" type="button">Добавить изображения</button></div>
     </dialog>
     <script>
       import '../client/app.ts';

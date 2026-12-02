@@ -129,6 +129,13 @@ export class SystemHost {
     return true;
   }
 
+  /** Opens the mounted system's token image picker for one linked sheet. */
+  openTokenImagePicker(sheetId: string, onSelected?: (assetId: string) => void): boolean {
+    const instance = this.mounted?.instance;
+    if (!instance?.openTokenImagePicker) return false;
+    return instance.openTokenImagePicker(sheetId, onSelected);
+  }
+
   private disposeMounted(): void {
     const mounted = this.mounted;
     this.mounted = undefined;

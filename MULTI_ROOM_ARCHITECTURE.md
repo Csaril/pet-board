@@ -1,6 +1,6 @@
 # Многокомнатная архитектура Tabletop Board
 
-Статус документа: **этапы 1–5 реализованы**. Сервер обслуживает несколько независимых
+Статус документа: **этапы 1–14 реализованы**. Сервер обслуживает несколько независимых
 комнат: есть `catalog.sqlite`, `server-secret`, CLI управления, `RoomManager` с
 ленивым открытием и LRU, комнатные cookie и полная изоляция HTTP/WebSocket.
 Реализованы также manifest v2, backup/restore по комнате, копия каталога, полная
@@ -11,7 +11,10 @@
 компактные доверенные метаданные; клиентский и серверный код системы загружается
 динамическим `import()` по точной паре `systemId@systemVersion` при входе в
 комнату. Начальный чанк не содержит реализаций систем; production-сборка даёт
-отдельные чанки PbtA и Nechronica, а сервер — отдельные файлы модулей.
+отдельные чанки PbtA, Nechronica и Bleach-WTM, а сервер — отдельные файлы модулей.
+Модуль `bleach-wtm@1.0.0` использует общие листы, токены и боевую карту, хранит
+галерею изображений и одно активное изображение для листа и токена, но пока не
+содержит игровых характеристик и бросков.
 
 Документ фиксирует фактическое состояние, аудит загрузки системных модулей,
 сравнение вариантов хранения и поэтапный план перехода. Раздел 2 сохраняет
@@ -323,6 +326,7 @@ CREATE INDEX rooms_status ON rooms(status);
 npm run rooms:init
 npm run rooms:create -- --name "..." --system pbta-2d6
 npm run rooms:create -- --name "..." --system nechronica
+npm run rooms:create -- --name "..." --system bleach-wtm
 npm run rooms:list
 npm run rooms:disable -- <room-id>
 npm run rooms:enable -- <room-id>
@@ -364,11 +368,11 @@ npm run rooms:delete -- <room-id> [--force] [--yes] [--no-backup]
 
 ```ts
 interface SystemMetadata {
-  id: string;            // 'pbta-2d6' | 'nechronica'
+  id: string;            // 'pbta-2d6' | 'nechronica' | 'bleach-wtm'
   version: string;       // '1.0.0' | '1.1.0' | '1.2.0' | '1.3.0'
   name: string;          // отображаемое имя
   sheetSchemaVersion: number;
-  capabilities: { battleMap: boolean };
+  capabilities: { battleMap: boolean; tokens: boolean };
 }
 ```
 
@@ -396,8 +400,9 @@ interface SystemClientFactory {
   `pbta-2d6@1.0.0 → () => import('./system/pbta-2d6/client.js')`,
   `nechronica@1.0.0 → () => import('./system/nechronica/client.js')`,
   `nechronica@1.1.0 → () => import('./system/nechronica/client-1.1.0.js')`,
-  `nechronica@1.2.0 → () => import('./system/nechronica/client-1.2.0.js')` и
-  `nechronica@1.3.0 → () => import('./system/nechronica/client-1.3.0.js')`.
+  `nechronica@1.2.0 → () => import('./system/nechronica/client-1.2.0.js')`,
+  `nechronica@1.3.0 → () => import('./system/nechronica/client-1.3.0.js')` и
+  `bleach-wtm@1.0.0 → () => import('./system/bleach-wtm/client.js')`.
 - Кэшируется **Promise кода**, а не экземпляр UI. Фабрика создаёт новый
   `SystemClientModule` на комнату; состояние комнаты никогда не живёт в
   module-level переменных.
@@ -441,17 +446,19 @@ interface SystemServerModule {
   `pbta-2d6@1.0.0 → () => import('./modules/pbta-2d6/server.js')`,
   `nechronica@1.0.0 → () => import('./modules/nechronica/server.js')`,
   `nechronica@1.1.0 → () => import('./modules/nechronica/server-1.1.0.js')`,
-  `nechronica@1.2.0 → () => import('./modules/nechronica/server-1.2.0.js')` и
-  `nechronica@1.3.0 → () => import('./modules/nechronica/server-1.3.0.js')`.
+  `nechronica@1.2.0 → () => import('./modules/nechronica/server-1.2.0.js')`,
+  `nechronica@1.3.0 → () => import('./modules/nechronica/server-1.3.0.js')` и
+  `bleach-wtm@1.0.0 → () => import('./modules/bleach-wtm/server.js')`.
 - Promise загрузки кэшируется на процесс. Несколько комнат одной системы
   переиспользуют код, но получают независимый `RoomStore`/контекст; глобального
   «текущего store» нет.
 - При старте сервер не импортирует реализации. `prepareRoomSystem` вызывается
   при авторизации/первой системной операции; `executeSheetCommand` сначала
   проверяет метаданные, затем лениво загружает реализацию по точной паре.
-- Capabilities — серверный источник истины. `battleMap: true` только у
-  Nechronica; `RoomStore`/HTTP/WebSocket проверяют capability перед боевой
-  картой.
+- Capabilities — серверный источник истины. `battleMap: true` у Nechronica и
+  Bleach-WTM, `tokens: true` у них же; PbtA получает `false`. `RoomStore`,
+  HTTP и WebSocket проверяют capability перед боевой картой и командами
+  токенов, а клиентские значения в команде не учитываются.
 - Ошибки: `SystemModuleUnavailableError` с кодом `SYSTEM_VERSION_UNSUPPORTED`
   для неизвестного ID или несовпадающей версии; сообщение содержит пару и
   предложение контролируемой миграции. Загрузка никогда не подменяет версию.
@@ -532,7 +539,7 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
 - WS: соединения по-прежнему ключуются `sessionId`, но рассылка и `participants`
   дедуплицируются по `participantId`; закрытие одной сессии не затрагивает другие.
 - Боевая карта: `capabilities.battleMap` в `SystemModuleDescriptor`; Nechronica —
-  `true`, PbtA — `false`. Сервер проверяет capability через `RoomStore`, а не
+  `true`, PbtA — `false` (позже `true` также получил Bleach-WTM). Сервер проверяет capability через `RoomStore`, а не
   доверяет клиентскому `systemId`/полям команды. Старая PbtA-сцена `battle`
   переводится на `board` при открытии, данные сцены сохраняются.
 - Не реализовано намеренно: `catalog.sqlite`, CLI комнат, многокомнатная cookie-
@@ -629,8 +636,8 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
 - Серверный контракт покрывает валидацию листа, системные команды, расчёт
   бросков, проверки действий и системные события. `executeSheetCommand` стал
   асинхронным: сначала метаданные, затем ленивая загрузка реализации.
-- Capabilities — серверный источник истины; `battleMap` только у Nechronica,
-  регрессии нет. Общая история, лимит 10 и `rerollOf` не менялись; системная
+- Capabilities — серверный источник истины; на момент этапа `battleMap` был
+  только у Nechronica, позже добавлен Bleach-WTM; регрессии нет. Общая история, лимит 10 и `rerollOf` не менялись; системная
   атрибуция событий остаётся на сервере.
 - Production: клиент даёт отдельные динамические чанки PbtA (~15 КБ) и
   Nechronica (~1–24 КБ по версиям) плюс entry ~293 КБ; сервер — отдельные файлы
@@ -901,7 +908,77 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   проверки ролей, листов, заметок, изображений, систем и изоляции комнат
   сохранены.
 
----
+### Этап 13. Bleach-WTM, токены и боевая карта (выполнено)
+
+- **Модуль.** Зарегистрирован `bleach-wtm@1.0.0`: собственные метаданные,
+  клиентский и серверный загрузчики, отдельные production-чанк и серверный
+  файл. Лист содержит имя и галерею изображений с одним активным изображением
+  для листа и токена; характеристики, способности и броски не реализованы.
+- **Возможности.** В манифест добавлена `capabilities.tokens`; Bleach-WTM
+  получил `battleMap: true` и `tokens: true`. `room:state` отдаёт обе
+  возможности в `system.capabilities`.
+- **Токены.** `server/tokens.ts` больше не требует Nechronica: общая
+  подсистема включается capability и переиспользует `board_tokens`,
+  Token Entity, листы, ресурсы, права, дублирование NPC и несколько
+  размещений. NPC-токен Bleach-WTM получает галерею с исходным изображением,
+  player-токен использует активное изображение своего листа.
+- **Боевая карта.** Используются существующие `room:scene:set`,
+  `room.active_scene`, снимок `battle`, предпросмотр GM и возврат на
+  `board`. Игрок не может переключать сцену; сервер проверяет роль.
+- **Тема.** `.bleach-wtm-theme` добавляет светлую голубую и тёмную оранжевую
+  палитры и включается в `applySystemTheme()` только для активной
+  Bleach-WTM. Другие системы сохраняют свои палитры.
+- **Проверки.** Обновлены точные ожидания `system.test.ts` и
+  `system-loading.test.ts`; `tokens.test.ts` покрывает Bleach-WTM NPC,
+  player-токен, размещения и отказ PbtA; `battle-capability.test.ts` —
+  capability, смену сцен GM и отказ игроку.
+
+### Этап 14. Bleach-WTM — галерея и единое активное изображение (выполнено)
+
+- **Хранение.** `system_data_json` получил аддитивное поле
+  `images: [{ id, assetId }]`. Единственное активное изображение хранится в
+  общем поле `portraitAssetId` и используется как портрет листа, изображение
+  карточки токена и изображение всех размещений. `character_sheets.token_asset_id`
+  остаётся в схеме для совместимости, но Bleach-WTM всегда сохраняет `NULL`.
+  Старые листы читаются как пустая галерея, текущий портрет показывается первым
+  элементом без перезаписи данных.
+- **Миграция.** Аддитивная идемпотентная `migrateRoomSheets` объединяет прежние
+  `portraitAssetId` и `tokenAssetId` в галерею без дублей, выбирает прежний
+  портрет (при его отсутствии — токен), сохраняет прежнее изображение токена
+  альтернативой и очищает `token_asset_id`. Файлы и существующие ID не
+  пересоздаются; повторный запуск возвращает `unchangedSheetIds`.
+- **Сервер.** Команда `sheet:bleach:images:set` принимает
+  `{ sheetId, assetIds, selectedAssetId }`. Проверяются точная пара системы,
+  права на лист, существование и доступность каждого ресурса в комнате,
+  вхождение активного изображения в галерею, лимит 50 и обязательность
+  активного изображения для token-листа. Хуки `prepareTokenSheet`,
+  `validatePortraitAsset` и `applyTokenImage` расширяют общий системный контракт
+  без копирования Nechronica/PbtA.
+- **Размещения.** Board-токен резолвит
+  `COALESCE(sheet.token_asset_id, source.asset_id, sheet.portrait_asset_id)`;
+  при `NULL` в `token_asset_id` используется единое активное изображение.
+  Смена изображения обновляет все размещения одного токена, сохраняя ID,
+  координаты и размеры; новые токены и листы не создаются.
+- **Клиент.** В обычном листе видно только активное изображение и кнопка
+  «Изображения · N»; полная сетка и отдельные блоки портрета/токена убраны.
+  Компактное окно `openSheetGallery` показывает миниатюры, добавление из
+  библиотеки комнаты, выбор активного, удаление привязки и метку
+  «Используется». В панели токена и окне NPC кнопка «Сменить изображение»
+  открывает ту же галерею связанного листа; отдельного селектора изображения
+  токена и сервиса `openSheetImageChoice` больше нет.
+- **Ресурсы.** Использование учитывается как `sheet-portrait`, `sheet-token`
+  и `sheet-system`; удаление физического файла, на который ссылаются лист,
+  галерея или токен, запрещено. Удаление привязки не удаляет файл.
+- **Тема.** Светлая палитра: фон `#DCEBF5`, панели `#EAF4FA`, вторичные
+  поверхности `#C5DDED`, белые карточки через `--content-surface`, акцент
+  `#286FA8`. Тёмная: `#101010`/`#191919`/`#252525`/`#30251E`, оранжевый
+  `#F07818`, активный `#FF9638`. `--accent-contrast` задаёт читаемый текст на
+  акцентной кнопке; второй переключатель не создаётся, фон доски независим.
+- **Проверки.** `server/bleach-gallery.test.ts` покрывает галерею, единое
+  активное изображение, миграцию портрета и токена, права, обязательность
+  изображения токена, обновление всех размещений и защиту ресурсов;
+  `server/theme.test.ts` проверяет обе палитры, `--content-surface`,
+  независимость фона доски и неизменность Nechronica.
 
 ## 6. Перенос старых данных
 

@@ -26,7 +26,7 @@ export interface NoteMarkerInput { id: string; noteId: string; layerId: string; 
 export interface SheetInput {
   id: string; creatorId: string; creatorName: string; assignedPlayerId: string | null; assignedPlayerName: string | null;
   systemId: string; systemVersion: string; schemaVersion: number;
-  characterName: string; portraitAssetId: string | null; characteristics: Record<SheetCharacteristicKey, number>; fate: number; fontFamily?: BoardFontFamily;
+  characterName: string; portraitAssetId: string | null; tokenAssetId?: string | null; characteristics: Record<SheetCharacteristicKey, number>; fate: number; fontFamily?: BoardFontFamily;
   /** Defaults to `character`; token sheets are created together with a token entity. */
   kind?: CharacterSheetKind;
   /** Opaque system-owned payload; PbtA leaves it undefined. */
@@ -39,7 +39,7 @@ export interface BoardTokenInput {
   x: number; y: number; width: number; height: number;
 }
 export interface BoardTokenPatch { x?: number; y?: number; width?: number; height?: number; layerId?: string; orderIndex?: number }
-export interface SheetPatch { characterName?: string; portraitAssetId?: string | null; characteristics?: Record<SheetCharacteristicKey, number>; fate?: number; fontFamily?: BoardFontFamily; systemData?: unknown }
+export interface SheetPatch { characterName?: string; portraitAssetId?: string | null; tokenAssetId?: string | null; characteristics?: Record<SheetCharacteristicKey, number>; fate?: number; fontFamily?: BoardFontFamily; systemData?: unknown }
 export interface SheetSystemMigration {
   schemaVersion: number;
   systemData: unknown;
@@ -76,7 +76,7 @@ type NoteMarkerRow = { id: string; note_id: string; layer_id: string; x: number;
 type SheetRow = {
   id: string; creator_id: string; creator_name: string; assigned_player_id: string | null; assigned_player_name: string | null;
   system_id: string; system_version: string; schema_version: number;
-  character_name: string; portrait_asset_id: string | null; characteristics_json: string; fate: number;
+  character_name: string; portrait_asset_id: string | null; token_asset_id: string | null; characteristics_json: string; fate: number;
   system_data_json: string | null; sheet_kind: CharacterSheetKind;
   font_family: BoardFontFamily; created_at: string; updated_at: string;
 };
@@ -391,6 +391,7 @@ export class RoomStore {
         schema_version INTEGER NOT NULL,
         character_name TEXT NOT NULL DEFAULT '',
         portrait_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT,
+        token_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT,
         characteristics_json TEXT NOT NULL,
         fate INTEGER NOT NULL DEFAULT 0,
         system_data_json TEXT,
@@ -554,6 +555,8 @@ export class RoomStore {
     if (!characterSheetColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_sheets ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     if (!characterSheetColumns.some((column) => column.name === 'system_data_json')) this.db.exec('ALTER TABLE character_sheets ADD COLUMN system_data_json TEXT');
     if (!characterSheetColumns.some((column) => column.name === 'sheet_kind')) this.db.exec("ALTER TABLE character_sheets ADD COLUMN sheet_kind TEXT NOT NULL DEFAULT 'character' CHECK (sheet_kind IN ('character', 'token'))");
+    const tokenAssetColumns = this.db.pragma('table_info(character_sheets)') as Array<{ name: string }>;
+    if (!tokenAssetColumns.some((column) => column.name === 'token_asset_id')) this.db.exec('ALTER TABLE character_sheets ADD COLUMN token_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT');
     const abilityColumns = this.db.pragma('table_info(character_abilities)') as Array<{ name: string }>;
     if (!abilityColumns.some((column) => column.name === 'font_family')) this.db.exec("ALTER TABLE character_abilities ADD COLUMN font_family TEXT NOT NULL DEFAULT 'default' CHECK (font_family IN ('default', 'amatic', 'caveat'))");
     const markerColumns = this.db.pragma('table_info(note_markers)') as Array<{ name: string }>;
@@ -791,11 +794,18 @@ export class RoomStore {
   }
   get capabilities(): RoomCapabilities {
     const { id, version } = this.roomSystem;
-    if (!id) return { battleMap: false };
-    return { battleMap: findSystemMetadata(id, version ?? undefined)?.capabilities.battleMap === true };
+    if (!id) return { battleMap: false, tokens: false };
+    const capabilities = findSystemMetadata(id, version ?? undefined)?.capabilities;
+    return {
+      battleMap: capabilities?.battleMap === true,
+      tokens: capabilities?.tokens === true,
+    };
   }
   get supportsBattleMap(): boolean {
     return this.capabilities.battleMap;
+  }
+  get supportsTokens(): boolean {
+    return this.capabilities.tokens;
   }
   /**
    * A PbtA room may inherit `active_scene = 'battle'` from an older database.
@@ -825,7 +835,10 @@ export class RoomStore {
       version,
       name: module?.name ?? id ?? null,
       config,
-      capabilities: { battleMap: module?.capabilities.battleMap === true },
+      capabilities: {
+        battleMap: module?.capabilities.battleMap === true,
+        tokens: module?.capabilities.tokens === true,
+      },
     };
   }
 
@@ -1117,6 +1130,7 @@ export class RoomStore {
       UNION ALL SELECT 'note-attachment', COUNT(*) FROM note_assets WHERE asset_id = @id
       UNION ALL SELECT 'note-marker', COUNT(*) FROM notes WHERE marker_asset_id = @id
       UNION ALL SELECT 'sheet-portrait', COUNT(*) FROM character_sheets WHERE portrait_asset_id = @id
+      UNION ALL SELECT 'sheet-token', COUNT(*) FROM character_sheets WHERE token_asset_id = @id
       UNION ALL SELECT 'sheet-ability', COUNT(*) FROM character_abilities WHERE asset_id = @id
       UNION ALL SELECT 'token', COUNT(*) FROM nechronica_tokens WHERE asset_id = @id
       UNION ALL SELECT 'catalog-preset',
@@ -1183,7 +1197,7 @@ export class RoomStore {
       JOIN board_layers AS layer ON layer.id = token.layer_id
       LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
       LEFT JOIN character_sheets AS sheet ON sheet.id = COALESCE(token.sheet_id, source.sheet_id)
-      WHERE COALESCE(source.asset_id, sheet.portrait_asset_id) = ?
+      WHERE COALESCE(sheet.token_asset_id, source.asset_id, sheet.portrait_asset_id) = ?
         AND layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
       LIMIT 1
     `).get(assetId, scene, assetId, scene));
@@ -1343,6 +1357,7 @@ export class RoomStore {
     if (this.isAssetUsedByPublicObject(assetId, scene)) return true;
     if (this.isAssetUploadedBy(assetId, identity.participantId)) return true;
     if (this.isAssetUsedBySheet(assetId, identity)) return true;
+    if (identity.role === 'player' && this.isAssetUsedByVisibleTokenSheet(assetId)) return true;
     if (isNechronicaCatalogAssetReadable(this.db, assetId, identity)) return true;
     const noteIds = this.db.prepare('SELECT note_id FROM note_assets WHERE asset_id = ?').all(assetId) as Array<{ note_id: string }>;
     const markerNoteIds = this.db.prepare("SELECT id AS note_id FROM notes WHERE marker_asset_id = ? AND marker_type = 'image'").all(assetId) as Array<{ note_id: string }>;
@@ -1450,7 +1465,7 @@ export class RoomStore {
   private boardTokenQuery(): string {
     return `SELECT token.*,
       COALESCE(source.name, sheet.character_name) AS resolved_name,
-      COALESCE(source.asset_id, sheet.portrait_asset_id) AS resolved_asset_id,
+      COALESCE(sheet.token_asset_id, source.asset_id, sheet.portrait_asset_id) AS resolved_asset_id,
       sheet.assigned_player_id AS resolved_owner_id,
       COALESCE(token.sheet_id, source.sheet_id) AS resolved_sheet_id
       FROM board_tokens AS token
@@ -1729,7 +1744,7 @@ export class RoomStore {
       creatorId: row.creator_id, creatorName: row.creator_name,
       assignedPlayerId: row.assigned_player_id, assignedPlayerName: row.assigned_player_name,
       systemId: row.system_id, systemVersion: row.system_version, schemaVersion: row.schema_version,
-      characterName: row.character_name, portraitAssetId: row.portrait_asset_id, characteristics,
+      characterName: row.character_name, portraitAssetId: row.portrait_asset_id, tokenAssetId: row.token_asset_id, characteristics,
       fate: row.fate, fontFamily: safeFont(row.font_family), counters, abilities, systemData,
       createdAt: row.created_at, updatedAt: row.updated_at,
     };
@@ -1740,24 +1755,32 @@ export class RoomStore {
       throw new Error('Лист относится к другой игровой системе.');
     }
     this.db.prepare(`INSERT INTO character_sheets
-      (id, creator_id, creator_name, assigned_player_id, assigned_player_name, system_id, system_version, schema_version, character_name, portrait_asset_id, characteristics_json, fate, system_data_json, sheet_kind, font_family)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(sheet.id, sheet.creatorId, sheet.creatorName, sheet.assignedPlayerId, sheet.assignedPlayerName, sheet.systemId, sheet.systemVersion, sheet.schemaVersion, sheet.characterName, sheet.portraitAssetId, JSON.stringify(sheet.characteristics), sheet.fate, sheet.systemData === undefined ? null : JSON.stringify(sheet.systemData), sheet.kind ?? 'character', sheet.fontFamily ?? DEFAULT_BOARD_FONT);
+      (id, creator_id, creator_name, assigned_player_id, assigned_player_name, system_id, system_version, schema_version, character_name, portrait_asset_id, token_asset_id, characteristics_json, fate, system_data_json, sheet_kind, font_family)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(sheet.id, sheet.creatorId, sheet.creatorName, sheet.assignedPlayerId, sheet.assignedPlayerName, sheet.systemId, sheet.systemVersion, sheet.schemaVersion, sheet.characterName, sheet.portraitAssetId, sheet.tokenAssetId ?? null, JSON.stringify(sheet.characteristics), sheet.fate, sheet.systemData === undefined ? null : JSON.stringify(sheet.systemData), sheet.kind ?? 'character', sheet.fontFamily ?? DEFAULT_BOARD_FONT);
   }
   updateSheet(id: string, patch: SheetPatch): void {
     this.assertSheetInFixedSystem(id);
     const kind = (this.db.prepare('SELECT sheet_kind FROM character_sheets WHERE id = ?').get(id) as { sheet_kind: CharacterSheetKind }).sheet_kind;
-    const columns: Record<keyof SheetPatch, string> = { characterName: 'character_name', portraitAssetId: 'portrait_asset_id', characteristics: 'characteristics_json', fate: 'fate', fontFamily: 'font_family', systemData: 'system_data_json' };
+    const columns: Record<keyof SheetPatch, string> = { characterName: 'character_name', portraitAssetId: 'portrait_asset_id', tokenAssetId: 'token_asset_id', characteristics: 'characteristics_json', fate: 'fate', fontFamily: 'font_family', systemData: 'system_data_json' };
     const entries = Object.entries(patch) as Array<[keyof SheetPatch, SheetPatch[keyof SheetPatch]]>;
     if (!entries.length) return;
     this.db.transaction(() => {
       this.db.prepare(`UPDATE character_sheets SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`)
         .run({ id, ...Object.fromEntries(entries.map(([key, value]) => [key, key === 'characteristics' || key === 'systemData' ? JSON.stringify(value) : value])) });
-      // Token sheets mirror their name and portrait into the token entity, so the
-      // library entry and the board token stay in sync after a sheet edit.
+      // Token sheets mirror their name into the token entity. The token image
+      // has its own core field; older systems without one keep mirroring the
+      // portrait, while a selected token image always wins.
       if (kind === 'token') {
         if (patch.characterName !== undefined) this.db.prepare('UPDATE nechronica_tokens SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE sheet_id = ?').run(patch.characterName, id);
-        if (patch.portraitAssetId !== undefined) this.db.prepare('UPDATE nechronica_tokens SET asset_id = ?, updated_at = CURRENT_TIMESTAMP WHERE sheet_id = ?').run(patch.portraitAssetId, id);
+        if (patch.tokenAssetId !== undefined) {
+          this.db.prepare('UPDATE nechronica_tokens SET asset_id = COALESCE(?, (SELECT portrait_asset_id FROM character_sheets WHERE id = ?), asset_id), updated_at = CURRENT_TIMESTAMP WHERE sheet_id = ?')
+            .run(patch.tokenAssetId, id, id);
+        } else if (patch.portraitAssetId !== undefined) {
+          this.db.prepare(`UPDATE nechronica_tokens SET asset_id = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE sheet_id = ? AND (SELECT token_asset_id FROM character_sheets WHERE id = ?) IS NULL`)
+            .run(patch.portraitAssetId, id, id);
+        }
       }
     })();
   }
@@ -1847,7 +1870,7 @@ export class RoomStore {
     if (!active) return false;
     const assignedFilter = identity.role === 'gm' ? '' : 'AND sheet.assigned_player_id IS NOT NULL';
     const direct = Boolean(this.db.prepare(`SELECT 1 FROM character_sheets AS sheet
-      WHERE sheet.portrait_asset_id = @assetId AND sheet.system_id = @systemId AND sheet.system_version = @systemVersion ${assignedFilter}
+      WHERE (sheet.portrait_asset_id = @assetId OR sheet.token_asset_id = @assetId) AND sheet.system_id = @systemId AND sheet.system_version = @systemVersion ${assignedFilter}
       UNION SELECT 1 FROM character_abilities AS ability JOIN character_sheets AS sheet ON sheet.id = ability.sheet_id
       WHERE ability.asset_id = @assetId AND sheet.system_id = @systemId AND sheet.system_version = @systemVersion ${assignedFilter} LIMIT 1`)
       .get({ assetId, systemId: active.id, systemVersion: active.version }));
@@ -1857,6 +1880,22 @@ export class RoomStore {
         AND sheet.system_data_json IS NOT NULL AND instr(sheet.system_data_json, @assetId) > 0`)
       .all({ assetId, systemId: active.id, systemVersion: active.version }) as Array<{ system_data_json: string }>;
     return systemSheets.some((row) => {
+      try { return jsonContainsAssetId(JSON.parse(row.system_data_json) as unknown, assetId); }
+      catch { return false; }
+    });
+  }
+
+  /**
+   * Gallery images of a GM token sheet are readable while that token is
+   * revealed on a visible layer, not only the currently selected image.
+   */
+  private isAssetUsedByVisibleTokenSheet(assetId: string): boolean {
+    const ids = this.playerVisibleTokenSheetIds();
+    if (!ids.length) return false;
+    const rows = this.db.prepare(`SELECT system_data_json FROM character_sheets
+      WHERE id IN (${ids.map(() => '?').join(', ')}) AND system_data_json IS NOT NULL AND instr(system_data_json, ?) > 0`)
+      .all(...ids, assetId) as Array<{ system_data_json: string }>;
+    return rows.some((row) => {
       try { return jsonContainsAssetId(JSON.parse(row.system_data_json) as unknown, assetId); }
       catch { return false; }
     });
@@ -1896,7 +1935,7 @@ export class RoomStore {
     const common = {
       activeScene,
       ...scene,
-      system: { ...this.roomSystem, capabilities: { battleMap: battleSupported } },
+      system: { ...this.roomSystem, capabilities: { battleMap: battleSupported, tokens: this.supportsTokens } },
       diceRolls: this.getDiceRolls(),
       sheets: this.getSheetsFor(identity),
       personalNotes: this.listPersonalNotes(identity),

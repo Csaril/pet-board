@@ -84,9 +84,9 @@ test('system metadata is trusted, exact and contains no implementation imports',
     version: '1.0.0',
     name: 'PbtA',
     sheetSchemaVersion: 1,
-    capabilities: { battleMap: false },
+    capabilities: { battleMap: false, tokens: false },
   });
-  assert.deepEqual(findSystemMetadata('nechronica', '1.0.0')?.capabilities, { battleMap: true });
+  assert.deepEqual(findSystemMetadata('nechronica', '1.0.0')?.capabilities, { battleMap: true, tokens: true });
 });
 
 test('only the exact id@version pair resolves; no implicit upgrade or downgrade', () => {
@@ -368,7 +368,8 @@ test('Bleach-WTM loads its own module and persists a neutral name/portrait sheet
     assert.equal(findLatestSystemMetadata('bleach-wtm')?.version, '1.0.0');
     assert.equal(findLatestSystemMetadata('bleach-wtm')?.sheetSchemaVersion, 1);
     store.initializeSystem('bleach-wtm', '1.0.0');
-    assert.equal(store.capabilities.battleMap, false);
+    assert.equal(store.capabilities.battleMap, true);
+    assert.equal(store.capabilities.tokens, true);
 
     const server = await loadSystemServer('bleach-wtm', '1.0.0');
     assert.equal(server.id, 'bleach-wtm');
@@ -377,7 +378,7 @@ test('Bleach-WTM loads its own module and persists a neutral name/portrait sheet
     assert.deepEqual(server.sheetDefaults(), {
       characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
       fate: 0,
-      systemData: { schemaVersion: 1 },
+      systemData: { schemaVersion: 1, images: [] },
     });
     assert.equal(server.createRoll, undefined, 'Bleach-WTM must not expose a roll implementation');
     assert.equal(server.handlesRollCommand, undefined);
@@ -387,10 +388,11 @@ test('Bleach-WTM loads its own module and persists a neutral name/portrait sheet
     assert.equal(created.systemId, 'bleach-wtm');
     assert.equal(created.systemVersion, '1.0.0');
     assert.equal(created.schemaVersion, 1);
-    assert.deepEqual(created.systemData, { schemaVersion: 1 });
+    assert.deepEqual(created.systemData, { schemaVersion: 1, images: [] });
     assert.deepEqual(created.characteristics, { might: 0, insight: 0, glory: 0, will: 0 });
     assert.equal(created.fate, 0);
     assert.equal(created.portraitAssetId, null);
+    assert.equal(created.tokenAssetId, null);
 
     await executeSheetCommand(store, gm, {
       type: 'sheet:update',

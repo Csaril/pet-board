@@ -16,6 +16,8 @@ import {
 export interface SystemCapabilities {
   /** The system owns the second saved board scene used as its battle map. */
   battleMap: boolean;
+  /** The system uses the shared token library, placements and player tokens. */
+  tokens: boolean;
 }
 
 export interface SystemMetadata {
@@ -48,42 +50,42 @@ export const systemMetadata: readonly SystemMetadata[] = [
     version: '1.0.0',
     name: 'PbtA',
     sheetSchemaVersion: 1,
-    capabilities: { battleMap: false },
+    capabilities: { battleMap: false, tokens: false },
   },
   {
     id: 'nechronica',
     version: '1.3.0',
     name: 'Nechronica',
     sheetSchemaVersion: 3,
-    capabilities: { battleMap: true },
+    capabilities: { battleMap: true, tokens: true },
   },
   {
     id: 'nechronica',
     version: '1.2.0',
     name: 'Nechronica',
     sheetSchemaVersion: 3,
-    capabilities: { battleMap: true },
+    capabilities: { battleMap: true, tokens: true },
   },
   {
     id: 'nechronica',
     version: '1.1.0',
     name: 'Nechronica',
     sheetSchemaVersion: 2,
-    capabilities: { battleMap: true },
+    capabilities: { battleMap: true, tokens: true },
   },
   {
     id: 'nechronica',
     version: '1.0.0',
     name: 'Nechronica',
     sheetSchemaVersion: 1,
-    capabilities: { battleMap: true },
+    capabilities: { battleMap: true, tokens: true },
   },
   {
     id: BLEACH_WTM_SYSTEM_ID,
     version: BLEACH_WTM_SYSTEM_VERSION,
     name: BLEACH_WTM_SYSTEM_NAME,
     sheetSchemaVersion: BLEACH_WTM_SHEET_SCHEMA_VERSION,
-    capabilities: { battleMap: false },
+    capabilities: { battleMap: true, tokens: true },
   },
 ] as const;
 

@@ -29,6 +29,20 @@ function withStore(label: string, run: (store: RoomStore) => void | Promise<void
   })();
 }
 
+function withBleachStore(label: string, run: (store: RoomStore) => void | Promise<void>): Promise<void> {
+  return (async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), `tabletop-tokens-bleach-${label}-`));
+    const store = new RoomStore(dataDir, 'Bleach-WTM');
+    try {
+      store.initializeSystem('bleach-wtm', '1.0.0');
+      await run(store);
+    } finally {
+      store.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  })();
+}
+
 function createAsset(store: RoomStore, id: string): void {
   store.createAsset({
     id, sha256: `hash-${id}`, mimeType: 'image/png', originalName: `${id}.png`,
@@ -585,6 +599,106 @@ test('legacy unique board_tokens migrate to several placements per entity', asyn
     assert.doesNotMatch(schema.sql, /UNIQUE/i);
     store.createBoardToken({ id: 'second-placement', tokenId, sheetId: null, layerId, x: 100, y: 100, width: 64, height: 64 });
     assert.equal(store.getBoardTokens().filter((entry) => entry.tokenId === tokenId).length, 2);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Bleach-WTM reuses the shared token library with placeholder sheets', () => withBleachStore('library', async (store) => {
+  createAsset(store, 'art');
+  createAsset(store, 'art-2');
+  const { tokenId, sheetId } = await createToken(store, gm, 'Hollow');
+  const token = store.getToken(tokenId);
+  const sheet = store.getSheet(sheetId);
+  assert.ok(token);
+  assert.ok(sheet);
+  assert.equal(sheet.kind, 'token');
+  assert.equal(sheet.systemId, 'bleach-wtm');
+  assert.equal(sheet.systemVersion, '1.0.0');
+  const data = sheet.systemData as { schemaVersion: number; images: Array<{ id: string; assetId: string }> };
+  assert.equal(data.schemaVersion, 1);
+  assert.deepEqual(data.images.map((image) => image.assetId), ['art']);
+  assert.ok(data.images[0]!.id);
+  assert.equal(sheet.characterName, 'Hollow');
+  assert.equal(sheet.portraitAssetId, 'art');
+  assert.equal(sheet.tokenAssetId, null);
+
+  const layer = store.getLayers('board')[0]!;
+  const placed = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId, layerId: layer.id, x: 10, y: 20, size: 64,
+  }) as { boardTokenId: string };
+  const copy = await executeTokenCommand(store, gm, { type: 'board-token:duplicate', id: placed.boardTokenId }) as { boardTokenId: string };
+  assert.notEqual(copy.boardTokenId, placed.boardTokenId);
+  const placements = store.getBoardTokens().filter((entry) => entry.tokenId === tokenId);
+  assert.equal(placements.length, 2);
+  assert.notEqual(placements[0]!.x, placements[1]!.x);
+  assert.ok(placements.every((entry) => entry.tokenId === tokenId && entry.sheetId === sheetId));
+
+  await assert.rejects(
+    () => executeTokenCommand(store, gm, { type: 'token:update', id: tokenId, changes: { assetId: 'art-2' } }),
+    /изображение токена.*галере/i,
+  );
+  await executeSheetCommand(store, gm, {
+    type: 'sheet:bleach:images:set', sheetId, assetIds: ['art', 'art-2'], selectedAssetId: 'art',
+  });
+  await executeTokenCommand(store, gm, { type: 'token:update', id: tokenId, changes: { name: 'Arrancar', assetId: 'art-2' } });
+  assert.equal(store.getSheet(sheetId)?.characterName, 'Arrancar');
+  assert.equal(store.getSheet(sheetId)?.portraitAssetId, 'art-2');
+  assert.equal(store.getSheet(sheetId)?.tokenAssetId, null);
+  assert.equal(store.getToken(tokenId)?.name, 'Arrancar');
+  const updatedPlacements = store.getBoardTokens().filter((entry) => entry.tokenId === tokenId);
+  assert.equal(updatedPlacements.length, 2);
+  assert.ok(updatedPlacements.every((entry) => entry.assetId === 'art-2'));
+
+  // Removing one placement keeps the entity and the other placement.
+  await executeTokenCommand(store, gm, { type: 'board-token:delete', id: placed.boardTokenId });
+  assert.equal(store.getBoardTokens().filter((entry) => entry.tokenId === tokenId).length, 1);
+  assert.ok(store.getToken(tokenId));
+  // Removing the last placement must not remove the NPC from the library.
+  await executeTokenCommand(store, gm, { type: 'board-token:delete', id: copy.boardTokenId });
+  assert.equal(store.getBoardTokens().filter((entry) => entry.tokenId === tokenId).length, 0);
+  assert.ok(store.getToken(tokenId));
+  assert.ok(store.getSheet(sheetId));
+}));
+
+test('a Bleach-WTM player creates and moves only their own sheet token', () => withBleachStore('player', async (store) => {
+  createAsset(store, 'portrait');
+  store.recordAssetUploader('portrait', player.participantId);
+  const sheetId = await createPlayerSheet(store, player, 'Ichigo');
+  await executeSheetCommand(store, player, {
+    type: 'sheet:bleach:images:set', sheetId, assetIds: ['portrait'], selectedAssetId: 'portrait',
+  });
+
+  const placed = await executeTokenCommand(store, player, {
+    type: 'sheet:token:place', sheetId, x: 100, y: 100, size: 64,
+  }) as { boardTokenId: string };
+  assert.ok(placed.boardTokenId);
+  assert.equal(store.getBoardToken(placed.boardTokenId)?.ownerId, player.participantId);
+  assert.equal(store.capabilities.tokens, true);
+
+  await assert.rejects(
+    () => executeTokenCommand(store, player, { type: 'sheet:token:place', sheetId }),
+    (error: unknown) => (error as { code?: string }).code === 'TOKEN_ALREADY_PLACED',
+  );
+  await executeTokenCommand(store, player, { type: 'board-token:update', id: placed.boardTokenId, changes: { x: 180, y: 190 } });
+  assert.equal(store.getBoardToken(placed.boardTokenId)?.x, 180);
+  await assert.rejects(
+    () => executeTokenCommand(store, otherPlayer, { type: 'board-token:update', id: placed.boardTokenId, changes: { x: 0 } }),
+    /только свой токен/i,
+  );
+}));
+
+test('token commands reject systems that do not declare the tokens capability', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-tokens-pbta-'));
+  const store = new RoomStore(dataDir, 'PbtA');
+  try {
+    store.initializeSystem('pbta-2d6', '1.0.0');
+    createAsset(store, 'art');
+    await assert.rejects(
+      () => executeTokenCommand(store, gm, { type: 'token:create', name: 'No', assetId: 'art' }),
+      (error: unknown) => (error as { code?: string }).code === 'SYSTEM_MISMATCH',
+    );
   } finally {
     store.close();
     rmSync(dataDir, { recursive: true, force: true });

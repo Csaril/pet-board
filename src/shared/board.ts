@@ -86,7 +86,7 @@ export interface BoardAsset {
   createdAt: string;
 }
 
-export type BoardAssetUsageKind = 'board-object' | 'note-attachment' | 'note-marker' | 'sheet-portrait' | 'sheet-ability' | 'sheet-system' | 'dice-reference' | 'token' | 'catalog-preset';
+export type BoardAssetUsageKind = 'board-object' | 'note-attachment' | 'note-marker' | 'sheet-portrait' | 'sheet-token' | 'sheet-ability' | 'sheet-system' | 'dice-reference' | 'token' | 'catalog-preset';
 
 export interface BoardAssetUsage {
   kind: BoardAssetUsageKind;
@@ -210,6 +210,11 @@ export interface CharacterSheet {
   schemaVersion: number;
   characterName: string;
   portraitAssetId: string | null;
+  /**
+   * Image shown by every board placement of this sheet or of a linked token.
+   * Null means the placement falls back to the portrait.
+   */
+  tokenAssetId: string | null;
   characteristics: Record<SheetCharacteristicKey, number>;
   fate: number;
   fontFamily: BoardFontFamily;
@@ -233,6 +238,8 @@ export interface CharacterSheet {
 export interface RoomCapabilities {
   /** True only when the fixed system module declares the battle-map capability. */
   battleMap: boolean;
+  /** True when the fixed system uses the shared GM/player token subsystem. */
+  tokens: boolean;
 }
 
 export interface RoomSystemState {
