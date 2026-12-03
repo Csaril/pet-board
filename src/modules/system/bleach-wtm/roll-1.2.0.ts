@@ -354,15 +354,23 @@ export function resolveBleachAcceptDamage(attackSuccesses: number, attackWeaponD
 export interface BleachReactionDiceResult {
   diceCount: number;
   dice: BleachRollDie[];
+  reiryokuLevel: number;
+  reiryokuUsed: number;
+  reiryokuRemaining: number;
   successes: number;
   criticalFailures: number;
   criticalSuccesses: number;
 }
 
-/** Rolls a defensive reaction pool. Reactions never spend Reiryoku. */
+/**
+ * Rolls a defensive reaction pool and distributes the defender's Reiryoku with
+ * the same shared algorithm used by regular Bleach-WTM rolls and attacks.
+ * Reactions do not spend Reiatsu and do not reduce the sheet's Reiryoku.
+ */
 export function rollBleachReactionDice(
   baseDiceCount: number,
   diceModifier: number,
+  reiryokuLevel: number,
   randomInt: (min: number, max: number) => number,
 ): BleachReactionDiceResult {
   const checked = computeBleachDiceCount(baseDiceCount, diceModifier);
@@ -371,10 +379,13 @@ export function rollBleachReactionDice(
   for (let index = 0; index < checked.diceCount; index += 1) {
     naturalDice.push(randomInt(1, BLEACH_DICE_SIDES + 1));
   }
-  const distributed = distributeReiryoku(naturalDice, 0);
+  const distributed = distributeReiryoku(naturalDice, reiryokuLevel);
   return {
     diceCount: checked.diceCount,
     dice: distributed.dice,
+    reiryokuLevel: distributed.reiryokuLevel,
+    reiryokuUsed: distributed.reiryokuUsed,
+    reiryokuRemaining: distributed.reiryokuRemaining,
     successes: distributed.successes,
     criticalFailures: distributed.criticalFailures,
     criticalSuccesses: distributed.criticalSuccesses,

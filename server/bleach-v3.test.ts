@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { executeSheetCommand } from './sheets.js';
+import { executeTokenCommand } from './tokens.js';
 import { RoomStore, type Identity } from './store.js';
 import type { SystemSheetCommandContext } from './system-contract.js';
 import { systemServerModule as bleachV3 } from './modules/bleach-wtm/server-1.2.0.js';
@@ -20,9 +21,12 @@ import {
   BLEACH_DODGE_DAMAGE_THRESHOLD,
   bleachBlockBaseDiceCount,
   bleachDodgeBaseDiceCount,
+  countBleachDieSuccesses,
+  distributeReiryoku,
   resolveBleachAcceptDamage,
   resolveBleachBlockDamage,
   resolveBleachDodgeDamage,
+  rollBleachReactionDice,
   toggleBleachStatSelection,
   validateBleachRollSelection,
   type BleachStatRef,
@@ -52,6 +56,10 @@ async function createCharacter(store: RoomStore, identity: Identity, name: strin
   const sheet = store.getSheetsFor(identity).find((entry) => entry.characterName === name);
   assert.ok(sheet, 'лист персонажа должен быть создан');
   return sheet.id;
+}
+
+function createAsset(store: RoomStore, id: string): void {
+  store.createAsset({ id, sha256: `sha-${id}`, mimeType: 'image/png', originalName: `${id}.png`, size: 128, width: 32, height: 32 });
 }
 
 function defenderData(): BleachWtmV3SheetData {
@@ -251,6 +259,46 @@ test('Принять не бросает кубики и не опускает �
   assert.equal(resolveBleachAcceptDamage(0, 0), 0);
 });
 
+/* ---------- Рейреку в защитных реакциях ---------- */
+
+test('защитный бросок распределяет Рейреку по общему алгоритму', () => {
+  const result = rollBleachReactionDice(
+    10,
+    0,
+    3,
+    sequenceRandom([5, 9, 2, 4, 3, 1, 3, 3, 2, 5]),
+  );
+  // Общий алгоритм сначала улучшает две натуральные 5 (по 1 единице),
+  // после чего оставшейся единицы не хватает на натуральную 4 (нужно 2).
+  assert.deepEqual(result.dice.map((die) => die.final), [6, 9, 2, 4, 3, 1, 3, 3, 2, 6]);
+  assert.deepEqual(result.dice.map((die) => die.bonus), [1, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+  assert.equal(result.reiryokuLevel, 3);
+  assert.equal(result.reiryokuUsed, 2);
+  assert.equal(result.reiryokuRemaining, 1);
+  assert.equal(result.successes, 3);
+  assert.equal(result.criticalFailures, 1);
+  assert.equal(result.criticalSuccesses, 0);
+  assert.equal(result.dice[5]!.outcome, 'critical-failure');
+});
+
+test('защитный бросок не тратит Рейреку частично и сохраняет 1 и 10', () => {
+  const partial = rollBleachReactionDice(3, 0, 3, sequenceRandom([2, 2, 2]));
+  assert.equal(partial.reiryokuUsed, 0);
+  assert.equal(partial.reiryokuRemaining, 3);
+  assert.deepEqual(partial.dice.map((die) => die.final), [2, 2, 2]);
+
+  const extremes = rollBleachReactionDice(2, 0, 3, sequenceRandom([1, 10]));
+  assert.equal(extremes.dice[0]!.outcome, 'critical-failure');
+  assert.equal(extremes.dice[0]!.bonus, 0);
+  assert.equal(extremes.dice[1]!.outcome, 'critical-success');
+  assert.equal(extremes.dice[1]!.bonus, 0);
+  assert.equal(extremes.successes, 2, 'натуральная 10 даёт два успеха');
+  assert.equal(extremes.reiryokuUsed, 0);
+  assert.equal(extremes.reiryokuRemaining, 3);
+  assert.equal(countBleachDieSuccesses({ natural: 5, final: 10 }), 1, 'улучшенная до 10 десятка даёт один успех');
+  assert.equal(countBleachDieSuccesses({ natural: 10, final: 10 }), 2);
+});
+
 /* ---------- Атака, снимок, реакции и отмена ---------- */
 
 test('атака сохраняет снимок, урон оружия и идемпотентность по requestId', () =>
@@ -275,6 +323,7 @@ test('атака сохраняет снимок, урон оружия и ид�
       ],
       diceModifier: 0,
       rollType: 'attack',
+      attackDamageModifier: 2,
     };
     const attack = bleachV3.createRoll!({
       store,
@@ -286,15 +335,28 @@ test('атака сохраняет снимок, урон оружия и ид�
     assert.equal(attack.bleachAttack?.successes, 4);
     assert.equal(attack.bleachAttack?.criticalSuccesses, 1);
     assert.equal(attack.bleachAttack?.criticalFailures, 1);
-    assert.equal(attack.bleachAttack?.weaponDamage, 5);
+    assert.equal(attack.bleachAttack?.weaponDamage, 7);
     assert.equal(attack.bleachAttack?.strength, 3);
     assert.equal(attack.bleachAttack?.strengthModifier, 0);
     assert.equal(attack.bleachAttack?.weaponDamageModifier, 2);
+    assert.equal(attack.bleachAttack?.attackDamageModifier, 2);
     assert.equal(attack.bleachAttack?.sheetId, sheetId);
     assert.equal(attack.bleachAttack?.tokenId, 'token-attack');
     assert.equal(attack.bleachAttack?.label, 'Сила + Ближний бой');
     assert.equal(attack.requestId, 'req-attack-1');
+    const unchanged = parseBleachWtmV3SheetData(store.getSheet(sheetId)!.systemData);
+    assert.equal(unchanged.weaponDamageModifier, 2, 'временный модификатор атаки не меняет лист');
+    assert.equal(calculateBleachWtmDerived(unchanged).weaponDamage, 5);
     store.saveDiceRoll(attack);
+
+    const changedSheet = defenderData();
+    changedSheet.weaponDamageModifier = 9;
+    storeSheetData(store, sheetId, changedSheet);
+    assert.equal(
+      store.getDiceRoll(attack.id)!.bleachAttack?.weaponDamage,
+      7,
+      'опубликованная атака хранит собственный снимок урона',
+    );
 
     const duplicate = bleachV3.createRoll!({
       store,
@@ -305,6 +367,17 @@ test('атака сохраняет снимок, урон оружия и ид�
     });
     assert.equal(duplicate.id, attack.id);
     assert.equal(store.getDiceRolls().filter((entry) => entry.bleachAttack).length, 1);
+
+    assert.throws(
+      () => bleachV3.createRoll!({
+        store,
+        identity: player,
+        command: { ...command, requestId: 'req-check-damage', rollType: 'check' },
+        activeSystem,
+        randomInt: sequenceRandom([]),
+      }),
+      /Модификатор урона оружия доступен только для атаки/,
+    );
   }));
 
 test('реакции: формула, независимые записи, идемпотентность и отмена', () =>
@@ -326,12 +399,14 @@ test('реакции: формула, независимые записи, ид�
         ],
         diceModifier: 0,
         rollType: 'attack',
+        attackDamageModifier: 2,
       },
       activeSystem,
       randomInt: sequenceRandom([10, 6, 5, 1, 2, 7]),
     });
     assert.equal(attack.bleachAttack?.successes, 4);
-    assert.equal(attack.bleachAttack?.weaponDamage, 5);
+    assert.equal(attack.bleachAttack?.weaponDamage, 7);
+    assert.equal(attack.bleachAttack?.attackDamageModifier, 2);
     store.saveDiceRoll(attack);
 
     const createReaction = (identity: Identity, command: Record<string, unknown>) => {
@@ -340,7 +415,7 @@ test('реакции: формула, независимые записи, ид�
       return context.result as { reactionId: string; incomingDamage: number };
     };
 
-    // Блок: 5 + 4 + 1 = 10 кубиков; входящий урон = 4 + 5 − успехи, минимум 1.
+    // Блок: 5 + 4 + 1 = 10 кубиков; входящий урон = 4 + 7 − успехи, минимум 1.
     const blockResult = createReaction(player, {
       requestId: 'req-block-1',
       attackId: attack.id,
@@ -349,15 +424,20 @@ test('реакции: формула, независимые записи, ид�
     });
     const block = store.getDiceRoll(blockResult.reactionId)!;
     const blockSuccesses = block.bleachReaction!.successes;
-    const blockDamage = Math.max(1, 4 + 5 - blockSuccesses);
+    const blockDamage = Math.max(1, 4 + 7 - blockSuccesses);
     assert.equal(block.bleachReaction?.kind, 'block');
     assert.equal(block.bleachReaction?.baseDiceCount, 10);
     assert.equal(block.bleachReaction?.diceCount, 10);
+    assert.equal(block.bleachReaction?.attackWeaponDamage, 7);
     assert.equal(block.bleachReaction?.incomingDamage, blockDamage);
     assert.equal(block.bleachReaction?.sheetId, sheetId);
     assert.equal(block.bleachReaction?.userId, player.participantId);
     assert.equal(block.bleachReaction?.characterName, 'Ari');
     assert.equal(block.bleachReaction?.status, 'active');
+    assert.equal(block.bleachReaction?.reiryokuLevel, 0);
+    assert.equal(block.bleachReaction?.reiryokuUsed, 0);
+    assert.equal(block.bleachReaction?.reiryokuRemaining, 0);
+    assert.equal(block.bleachReaction?.speed, 3);
     assert.equal(blockResult.incomingDamage, blockDamage);
 
     // Повтор с тем же requestId не создаёт вторую запись.
@@ -381,15 +461,16 @@ test('реакции: формула, независимые записи, ид�
     const dodge = store.getDiceRoll(dodgeResult.reactionId)!;
     const dodgeSuccesses = dodge.bleachReaction!.successes;
     const dodgeDamage = 4 - dodgeSuccesses >= BLEACH_DODGE_DAMAGE_THRESHOLD
-      ? 4 + 5 - dodgeSuccesses
+      ? 4 + 7 - dodgeSuccesses
       : 0;
     assert.equal(dodge.bleachReaction?.kind, 'dodge');
     assert.equal(dodge.bleachReaction?.baseDiceCount, 5);
     assert.equal(dodge.bleachReaction?.diceCount, 5);
+    assert.equal(dodge.bleachReaction?.attackWeaponDamage, 7);
     assert.equal(dodge.bleachReaction?.damageThreshold, 1);
     assert.equal(dodge.bleachReaction?.incomingDamage, dodgeDamage);
 
-    // Принять: без броска, без Реяцу, урон 4 + 5.
+    // Принять: без броска, без Реяцу, урон 4 + 7.
     const acceptResult = createReaction(player, {
       requestId: 'req-accept-1',
       attackId: attack.id,
@@ -400,7 +481,7 @@ test('реакции: формула, независимые записи, ид�
     assert.equal(accept.bleachReaction?.diceCount, 0);
     assert.deepEqual(accept.bleachReaction?.dice, []);
     assert.equal(accept.bleachReaction?.successes, 0);
-    assert.equal(accept.bleachReaction?.incomingDamage, 9);
+    assert.equal(accept.bleachReaction?.incomingDamage, 11);
     assert.equal(reactionCount(), afterBlock + 2);
 
     // Чужой игрок не может отменить реакцию.
@@ -475,5 +556,80 @@ test('реакция недоступна для чужого листа и бе
         sheet,
       }),
       /Откройте лист своего персонажа или подходящего токена/,
+    );
+  }));
+
+test('GM использует Рейреку открытого NPC-листа для блока и уклонения, а не Рейреку атакующего', () =>
+  withStore('reaction-reiryoku-npc', '1.2.0', async (store) => {
+    createAsset(store, 'npc-art');
+
+    const attackerSheetId = await createCharacter(store, player, 'Attacker');
+    const attackerData = defenderData();
+    attackerData.reiryokuLevel = 9;
+    storeSheetData(store, attackerSheetId, attackerData);
+
+    const token = await executeTokenCommand(store, gm, {
+      type: 'token:create',
+      name: 'Hollow',
+      assetId: 'npc-art',
+    }) as { tokenId: string; sheetId: string };
+
+    const npcData = defenderData();
+    npcData.reiryokuLevel = 3;
+    npcData.skills.block = 50;
+    npcData.attributes.agility = 20;
+    npcData.skills.hoho = 20;
+    storeSheetData(store, token.sheetId, npcData);
+
+    const attack = bleachV3.createRoll!({
+      store,
+      identity: player,
+      command: {
+        type: 'dice:bleach',
+        sheetId: attackerSheetId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+      },
+      activeSystem,
+      randomInt: sequenceRandom([10, 6, 5, 1, 2, 7]),
+    });
+    store.saveDiceRoll(attack);
+
+    const createNpcReaction = async (kind: 'block' | 'dodge') => {
+      const result = await executeSheetCommand(store, gm, {
+        type: 'sheet:bleach:reaction:create',
+        sheetId: token.sheetId,
+        attackId: attack.id,
+        kind,
+        diceModifier: 0,
+      }) as { reactionId: string; incomingDamage: number };
+      return store.getDiceRoll(result.reactionId)!;
+    };
+
+    for (const kind of ['block', 'dodge'] as const) {
+      const reaction = await createNpcReaction(kind);
+      const snapshot = reaction.bleachReaction!;
+      assert.equal(snapshot.kind, kind);
+      assert.equal(snapshot.reiryokuLevel, 3);
+      const expected = distributeReiryoku(
+        snapshot.dice.map((die) => die.natural),
+        npcData.reiryokuLevel,
+      );
+      assert.equal(snapshot.reiryokuUsed, expected.reiryokuUsed);
+      assert.equal(snapshot.reiryokuRemaining, expected.reiryokuRemaining);
+      assert.equal(snapshot.reiryokuUsed + snapshot.reiryokuRemaining, 3);
+      assert.ok(snapshot.reiryokuUsed > 0, 'защитный бросок должен использовать доступный Рейреку');
+      assert.deepEqual(snapshot.dice.map((die) => die.final), expected.dice.map((die) => die.final));
+      assert.equal(snapshot.successes, expected.successes);
+    }
+    assert.equal(
+      parseBleachWtmV3SheetData(store.getSheet(token.sheetId)!.systemData).reiryokuLevel,
+      3,
+      'Рейреку не уменьшается после защитного броска',
     );
   }));

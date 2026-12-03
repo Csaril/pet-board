@@ -2041,6 +2041,8 @@ body.bleach-wtm-roll-dragging { user-select: none; -webkit-user-select: none; }
 .bleach-wtm-roll-popover-label { color: var(--text-label); font-size: 9px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .bleach-wtm-roll-popover-combo-value { font-size: 12px; overflow-wrap: anywhere; }
 .bleach-wtm-roll-popover-base { padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--content-surface); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bleach-wtm-roll-popover-damage { padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 10px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.bleach-wtm-roll-popover-damage.is-error { color: var(--danger-text); font-weight: 600; }
 .bleach-wtm-roll-popover-field { margin: 0; }
 .bleach-wtm-roll-popover-reiryoku { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
 .bleach-wtm-roll-popover-reiryoku-value { font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -2253,9 +2255,22 @@ body.bleach-wtm-roll-dragging { user-select: none; -webkit-user-select: none; }
   gap: 4px 10px;
   font-size: 12px;
 }
-.bleach-attack-summary strong { color: var(--accent-text); }
-.bleach-reaction-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-.bleach-reaction-action { width: auto; height: 27px; margin: 0; padding: 0 9px; font-size: 11px; }
+.bleach-attack-summary strong { color: var(--accent-text); letter-spacing: .03em; }
+.bleach-reaction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+button.bleach-reaction-action {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 72px;
+  height: 28px;
+  margin: 0;
+  padding: 0 5px;
+  font-size: 10px;
+  white-space: nowrap;
+}
 .bleach-reaction-list {
   display: grid;
   gap: 5px;
@@ -2297,7 +2312,6 @@ body.bleach-wtm-roll-dragging { user-select: none; -webkit-user-select: none; }
   font-size: 10px;
 }
 .bleach-reaction-damage { color: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
-.bleach-reaction-cancel { justify-self: start; width: auto; height: 24px; margin: 0; padding: 0 8px; font-size: 10px; }
 .bleach-reaction-overlay {
   position: fixed;
   inset: 0;
@@ -2305,31 +2319,70 @@ body.bleach-wtm-roll-dragging { user-select: none; -webkit-user-select: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
+  padding: 12px;
   background: var(--overlay-scrim, rgba(0, 0, 0, .45));
 }
 .bleach-reaction-popover {
-  width: min(330px, 100%);
-  max-height: calc(100vh - 36px);
+  width: min(350px, 100%);
+  max-height: calc(100vh - 24px);
   overflow-y: auto;
   display: grid;
-  gap: 8px;
-  padding: 14px;
+  gap: 6px;
+  padding: 11px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--content-surface);
   box-shadow: 0 20px 54px var(--shadow-float);
 }
-.bleach-reaction-formula {
+.bleach-reaction-title { margin: 0; font-size: 14px; }
+.bleach-reaction-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-reaction-formulas {
+  display: grid;
+  gap: 2px;
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface-secondary);
   font-size: 11px;
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
-.bleach-reaction-preview { margin: 0; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bleach-reaction-formula { color: var(--text-primary); }
+.bleach-reaction-formula.is-result { color: var(--text-secondary); }
+.bleach-reaction-field { gap: 3px; }
+.bleach-reaction-field input { height: 29px; }
+.bleach-reaction-total-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 8px;
+}
+.bleach-reaction-preview { font-size: 12px; font-variant-numeric: tabular-nums; }
 .bleach-reaction-preview.is-error { color: var(--danger-text); }
+.bleach-reaction-reiryoku { color: var(--text-secondary); font-size: 10px; }
+.bleach-reaction-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+button.bleach-reaction-form-cancel,
+button.bleach-reaction-form-submit {
+  width: auto;
+  min-width: 86px;
+  height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 11px;
+}
+.bleach-reaction-form-submit { font-weight: 700; }
 
 @media (max-width: 780px) {
   .bleach-wtm-trackers { grid-template-columns: 1fr; }

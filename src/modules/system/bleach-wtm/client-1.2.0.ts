@@ -1,5 +1,7 @@
 import type {
   BleachReactionKind,
+  BleachReactionSnapshot,
+  BleachRollDetails,
   CharacterSheet,
   DiceRollEntry,
 } from '../../../shared/board.js';
@@ -73,6 +75,7 @@ export function createClientModule(): SystemClientModule {
   let customRollModifier = 0;
   let customReiryokuLevel = 0;
   let componentRollModifier = 0;
+  let componentAttackDamageModifier = 0;
   let selectedComponents: BleachStatRef[] = [];
   let selectionNotice = '';
   let focusedAbilityId: string | undefined;
@@ -509,6 +512,23 @@ export function createClientModule(): SystemClientModule {
     modifierInput.setAttribute('aria-label', 'Модификатор количества кубиков');
     popover.append(labeled('Модификатор кубиков', modifierInput, 'bleach-wtm-field bleach-wtm-roll-popover-field'));
 
+    const attackDamageInput = el('input', 'bleach-wtm-roll-popover-modifier');
+    attackDamageInput.type = 'number';
+    attackDamageInput.min = String(BLEACH_WTM_LIMITS.modifierMin);
+    attackDamageInput.max = String(BLEACH_WTM_LIMITS.modifierMax);
+    attackDamageInput.step = '1';
+    attackDamageInput.value = String(componentAttackDamageModifier);
+    attackDamageInput.setAttribute('aria-label', 'Модификатор урона оружия');
+    const attackDamageField = labeled(
+      'Модификатор урона оружия',
+      attackDamageInput,
+      'bleach-wtm-field bleach-wtm-roll-popover-field',
+    );
+    attackDamageField.hidden = true;
+    const attackDamagePreview = el('div', 'bleach-wtm-roll-popover-damage');
+    attackDamagePreview.hidden = true;
+    popover.append(attackDamageField, attackDamagePreview);
+
     const reiryokuValue = el('strong', 'bleach-wtm-roll-popover-reiryoku-value');
     const reiryokuHint = el('span', 'bleach-wtm-roll-popover-hint');
     const reiryoku = el('div', 'bleach-wtm-roll-popover-reiryoku');
@@ -550,6 +570,26 @@ export function createClientModule(): SystemClientModule {
       return { ok: true, value: parsed };
     };
 
+    const readAttackDamageModifier = (): { ok: true; value: number } | { ok: false; error: string } => {
+      const raw = attackDamageInput.value.trim();
+      // An empty field means no temporary weapon-damage adjustment.
+      if (!raw) return { ok: true, value: 0 };
+      if (!/^[+-]?\d+$/.test(raw)) {
+        return { ok: false, error: 'Модификатор урона оружия должен быть целым числом.' };
+      }
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed)) {
+        return { ok: false, error: 'Модификатор урона оружия должен быть целым числом.' };
+      }
+      if (parsed < BLEACH_WTM_LIMITS.modifierMin || parsed > BLEACH_WTM_LIMITS.modifierMax) {
+        return {
+          ok: false,
+          error: `Модификатор урона оружия должен быть в пределах от ${BLEACH_WTM_LIMITS.modifierMin} до ${BLEACH_WTM_LIMITS.modifierMax}.`,
+        };
+      }
+      return { ok: true, value: parsed };
+    };
+
     const sync = (): void => {
       check = validateBleachRollSelection(selection, data);
       clearButton.disabled = selection.length === 0;
@@ -557,6 +597,9 @@ export function createClientModule(): SystemClientModule {
       checkButton.setAttribute('aria-pressed', String(rollType === 'check'));
       attackButton.classList.toggle('is-active', rollType === 'attack');
       attackButton.setAttribute('aria-pressed', String(rollType === 'attack'));
+      const attackMode = rollType === 'attack';
+      attackDamageField.hidden = !attackMode;
+      attackDamagePreview.hidden = !attackMode;
       reiryokuValue.textContent = String(data.reiryokuLevel);
       reiryokuHint.textContent = `Доступно бонусных единиц: ${data.reiryokuLevel}`;
       if (!check.ok) {
@@ -574,9 +617,22 @@ export function createClientModule(): SystemClientModule {
       comboValue.textContent = `${first.label} ${first.value} + ${second.label} ${second.value}`;
       base.hidden = false;
       base.textContent = `${first.value} + ${second.value} = ${check.baseDiceCount}d10`;
-      if (rollType === 'attack') {
+
+      if (attackMode) {
+        const attackDamage = readAttackDamageModifier();
+        if (!attackDamage.ok) {
+          attackDamagePreview.textContent = attackDamage.error;
+          attackDamagePreview.classList.add('is-error');
+          total.textContent = `База: ${check.baseDiceCount}d10`;
+          error.textContent = attackDamage.error;
+          error.hidden = false;
+          submit.disabled = true;
+          return;
+        }
+        componentAttackDamageModifier = attackDamage.value;
         const derived = calculateBleachWtmDerived(data);
-        base.textContent += ` · урон оружия ${derived.weaponDamage}`;
+        attackDamagePreview.classList.remove('is-error');
+        attackDamagePreview.textContent = `Сила ${data.attributes.strength} + мод. Силы ${data.modifiers.strength} + оружие ${data.weaponDamageModifier} + атака ${attackDamage.value} = ${derived.weaponDamage + attackDamage.value}`;
       }
 
       const modifier = readModifier();
@@ -611,10 +667,13 @@ export function createClientModule(): SystemClientModule {
       sync();
     });
     modifierInput.addEventListener('input', sync);
+    attackDamageInput.addEventListener('input', sync);
     clearButton.addEventListener('click', () => {
       selection = [];
       selectedComponents = [];
       componentRollModifier = 0;
+      componentAttackDamageModifier = 0;
+      attackDamageInput.value = '0';
       selectionNotice = '';
       rerender();
     });
@@ -637,19 +696,32 @@ export function createClientModule(): SystemClientModule {
         error.hidden = false;
         return;
       }
+      let attackDamage = 0;
+      if (rollType === 'attack') {
+        const attackDamageCheck = readAttackDamageModifier();
+        if (!attackDamageCheck.ok) {
+          error.textContent = attackDamageCheck.error;
+          error.hidden = false;
+          return;
+        }
+        attackDamage = attackDamageCheck.value;
+        componentAttackDamageModifier = attackDamage;
+      }
       const sheetId = currentSheet.id;
       componentRollModifier = modifier.value;
       submitting = true;
       submit.disabled = true;
       submit.textContent = 'Бросок…';
-      void services().command('dice:bleach', {
+      const command: Record<string, unknown> = {
         sheetId,
         mode: 'components',
         selection: [...selection],
         diceModifier: modifier.value,
         rollType,
         tokenId: resolveOpenSheetToken(sheetId)?.id,
-      }).then((ok) => {
+      };
+      if (rollType === 'attack') command.attackDamageModifier = attackDamage;
+      void services().command('dice:bleach', command).then((ok) => {
         if (closed) return;
         submitting = false;
         sync();
@@ -1824,20 +1896,27 @@ export function createClientModule(): SystemClientModule {
     const popover = el('div', 'bleach-reaction-popover');
     popover.setAttribute('role', 'dialog');
     popover.setAttribute('aria-label', `Защитная реакция: ${reactionKindLabel(kind)}`);
-    popover.append(el('h3', '', reactionKindLabel(kind)));
-    popover.append(el('p', 'panel-note', `Защищается: ${defender.sheet.characterName || 'Без имени'}.`));
+    popover.append(el('h3', 'bleach-reaction-title', reactionKindLabel(kind)));
 
-    const formula = el('div', 'bleach-reaction-formula');
-    formula.textContent = kind === 'block'
-      ? `Кубики: урон оружия ${calculateBleachWtmDerived(defender.data).weaponDamage} + Блок ${defender.data.skills.block} + 1 = ${baseDice}d10`
+    const meta = el('div', 'bleach-reaction-meta');
+    meta.append(
+      el('span', '', `Атакует: ${snapshot.characterName}`),
+      el('span', '', `Защищается: ${defender.sheet.characterName || 'Без имени'}`),
+    );
+    popover.append(meta);
+
+    const derived = calculateBleachWtmDerived(defender.data);
+    const formulas = el('div', 'bleach-reaction-formulas');
+    const rollFormula = el('span', 'bleach-reaction-formula');
+    rollFormula.textContent = kind === 'block'
+      ? `Кубики: урон ${derived.weaponDamage} + Блок ${defender.data.skills.block} + 1 = ${baseDice}d10`
       : `Кубики: Ловкость ${defender.data.attributes.agility} + Хохо ${defender.data.skills.hoho} = ${baseDice}d10`;
-    popover.append(formula);
-
-    const damageFormula = el('div', 'bleach-reaction-formula');
+    const damageFormula = el('span', 'bleach-reaction-formula is-result');
     damageFormula.textContent = kind === 'block'
       ? `Урон: ${snapshot.successes} + ${snapshot.weaponDamage} − успехи блока, минимум 1.`
-      : `Урон: ${snapshot.successes} + ${snapshot.weaponDamage} − успехи уклонения, если разница не меньше ${BLEACH_DODGE_DAMAGE_THRESHOLD}.`;
-    popover.append(damageFormula);
+      : `Урон: ${snapshot.successes} + ${snapshot.weaponDamage} − успехи уклонения при разнице не меньше ${BLEACH_DODGE_DAMAGE_THRESHOLD}.`;
+    formulas.append(rollFormula, damageFormula);
+    popover.append(formulas);
 
     const modifierInput = el('input');
     modifierInput.type = 'number';
@@ -1845,18 +1924,21 @@ export function createClientModule(): SystemClientModule {
     modifierInput.max = String(BLEACH_DICE_MODIFIER_LIMIT);
     modifierInput.step = '1';
     modifierInput.value = '0';
-    popover.append(labeled('Модификатор кубиков', modifierInput));
+    popover.append(labeled('Модификатор кубиков', modifierInput, 'bleach-wtm-field bleach-reaction-field'));
 
-    const preview = el('p', 'bleach-reaction-preview');
+    const preview = el('strong', 'bleach-reaction-preview');
+    const reiryoku = el('span', 'bleach-reaction-reiryoku', `Рейреку: ${defender.data.reiryokuLevel} · не расходуется`);
+    const previewRow = el('div', 'bleach-reaction-total-row');
+    previewRow.append(preview, reiryoku);
     const error = el('p', 'panel-note error-text');
     error.hidden = true;
-    const actions = el('div', 'bleach-reaction-actions');
-    const cancel = el('button', 'secondary', 'Отмена');
+    const actions = el('div', 'bleach-reaction-form-actions');
+    const cancel = el('button', 'secondary bleach-reaction-form-cancel', 'Отмена');
     cancel.type = 'button';
-    const submit = el('button', '', `Бросить ${reactionKindLabel(kind)}`);
+    const submit = el('button', 'bleach-reaction-form-submit', `Бросить ${reactionKindLabel(kind)}`);
     submit.type = 'button';
     actions.append(cancel, submit);
-    popover.append(preview, error, actions);
+    popover.append(previewRow, error, actions);
     overlay.append(popover);
 
     const readModifier = (): number | undefined => {
@@ -1885,6 +1967,7 @@ export function createClientModule(): SystemClientModule {
       }
       preview.textContent = `Итог: ${check.diceCount}d10`;
       preview.classList.remove('is-error');
+      error.hidden = true;
       submit.disabled = false;
     };
 
@@ -1958,6 +2041,26 @@ export function createClientModule(): SystemClientModule {
     return actions;
   }
 
+  function reactionRollDetails(reaction: BleachReactionSnapshot): BleachRollDetails {
+    return {
+      mode: 'custom',
+      label: reactionKindLabel(reaction.kind),
+      characterName: reaction.characterName,
+      isNpc: reaction.isNpc,
+      components: [],
+      baseDiceCount: reaction.baseDiceCount,
+      diceModifier: reaction.diceModifier,
+      diceCount: reaction.diceCount,
+      reiryokuLevel: reaction.reiryokuLevel ?? 0,
+      reiryokuUsed: reaction.reiryokuUsed ?? 0,
+      reiryokuRemaining: reaction.reiryokuRemaining ?? reaction.reiryokuLevel ?? 0,
+      successes: reaction.successes,
+      criticalFailures: reaction.criticalFailures,
+      criticalSuccesses: reaction.criticalSuccesses,
+      dice: reaction.dice.map((entry) => ({ ...entry })),
+    };
+  }
+
   function renderReactionCard(roll: DiceRollEntry): HTMLElement {
     const reaction = roll.bleachReaction!;
     const card = el('article', `bleach-reaction-card is-${reaction.kind}${reaction.status === 'cancelled' ? ' is-cancelled' : ''}`);
@@ -1965,40 +2068,49 @@ export function createClientModule(): SystemClientModule {
     head.append(el('strong', '', `${reactionKindLabel(reaction.kind)} · ${reaction.characterName}`));
     if (reaction.status === 'cancelled') head.append(el('span', 'bleach-reaction-status', 'Отменена'));
     card.append(head);
+
+    if (reaction.kind !== 'accept') card.append(renderBleachRollCard(reactionRollDetails(reaction)));
+
     const details = el('div', 'bleach-reaction-details');
     const actorLine = reaction.userId === roll.authorId
       ? reaction.userName
       : `${roll.authorName} за ${reaction.userName}`;
     details.append(el('span', '', `Защищающийся: ${actorLine}`));
-    if (reaction.kind === 'accept') {
-      details.append(el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'));
-    } else {
-      details.append(el('span', '', `Кубики: ${reaction.diceCount}d10 · успехи: ${reaction.successes}`));
-      if (reaction.damageThreshold !== null) {
-        details.append(el('span', '', `Порог уклонения: ${reaction.damageThreshold}`));
+
+    if (reaction.kind === 'block') {
+      const rawDamage = reaction.attackSuccesses + reaction.attackWeaponDamage - reaction.successes;
+      details.append(
+        el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
+        el('span', '', `Блок: ${reaction.successes} успехов`),
+        el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
+      );
+      if (rawDamage < 1) {
+        details.append(el('span', '', `Применён минимум урона: 1 (расчёт ${rawDamage}).`));
       }
+    } else if (reaction.kind === 'dodge') {
+      const threshold = reaction.damageThreshold ?? BLEACH_DODGE_DAMAGE_THRESHOLD;
+      const difference = reaction.attackSuccesses - reaction.successes;
+      const dodged = difference < threshold;
+      details.append(
+        el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
+        el('span', '', `Скорость защищающегося: ${reaction.speed ?? '—'}`),
+        el('span', '', `Уклонение: ${reaction.successes} успехов`),
+        el('span', '', `Условие: ${reaction.attackSuccesses} − ${reaction.successes} = ${difference}; попадание при разнице ≥ ${threshold}`),
+        el('span', '', `Результат: ${dodged ? 'успешное уклонение' : 'попадание'}`),
+        el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
+      );
+    } else {
+      details.append(
+        el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'),
+        el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
+        el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
+      );
     }
-    details.append(
-      el('span', '', `Атака: ${reaction.attackSuccesses} успехов + урон ${reaction.attackWeaponDamage}`),
-      el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
-    );
+
     if (reaction.status === 'cancelled' && reaction.cancelledByName) {
       details.append(el('span', 'bleach-reaction-cancelled-by', `Отменил: ${reaction.cancelledByName}`));
     }
     card.append(details);
-
-    const identity = services().getIdentity();
-    if (reaction.status !== 'cancelled' && (identity.role === 'gm' || reaction.userId === identity.participantId)) {
-      const cancel = el('button', 'secondary danger-text bleach-reaction-cancel', 'Отменить реакцию');
-      cancel.type = 'button';
-      cancel.addEventListener('click', () => {
-        void services().command('sheet:bleach:reaction:cancel', {
-          sheetId: reaction.sheetId,
-          reactionId: roll.id,
-        });
-      });
-      card.append(cancel);
-    }
     return card;
   }
 
@@ -2007,9 +2119,8 @@ export function createClientModule(): SystemClientModule {
     const card = el('article', 'bleach-attack-card');
     const summary = el('div', 'bleach-attack-summary');
     summary.append(
-      el('strong', '', `Атака: ${attack.label}`),
+      el('strong', '', 'АТАКА ·'),
       el('span', '', `Урон оружия: ${attack.weaponDamage}`),
-      el('span', '', `Успехи: ${attack.successes}`),
     );
     card.append(summary);
     if (roll.bleachRoll) card.append(renderBleachRollCard(roll.bleachRoll));
@@ -2046,6 +2157,7 @@ export function createClientModule(): SystemClientModule {
       closeComponentRollPopover();
       selectedComponents = [];
       componentRollModifier = 0;
+      componentAttackDamageModifier = 0;
       selectionNotice = '';
       abilityEditor = undefined;
       expenseEditor = undefined;

@@ -550,11 +550,11 @@ function createReaction(context: SystemSheetCommandContext): void {
   let damageThreshold: number | null = null;
   if (kind === 'block') {
     baseDiceCount = bleachBlockBaseDiceCount({ weaponDamage: derived.weaponDamage, block: data.skills.block });
-    rolled = rollBleachReactionDice(baseDiceCount, diceModifier, randomInt);
+    rolled = rollBleachReactionDice(baseDiceCount, diceModifier, data.reiryokuLevel, randomInt);
     incomingDamage = resolveBleachBlockDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, rolled.successes);
   } else if (kind === 'dodge') {
     baseDiceCount = bleachDodgeBaseDiceCount({ agility: data.attributes.agility, hoho: data.skills.hoho });
-    rolled = rollBleachReactionDice(baseDiceCount, diceModifier, randomInt);
+    rolled = rollBleachReactionDice(baseDiceCount, diceModifier, data.reiryokuLevel, randomInt);
     const resolved = resolveBleachDodgeDamage(
       attack.bleachAttack.successes,
       attack.bleachAttack.weaponDamage,
@@ -584,6 +584,9 @@ function createReaction(context: SystemSheetCommandContext): void {
     successes: rolled?.successes ?? 0,
     criticalFailures: rolled?.criticalFailures ?? 0,
     criticalSuccesses: rolled?.criticalSuccesses ?? 0,
+    reiryokuLevel: rolled?.reiryokuLevel ?? data.reiryokuLevel,
+    reiryokuUsed: rolled?.reiryokuUsed ?? 0,
+    reiryokuRemaining: rolled?.reiryokuRemaining ?? data.reiryokuLevel,
     agility: data.attributes.agility,
     hoho: data.skills.hoho,
     block: data.skills.block,
@@ -591,6 +594,7 @@ function createReaction(context: SystemSheetCommandContext): void {
     strengthModifier: data.modifiers.strength,
     weaponDamageModifier: data.weaponDamageModifier,
     weaponDamage: derived.weaponDamage,
+    speed: derived.speed,
     attackSuccesses: attack.bleachAttack.successes,
     attackWeaponDamage: attack.bleachAttack.weaponDamage,
     incomingDamage,
@@ -687,7 +691,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (command.type !== 'dice:bleach') {
     throw new BoardCommandError('Неизвестная команда броска Bleach-WTM.');
   }
-  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType']);
+  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier']);
   if (Object.keys(command).some((key) => !allowedKeys.has(key))) {
     throw new BoardCommandError('Некорректная команда броска Bleach-WTM.');
   }
@@ -744,6 +748,12 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   const diceModifier = command.diceModifier === undefined
     ? 0
     : integer(command.diceModifier, 'модификатор количества кубиков', -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT);
+  const attackDamageModifier = command.attackDamageModifier === undefined
+    ? 0
+    : integer(command.attackDamageModifier, 'модификатор урона оружия', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
+  if (rollType !== 'attack' && attackDamageModifier !== 0) {
+    throw new BoardCommandError('Модификатор урона оружия доступен только для атаки.');
+  }
 
   let baseDiceCount: number;
   let label: string;
@@ -816,7 +826,8 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       strength: data!.attributes.strength,
       strengthModifier: data!.modifiers.strength,
       weaponDamageModifier: data!.weaponDamageModifier,
-      weaponDamage: derived.weaponDamage,
+      attackDamageModifier,
+      weaponDamage: derived.weaponDamage + attackDamageModifier,
     };
   }
 

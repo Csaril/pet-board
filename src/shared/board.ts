@@ -372,7 +372,9 @@ export interface BleachAttackSnapshot {
   strength: number;
   strengthModifier: number;
   weaponDamageModifier: number;
-  /** Strength + Strength modifier + weapon damage modifier. */
+  /** Temporary weapon damage modifier entered for this attack only. */
+  attackDamageModifier: number;
+  /** Strength + Strength modifier + weapon modifier + temporary attack modifier. */
   weaponDamage: number;
 }
 
@@ -397,6 +399,10 @@ export interface BleachReactionSnapshot {
   successes: number;
   criticalFailures: number;
   criticalSuccesses: number;
+  /** Reiryoku available at reaction time; reactions themselves never spend it. */
+  reiryokuLevel: number;
+  reiryokuUsed: number;
+  reiryokuRemaining: number;
   /** Defender stats frozen at reaction time. */
   agility: number | null;
   hoho: number | null;
@@ -405,6 +411,8 @@ export interface BleachReactionSnapshot {
   strengthModifier: number | null;
   weaponDamageModifier: number | null;
   weaponDamage: number | null;
+  /** Derived Speed at reaction time, shown in the dodge comparison. */
+  speed: number | null;
   attackSuccesses: number;
   attackWeaponDamage: number;
   incomingDamage: number;
