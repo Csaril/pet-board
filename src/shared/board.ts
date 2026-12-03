@@ -314,6 +314,108 @@ export interface SheetReferenceSnapshot {
   number?: number | null;
 }
 
+export interface BleachRollComponent {
+  id: string;
+  label: string;
+  value: number;
+  kind: 'attribute' | 'skill';
+}
+
+export interface BleachRollDie {
+  natural: number;
+  bonus: number;
+  final: number;
+  outcome: 'critical-failure' | 'failure' | 'success' | 'critical-success';
+}
+
+export interface BleachRollDetails {
+  mode: 'components' | 'custom';
+  label: string;
+  characterName: string;
+  isNpc: boolean;
+  /** Set when a GM supplied the Reiryoku pool manually instead of using a sheet value. */
+  manualReiryoku?: boolean;
+  components: BleachRollComponent[];
+  baseDiceCount: number;
+  diceModifier: number;
+  diceCount: number;
+  reiryokuLevel: number;
+  reiryokuUsed: number;
+  reiryokuRemaining: number;
+  successes: number;
+  criticalFailures: number;
+  criticalSuccesses: number;
+  dice: BleachRollDie[];
+}
+
+export interface BleachAttackSnapshot {
+  /** Participant who submitted the attack. */
+  userId: string;
+  userName: string;
+  characterName: string;
+  sheetId: string;
+  tokenId: string | null;
+  isNpc: boolean;
+  label: string;
+  components: BleachRollComponent[];
+  baseDiceCount: number;
+  diceModifier: number;
+  diceCount: number;
+  reiryokuLevel: number;
+  reiryokuUsed: number;
+  reiryokuRemaining: number;
+  successes: number;
+  criticalFailures: number;
+  criticalSuccesses: number;
+  dice: BleachRollDie[];
+  /** Attacker's Strength, its situational modifier and the weapon modifier. */
+  strength: number;
+  strengthModifier: number;
+  weaponDamageModifier: number;
+  /** Strength + Strength modifier + weapon damage modifier. */
+  weaponDamage: number;
+}
+
+export type BleachReactionKind = 'block' | 'dodge' | 'accept';
+export type BleachReactionStatus = 'active' | 'cancelled';
+
+export interface BleachReactionSnapshot {
+  attackId: string;
+  kind: BleachReactionKind;
+  status: BleachReactionStatus;
+  /** Participant who declared the reaction. */
+  userId: string;
+  userName: string;
+  characterName: string;
+  sheetId: string;
+  tokenId: string | null;
+  isNpc: boolean;
+  diceModifier: number;
+  baseDiceCount: number;
+  diceCount: number;
+  dice: BleachRollDie[];
+  successes: number;
+  criticalFailures: number;
+  criticalSuccesses: number;
+  /** Defender stats frozen at reaction time. */
+  agility: number | null;
+  hoho: number | null;
+  block: number | null;
+  strength: number | null;
+  strengthModifier: number | null;
+  weaponDamageModifier: number | null;
+  weaponDamage: number | null;
+  attackSuccesses: number;
+  attackWeaponDamage: number;
+  incomingDamage: number;
+  /** Dodge only: attack successes must exceed dodge successes by this margin. */
+  damageThreshold: number | null;
+  createdAt: string;
+  cancelledAt: string | null;
+  cancelledByUserId: string | null;
+  cancelledByName: string | null;
+}
+
 export type DiceRollEntry = {
   id: string;
   authorId: string;
@@ -321,7 +423,7 @@ export type DiceRollEntry = {
   actorId: string;
   actorName: string;
   createdAt: string;
-  kind: 'pbta' | 'free' | 'ability-use' | 'sheet-reference' | 'nechronica';
+  kind: 'pbta' | 'free' | 'ability-use' | 'sheet-reference' | 'nechronica' | 'bleach';
   /** System ownership recorded by the server. Free core rolls keep both values null. */
   systemId: string | null;
   systemVersion: string | null;
@@ -350,6 +452,14 @@ export type DiceRollEntry = {
   abilityFontFamily: BoardFontFamily | null;
   /** Sheet reference card snapshot; null for dice rolls and PbtA ability applications. */
   reference?: SheetReferenceSnapshot | null;
+  /** Bleach-WTM d10 + Reiryoku roll details; absent/null for other roll kinds. */
+  bleachRoll?: BleachRollDetails | null;
+  /** Command request identifier used for idempotent attack/reaction submission. */
+  requestId?: string | null;
+  /** Frozen attack snapshot for Bleach-WTM 1.2.0 attack rolls. */
+  bleachAttack?: BleachAttackSnapshot | null;
+  /** Frozen defensive reaction snapshot. */
+  bleachReaction?: BleachReactionSnapshot | null;
 };
 
 export interface BoardStateMessage extends BoardSnapshot {

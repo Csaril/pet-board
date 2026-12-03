@@ -231,6 +231,7 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
         throw new BoardCommandError('Лист относится к другой игровой системе.', { code: SYSTEM_MISMATCH, statusCode: 409 });
       }
       if (!store.getAsset(source.assetId)) throw new BoardCommandError('Изображение токена не найдено.');
+      const module = await loadSystemServer(active.id, active.version);
       const name = duplicateTokenName(source.name, new Set(store.getTokens().map((entry) => entry.name)));
       const tokenId = randomUUID();
       const sheetId = randomUUID();
@@ -244,7 +245,7 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
           tokenAssetId: sheet.tokenAssetId,
           characteristics: { ...sheet.characteristics },
           fate: sheet.fate, fontFamily: sheet.fontFamily,
-          systemData: duplicateSheetData(sheet.systemData),
+          systemData: module.duplicateSheetData ? module.duplicateSheetData(sheet.systemData) : duplicateSheetData(sheet.systemData),
         },
       );
       return { tokenId, sheetId };

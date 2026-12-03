@@ -1,4 +1,4 @@
-import type { BoardAsset, BoardFontFamily, CharacterSheet, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardFontFamily, BoardToken, CharacterSheet, DiceRollEntry, SheetCharacteristicKey } from '../shared/board.js';
 import type { NechronicaCatalog } from '../shared/nechronica-catalog.js';
 import type { SheetRollContext } from '../shared/sheet-ui.js';
 
@@ -33,6 +33,12 @@ export interface SystemRoomView {
   sheets?: readonly CharacterSheet[];
   /** Room assets visible to this participant, used for gallery labels. */
   assets?: readonly BoardAsset[];
+  /** Recent room dice rolls and reference cards (read-only). */
+  diceRolls?: readonly DiceRollEntry[];
+  /** Id of the sheet the user currently has open, when any. */
+  openSheetId?: string;
+  /** Tokens visible in the room, including both board scenes. */
+  boardTokens?: readonly BoardToken[];
   /** Filtered Nechronica catalog; absent in rooms of other systems. */
   catalog?: NechronicaCatalog;
 }
@@ -131,6 +137,8 @@ export interface SystemClientContext {
   elements: {
     /** Core-owned identity section lives above this container. */
     sheet: HTMLElement;
+    /** Core-owned header actions slot (gallery, system-specific compact actions). */
+    sheetHeaderActions: HTMLElement;
     /** The module puts its own roll controls here; the core moves them into the roll panel. */
     rollControlsHome: HTMLElement;
   };
@@ -147,6 +155,13 @@ export interface SystemClientModule {
   readonly ownsProfile?: boolean;
   renderSheet?(sheet: CharacterSheet, options: SystemSheetRenderOptions): void;
   renderRollControls?(): void;
+  /**
+   * System-owned card content for one shared-history entry. Returning undefined
+   * keeps the core's default rendering for that kind.
+   */
+  renderRollEntry?(roll: DiceRollEntry): HTMLElement | undefined;
+  /** Closes system-owned floating UI that must not survive an explicitly closed sheet. */
+  closeTransientUi?(): void;
   /**
    * Opens the system-owned token image picker for a linked sheet. Returns false
    * when the system has no gallery for that sheet.

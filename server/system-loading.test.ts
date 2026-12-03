@@ -73,6 +73,8 @@ test('system metadata is trusted, exact and contains no implementation imports',
 
   assert.deepEqual(systemMetadata.map((entry) => systemKey(entry.id, entry.version)).sort(), [
     'bleach-wtm@1.0.0',
+    'bleach-wtm@1.1.0',
+    'bleach-wtm@1.2.0',
     'nechronica@1.0.0',
     'nechronica@1.1.0',
     'nechronica@1.2.0',
@@ -106,7 +108,7 @@ test('only the exact id@version pair resolves; no implicit upgrade or downgrade'
 
 test('server loader allowlist loads exact versions and caches a code promise', async () => {
   clearSystemServerCacheForTests();
-  assert.deepEqual([...serverLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...serverLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.deepEqual(loadedSystemKeys(), []);
 
   const first = loadSystemServer('pbta-2d6', '1.0.0');
@@ -154,7 +156,7 @@ test('server loader rejects unknown ids and mismatched versions with a migration
 
 test('client loader allowlist caches the module promise but not a UI instance', async () => {
   clearClientModuleCacheForTests();
-  assert.deepEqual([...clientLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...clientLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.equal(isClientModuleCached('pbta-2d6', '1.0.0'), false);
 
   const first = loadSystemClient('pbta-2d6', '1.0.0');
@@ -361,34 +363,45 @@ test('Nechronica capabilities own the battle map and reject PbtA-only sheet mech
   }
 });
 
-test('Bleach-WTM loads its own module and persists a neutral name/portrait sheet', async () => {
+test('Bleach-WTM loads 1.2.0 and keeps 1.1.0 and 1.0.0 frozen', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tabletop-load-bleach-'));
   const store = new RoomStore(dir, 'Bleach-WTM');
   try {
-    assert.equal(findLatestSystemMetadata('bleach-wtm')?.version, '1.0.0');
-    assert.equal(findLatestSystemMetadata('bleach-wtm')?.sheetSchemaVersion, 1);
-    store.initializeSystem('bleach-wtm', '1.0.0');
+    assert.equal(findLatestSystemMetadata('bleach-wtm')?.version, '1.2.0');
+    assert.equal(findLatestSystemMetadata('bleach-wtm')?.sheetSchemaVersion, 3);
+    store.initializeSystem('bleach-wtm', '1.2.0');
     assert.equal(store.capabilities.battleMap, true);
     assert.equal(store.capabilities.tokens, true);
 
-    const server = await loadSystemServer('bleach-wtm', '1.0.0');
+    const server = await loadSystemServer('bleach-wtm', '1.2.0');
     assert.equal(server.id, 'bleach-wtm');
-    assert.equal(server.version, '1.0.0');
+    assert.equal(server.version, '1.2.0');
     assert.equal(server.advancedSheet, true);
-    assert.deepEqual(server.sheetDefaults(), {
-      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
-      fate: 0,
-      systemData: { schemaVersion: 1, images: [] },
-    });
-    assert.equal(server.createRoll, undefined, 'Bleach-WTM must not expose a roll implementation');
-    assert.equal(server.handlesRollCommand, undefined);
+    assert.equal(typeof server.createRoll, 'function');
+    assert.equal(server.handlesRollCommand?.('dice:bleach'), true);
+    const defaults = server.sheetDefaults();
+    assert.deepEqual(defaults.characteristics, { might: 0, insight: 0, glory: 0, will: 0 });
+    assert.equal(defaults.fate, 0);
+    assert.equal((defaults.systemData as { schemaVersion?: number }).schemaVersion, 3);
+    assert.equal('dodge' in (defaults.systemData as { skills: Record<string, number> }).skills, false);
 
     await executeSheetCommand(store, gm, { type: 'sheet:create', characterName: 'Ichigo' });
     const created = store.getSheetsFor(gm)[0]!;
     assert.equal(created.systemId, 'bleach-wtm');
-    assert.equal(created.systemVersion, '1.0.0');
-    assert.equal(created.schemaVersion, 1);
-    assert.deepEqual(created.systemData, { schemaVersion: 1, images: [] });
+    assert.equal(created.systemVersion, '1.2.0');
+    assert.equal(created.schemaVersion, 3);
+    const data = created.systemData as {
+      schemaVersion: number;
+      skills: Record<string, number>;
+      resources: { hp: number; reiatsu: number };
+      abilities: unknown[];
+      experienceExpenses: unknown[];
+    };
+    assert.equal(data.schemaVersion, 3);
+    assert.equal('dodge' in data.skills, false);
+    assert.deepEqual(data.resources, { hp: 10, reiatsu: 5 });
+    assert.deepEqual(data.abilities, []);
+    assert.deepEqual(data.experienceExpenses, []);
     assert.deepEqual(created.characteristics, { might: 0, insight: 0, glory: 0, will: 0 });
     assert.equal(created.fate, 0);
     assert.equal(created.portraitAssetId, null);
@@ -405,25 +418,52 @@ test('Bleach-WTM loads its own module and persists a neutral name/portrait sheet
 
     await assert.rejects(
       () => executeSheetCommand(store, gm, { type: 'sheet:update', id: created.id, changes: { characteristics: { might: 1 } } }),
-      /следующем этапе/,
+      /поля PbtA/,
     );
     await assert.rejects(
       () => executeSheetCommand(store, gm, { type: 'sheet:update', id: created.id, changes: { fate: 1 } }),
-      /следующем этапе/,
+      /поля PbtA/,
     );
-    await assert.rejects(
-      () => executeSheetCommand(store, gm, { type: 'sheet:ability:create', sheetId: created.id, name: 'Shikai' }),
-      /Неизвестная команда/,
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability:create',
+      sheetId: created.id,
+      name: 'Shikai',
+      description: '',
+      imageAssetId: null,
+    });
+    const withAbility = store.getSheet(created.id)!;
+    assert.equal((withAbility.systemData as { abilities: unknown[] }).abilities.length, 1);
+
+    const legacy = await loadSystemServer('bleach-wtm', '1.0.0');
+    assert.equal(legacy.version, '1.0.0');
+    assert.equal(legacy.advancedSheet, true);
+    assert.deepEqual(legacy.sheetDefaults(), {
+      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+      fate: 0,
+      systemData: { schemaVersion: 1, images: [] },
+    });
+    assert.equal(legacy.createRoll, undefined);
+    assert.equal(legacy.handlesRollCommand, undefined);
+
+    const previous = await loadSystemServer('bleach-wtm', '1.1.0');
+    assert.equal(previous.version, '1.1.0');
+    assert.equal((previous.sheetDefaults().systemData as { schemaVersion?: number }).schemaVersion, 2);
+    assert.equal(
+      'dodge' in (previous.sheetDefaults().systemData as { skills: Record<string, number> }).skills,
+      true,
+      'the frozen 1.1.0 schema keeps its Dodge skill',
     );
 
     clearClientModuleCacheForTests();
-    const factory = await loadSystemClient('bleach-wtm', '1.0.0');
+    const factory = await loadSystemClient('bleach-wtm', '1.2.0');
     const left = factory.createClientModule();
     const right = factory.createClientModule();
     assert.equal(left.ownsProfile, true);
     assert.notEqual(left, right);
     left.dispose();
     right.dispose();
+    const legacyFactory = await loadSystemClient('bleach-wtm', '1.0.0');
+    assert.notEqual(factory, legacyFactory);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

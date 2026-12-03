@@ -1,3 +1,5 @@
+import type { BleachRollDetails } from '../shared/board.js';
+
 /** Generic sheet DOM building blocks shared by the core and system client modules. */
 export function sheetSection(title: string, className: string): HTMLElement {
   const section = document.createElement('section');
@@ -83,4 +85,79 @@ export function makeSheetPortrait(assetId: string | null, name: string, classNam
   fallback.textContent = sheetInitial(name);
   fallback.setAttribute('aria-hidden', 'true');
   return fallback;
+}
+
+function bleachDieOutcomeLabel(outcome: BleachRollDetails['dice'][number]['outcome']): string {
+  if (outcome === 'critical-failure') return 'Крит. провал';
+  if (outcome === 'critical-success') return 'Крит. успех';
+  if (outcome === 'success') return 'Успех';
+  return 'Провал';
+}
+
+export function renderBleachRollCard(details: BleachRollDetails): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'bleach-roll-result-card';
+
+  const head = document.createElement('div');
+  head.className = 'bleach-roll-result-head';
+  const titleText = details.components.length
+    ? `${details.components.map((entry) => `${entry.label} (${entry.value})`).join(' + ')}${details.diceModifier !== 0 ? ` ${details.diceModifier > 0 ? '+' : '−'} ${Math.abs(details.diceModifier)}` : ''} = ${details.diceCount}d10`
+    : `${details.label} · ${details.baseDiceCount}${details.diceModifier !== 0 ? ` ${details.diceModifier > 0 ? '+' : '−'} ${Math.abs(details.diceModifier)}` : ''} = ${details.diceCount}d10`;
+  const title = document.createElement('strong');
+  title.className = 'bleach-roll-result-title';
+  title.textContent = titleText;
+
+  const successes = document.createElement('span');
+  successes.className = `bleach-roll-success-badge ${details.successes > 0 ? 'is-success' : 'is-failure'}`;
+  successes.textContent = `Успехов: ${details.successes}`;
+  head.append(title, successes);
+  box.append(head);
+
+  const diceList = document.createElement('div');
+  diceList.className = 'bleach-roll-dice-list';
+  for (const die of details.dice) {
+    const chip = document.createElement('span');
+    chip.className = `bleach-roll-die is-${die.outcome}${die.bonus > 0 ? ' is-boosted' : ''}`;
+    if (die.bonus > 0) {
+      chip.textContent = `${die.natural} → ${die.final} (+${die.bonus})`;
+      chip.title = `Натуральное ${die.natural}, Рейреку +${die.bonus}, итог ${die.final} (${bleachDieOutcomeLabel(die.outcome)})`;
+    } else {
+      chip.textContent = String(die.natural);
+      chip.title = `${die.natural} — ${bleachDieOutcomeLabel(die.outcome)}`;
+    }
+    if (die.outcome === 'critical-failure' || die.outcome === 'critical-success') {
+      const tag = document.createElement('em');
+      tag.className = 'bleach-roll-die-tag';
+      tag.textContent = die.outcome === 'critical-failure' ? ' крит. провал' : ' крит. успех';
+      chip.append(tag);
+    }
+    diceList.append(chip);
+  }
+  box.append(diceList);
+
+  const meta = document.createElement('div');
+  meta.className = 'bleach-roll-result-meta';
+  for (const text of [
+    `Рейреку${details.manualReiryoku ? ' (вручную)' : ''}: ${details.reiryokuLevel}`,
+    `Использовано: ${details.reiryokuUsed}`,
+    `Осталось: ${details.reiryokuRemaining}`,
+  ]) {
+    const span = document.createElement('span');
+    span.textContent = text;
+    meta.append(span);
+  }
+  if (details.criticalSuccesses > 0) {
+    const span = document.createElement('span');
+    span.className = 'is-crit-success';
+    span.textContent = `Крит. успехов: ${details.criticalSuccesses}`;
+    meta.append(span);
+  }
+  if (details.criticalFailures > 0) {
+    const span = document.createElement('span');
+    span.className = 'is-crit-failure';
+    span.textContent = `Крит. провалов: ${details.criticalFailures}`;
+    meta.append(span);
+  }
+  box.append(meta);
+  return box;
 }

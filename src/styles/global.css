@@ -458,6 +458,18 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .sheet-panel-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .sheet-panel-actions > button:not(.icon-button) { width: auto; height: 29px; margin: 0; padding: 0 9px; font-size: 10px; }
 .sheet-panel-actions .icon-button { width: 29px; height: 29px; }
+.sheet-header-actions { display: flex; align-items: center; gap: 4px; }
+.sheet-header-actions:empty { display: none; }
+.bleach-wtm-header-gallery { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto; min-width: 29px; height: 29px; margin: 0; padding: 0 7px; font-size: 10px; line-height: 1; }
+.bleach-wtm-header-gallery-icon { width: 15px; height: 15px; flex: 0 0 15px; }
+.bleach-wtm-header-gallery-count { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .sheet-panel-heading { gap: 7px; padding: 8px 10px; }
+.floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .sheet-portrait-wrap,
+.floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .sheet-dialog-portrait {
+  width: 38px;
+  height: 48px;
+  flex-basis: 38px;
+}
 .sheet-panel-body { min-width: 0; overflow-y: auto; padding: 0 16px 16px; }
 .floating-sheet-panel .sheet-portrait-wrap { width: 44px; height: 56px; flex-basis: 44px; }
 .floating-sheet-panel .sheet-dialog-portrait { width: 44px; height: 56px; }
@@ -1503,3 +1515,834 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
 }
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-header { gap: 10px; }
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-portrait { width: 64px; height: 84px; flex-basis: 64px; }
+
+/* Bleach-WTM 1.1.0 full sheet & d10 + Reiryoku cards */
+.floating-sheet-panel:has(.bleach-wtm-sticky-top) { width: min(960px, calc(100vw - 24px)); }
+.floating-sheet-panel.is-compact-sheet:has(.bleach-wtm-sticky-top) { width: min(390px, 92vw); }
+.sheet-panel-body:has(.bleach-wtm-sticky-top) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.sheet-content:has(.bleach-wtm-sticky-top) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.bleach-wtm-sheet:has(> .bleach-wtm-sticky-top) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+}
+.bleach-wtm-sticky-top {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+.bleach-wtm-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 2px 16px 0;
+}
+.bleach-wtm-trackers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(175px, 0.9fr);
+  gap: 7px;
+}
+.bleach-wtm-tracker,
+.bleach-wtm-stat-card {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-tracker-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bleach-wtm-tracker-label,
+.bleach-wtm-stat-label {
+  color: var(--text-label);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-wtm-tracker-ratio {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-wtm-tracker-restore {
+  width: 24px;
+  height: 22px;
+  flex: 0 0 24px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+.bleach-wtm-tracker-ratio.is-negative { color: var(--danger-text); }
+.bleach-wtm-tracker-sub {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-wtm-tracker-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bleach-wtm-step-btn {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.bleach-wtm-resource-input {
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-wtm-step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.bleach-wtm-step-caption {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-wtm-step-preset {
+  width: auto;
+  height: 22px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--content-surface);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+}
+.bleach-wtm-step-preset.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.bleach-wtm-step-custom {
+  width: 48px;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 10px;
+  text-align: center;
+}
+.bleach-wtm-core-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bleach-wtm-stat-card.is-reiryoku {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.bleach-wtm-stat-value {
+  font-size: 22px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.bleach-wtm-stat-card.is-reiryoku .bleach-wtm-stat-value { color: var(--accent-text); }
+.bleach-wtm-stat-input {
+  height: 30px;
+  padding: 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+.bleach-wtm-stat-hint {
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.25;
+}
+.bleach-wtm-effects-bar {
+  display: grid;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-effects-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bleach-wtm-effects-title {
+  color: var(--text-label);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-wtm-effects-add {
+  width: auto;
+  height: 23px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 10px;
+}
+.bleach-wtm-effects-empty {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.bleach-wtm-effects-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bleach-wtm-effect-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--content-surface);
+  font-size: 11px;
+}
+.bleach-wtm-effect-copy { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; min-width: 0; }
+.bleach-wtm-effect-source { color: var(--accent-text); font-size: 10px; font-weight: 600; }
+.bleach-wtm-effect-desc { color: var(--text-secondary); font-size: 10px; overflow-wrap: anywhere; }
+.bleach-wtm-effect-del { width: 20px; height: 20px; margin: 0; padding: 0; font-size: 11px; }
+.bleach-wtm-inline-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--content-surface);
+}
+.bleach-wtm-inline-editor-actions { display: flex; gap: 6px; align-items: end; }
+.bleach-wtm-inline-editor-actions button { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
+.bleach-wtm-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.bleach-wtm-tab {
+  width: auto;
+  height: 29px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.bleach-wtm-tab.active {
+  border-color: var(--accent-border);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.bleach-wtm-panel-card,
+.bleach-wtm-reserved-area,
+.bleach-wtm-editor-card {
+  display: grid;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--content-surface);
+}
+.bleach-wtm-panel-card h3,
+.bleach-wtm-reserved-area h3,
+.bleach-wtm-stats-section h3 {
+  margin: 0;
+  color: var(--text-label);
+  font-size: 12px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-wtm-reserved-area { border-style: dashed; background: var(--surface-secondary); }
+.bleach-wtm-techniques,
+.bleach-wtm-stats-tab,
+.bleach-wtm-abilities-tab,
+.bleach-wtm-notes-tab {
+  display: grid;
+  gap: 12px;
+}
+.bleach-wtm-field {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+.bleach-wtm-field-label {
+  color: var(--text-label);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+.bleach-wtm-field input,
+.bleach-wtm-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+}
+.bleach-wtm-field input { height: 32px; }
+.bleach-wtm-field textarea { padding: 7px 8px; line-height: 1.45; resize: vertical; }
+.bleach-wtm-roll-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.bleach-wtm-tools-reiryoku {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-wtm-roll-preview {
+  grid-column: 1 / -1;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.bleach-wtm-roll-preview.is-error { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger-text); }
+.bleach-wtm-roll-submit { grid-column: 1 / -1; height: 34px; margin: 0; }
+.bleach-wtm-latest-roll { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.bleach-wtm-latest-label { color: var(--text-label); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.bleach-wtm-modifiers-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.bleach-wtm-modifiers-summary {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.bleach-wtm-stats-section { display: grid; gap: 8px; }
+.bleach-wtm-category-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.bleach-wtm-category-col {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--content-surface);
+}
+.bleach-wtm-category-title {
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-label);
+  font-size: 11px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-wtm-stat-rows { display: grid; gap: 4px; }
+.bleach-wtm-stat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  transition: background .12s ease, border-color .12s ease;
+}
+.bleach-wtm-stat-row:hover { background: var(--hover); }
+.bleach-wtm-stat-row.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.bleach-wtm-stat-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bleach-wtm-stat-select:hover { background: transparent; color: var(--accent-text); }
+.bleach-wtm-stat-row.is-selected .bleach-wtm-stat-select { color: var(--accent-text); font-weight: 700; }
+.bleach-wtm-stat-val {
+  min-width: 24px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-wtm-stat-value-input {
+  width: 52px;
+  flex: 0 0 52px;
+  height: 26px;
+  padding: 0 5px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.bleach-wtm-roll-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 -4px 16px var(--shadow-soft);
+}
+.bleach-wtm-roll-dock-selection { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+.bleach-wtm-roll-dock-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.bleach-wtm-dock-mod-field { width: 112px; flex: 0 0 auto; }
+.bleach-wtm-roll-dock-total {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--content-surface);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-wtm-roll-dock-submit { width: auto; height: 32px; margin: 0; padding: 0 14px; font-size: 12px; }
+.bleach-wtm-roll-dock-clear { width: auto; height: 32px; margin: 0; padding: 0 11px; font-size: 12px; }
+.bleach-wtm-roll-dock-status { color: var(--text-secondary); font-size: 11px; }
+.bleach-wtm-roll-dock-status.is-error { color: var(--danger-text); font-weight: 600; }
+/* Compact «Сделать бросок» trigger and its floating roll window. */
+.bleach-wtm-roll-trigger-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.bleach-wtm-roll-trigger { width: auto; flex: 0 0 auto; height: 28px; margin: 0; padding: 0 11px; font-size: 11px; font-weight: 700; }
+.bleach-wtm-roll-trigger-summary { min-width: 0; max-width: 260px; overflow: hidden; color: var(--text-secondary); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.bleach-wtm-roll-trigger-notice { flex: 1 1 100%; margin: 0; font-size: 10px; }
+.bleach-wtm-roll-trigger-notice.is-error { color: var(--danger-text); font-weight: 600; }
+.bleach-wtm-roll-trigger-clear { width: auto; flex: 0 0 auto; height: 28px; margin: 0; padding: 0 9px; font-size: 10px; }
+.bleach-wtm-roll-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.bleach-wtm-roll-popover {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  gap: 9px;
+  width: min(330px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 16px 44px var(--shadow-float);
+  pointer-events: auto;
+}
+.bleach-wtm-roll-popover-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.bleach-wtm-roll-popover-head button { cursor: pointer; }
+.bleach-wtm-roll-popover.is-dragging { box-shadow: 0 20px 54px var(--shadow-float); }
+body.bleach-wtm-roll-dragging { user-select: none; -webkit-user-select: none; }
+.bleach-wtm-roll-popover-headings { min-width: 0; flex: 1 1 auto; display: grid; gap: 2px; }
+.bleach-wtm-roll-popover-headings strong { font-size: 13px; }
+.bleach-wtm-roll-popover-hint { color: var(--text-secondary); font-size: 10px; }
+.bleach-wtm-roll-popover-close { width: 26px; height: 26px; flex: 0 0 26px; margin: 0; }
+.bleach-wtm-roll-popover-combo { display: grid; gap: 2px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
+.bleach-wtm-roll-popover-label { color: var(--text-label); font-size: 9px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.bleach-wtm-roll-popover-combo-value { font-size: 12px; overflow-wrap: anywhere; }
+.bleach-wtm-roll-popover-base { padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--content-surface); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bleach-wtm-roll-popover-field { margin: 0; }
+.bleach-wtm-roll-popover-reiryoku { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
+.bleach-wtm-roll-popover-reiryoku-value { font-size: 15px; font-variant-numeric: tabular-nums; }
+.bleach-wtm-roll-popover-total { padding: 7px 9px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.bleach-wtm-roll-popover-error { margin: 0; color: var(--danger-text); font-size: 11px; font-weight: 600; }
+.bleach-wtm-roll-popover-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.bleach-wtm-roll-popover-clear { width: auto; height: 31px; margin: 0; padding: 0 10px; font-size: 11px; }
+.bleach-wtm-roll-popover-submit { width: auto; height: 31px; margin: 0; padding: 0 13px; font-size: 12px; font-weight: 700; }
+.bleach-wtm-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.bleach-wtm-toolbar button { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
+.bleach-wtm-editor-image-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bleach-wtm-editor-image-row button { width: auto; height: 28px; margin: 0; padding: 0 10px; font-size: 11px; }
+.bleach-wtm-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bleach-wtm-editor-actions button { width: auto; height: 31px; margin: 0; padding: 0 12px; font-size: 11px; }
+.bleach-wtm-abilities-list { display: grid; gap: 8px; }
+.bleach-wtm-ability-card {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--content-surface);
+}
+.bleach-wtm-ability-card.is-focused { animation: nechronica-memory-focus 2.4s ease-out; }
+.bleach-wtm-ability-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.bleach-wtm-ability-thumb {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-ability-thumb.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; color: var(--text-secondary); }
+.bleach-wtm-ability-name { flex: 1 1 120px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.bleach-wtm-ability-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.bleach-wtm-ability-actions button { width: auto; height: 26px; margin: 0; padding: 0 8px; font-size: 10px; }
+.bleach-wtm-ability-desc {
+  max-height: 4.5em;
+  overflow-y: auto;
+  color: var(--text-body);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bleach-wtm-ability-desc.is-expanded { max-height: none; overflow-y: visible; }
+.bleach-wtm-expand-btn { justify-self: start; width: auto; height: 23px; margin: 0; padding: 0 8px; font-size: 10px; }
+.bleach-wtm-exp-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bleach-wtm-exp-box {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-exp-input { height: 30px; padding: 0 8px; font-size: 15px; font-weight: 700; }
+.bleach-wtm-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+.bleach-wtm-exp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.bleach-wtm-exp-table th {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-secondary);
+  color: var(--text-label);
+  font-size: 10px;
+  text-align: left;
+  text-transform: uppercase;
+}
+.bleach-wtm-exp-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.bleach-wtm-exp-table tbody tr:last-child td { border-bottom: 0; }
+.bleach-wtm-exp-amount { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bleach-wtm-exp-actions { display: flex; gap: 4px; white-space: nowrap; }
+.bleach-wtm-exp-actions button { width: auto; height: 24px; margin: 0; padding: 0 7px; font-size: 10px; }
+.bleach-wtm-weapon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+  align-items: center;
+}
+.bleach-wtm-weapon-item,
+.bleach-wtm-weapon-total {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-weapon-total { border-color: var(--accent-border); background: var(--accent-soft); }
+.bleach-wtm-weapon-total-value { font-size: 24px; line-height: 1.1; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.bleach-wtm-weapon-mod-input { height: 28px; padding: 0 6px; font-size: 13px; font-weight: 700; }
+
+/* Bleach-WTM d10 + Reiryoku roll card (shared by history and sheet) */
+.bleach-roll-result-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary);
+}
+.bleach-roll-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bleach-roll-result-title { font-size: 12px; color: var(--text-primary); }
+.bleach-roll-success-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-roll-success-badge.is-success { background: var(--success-soft); color: var(--success-text); border: 1px solid var(--success-border); }
+.bleach-roll-success-badge.is-failure { background: var(--danger-soft); color: var(--danger-text); border: 1px solid var(--danger-border); }
+.bleach-roll-dice-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.bleach-roll-die {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--content-surface);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-roll-die.is-success { border-color: var(--success-border); background: var(--success-soft); color: var(--success-text); }
+.bleach-roll-die.is-boosted { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.bleach-roll-die.is-critical-success { border-color: var(--success-text); background: var(--success-soft); color: var(--success-text); box-shadow: 0 0 0 1px var(--success-border); }
+.bleach-roll-die.is-critical-failure { border-color: var(--danger); background: var(--danger-soft); color: var(--danger-text); }
+.bleach-roll-die-tag { font-style: normal; font-size: 9px; font-weight: 800; text-transform: uppercase; }
+.bleach-roll-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-roll-result-meta .is-crit-success { color: var(--success-text); font-weight: 700; }
+.bleach-roll-result-meta .is-crit-failure { color: var(--danger-text); font-weight: 700; }
+
+/* Bleach-WTM 1.2.0 check/attack switch and defensive reactions */
+.bleach-wtm-roll-type {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bleach-wtm-roll-type-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-roll-type-option {
+  width: auto;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bleach-wtm-roll-type-option.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.bleach-attack-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.bleach-attack-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.bleach-attack-summary strong { color: var(--accent-text); }
+.bleach-reaction-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.bleach-reaction-action { width: auto; height: 27px; margin: 0; padding: 0 9px; font-size: 11px; }
+.bleach-reaction-list {
+  display: grid;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+}
+.bleach-reaction-list-title { font-size: 11px; color: var(--text-secondary); }
+.bleach-reaction-card {
+  display: grid;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--content-surface);
+}
+.bleach-reaction-card.is-cancelled { opacity: .65; }
+.bleach-reaction-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 12px;
+}
+.bleach-reaction-status {
+  padding: 1px 7px;
+  border: 1px solid var(--danger-border);
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.bleach-reaction-details {
+  display: grid;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-reaction-damage { color: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bleach-reaction-cancel { justify-self: start; width: auto; height: 24px; margin: 0; padding: 0 8px; font-size: 10px; }
+.bleach-reaction-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: var(--overlay-scrim, rgba(0, 0, 0, .45));
+}
+.bleach-reaction-popover {
+  width: min(330px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--content-surface);
+  box-shadow: 0 20px 54px var(--shadow-float);
+}
+.bleach-reaction-formula {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-reaction-preview { margin: 0; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bleach-reaction-preview.is-error { color: var(--danger-text); }
+
+@media (max-width: 780px) {
+  .bleach-wtm-trackers { grid-template-columns: 1fr; }
+  .bleach-wtm-category-columns { grid-template-columns: 1fr; }
+  .bleach-wtm-modifiers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 640px) {
+  .sheet-panel-body:has(.bleach-wtm-sticky-top) { overflow-y: auto; }
+  .bleach-wtm-tab-body { overflow-y: visible; }
+}
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-trackers,
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-category-columns,
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-exp-summary { grid-template-columns: 1fr; }
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-modifiers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-tabs { justify-content: flex-start; gap: 4px; }
+.floating-sheet-panel.is-compact-sheet .bleach-wtm-tab { padding: 0 8px; font-size: 10px; }

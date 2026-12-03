@@ -110,6 +110,11 @@ export interface SystemServerModule {
    */
   applyTokenImage?(sheet: CharacterSheet, assetId: string): SystemTokenImageChanges;
   /**
+   * Clones `systemData` when a GM duplicates a library token. Without this hook
+   * the core uses the legacy Nechronica encounter-reset clone.
+   */
+  duplicateSheetData?(data: unknown): unknown;
+  /**
    * Migrates every sheet of this system inside the room to the exact target
    * pair. Must be additive, idempotent and must leave incompatible data intact
    * by throwing. The core calls it only for a room already pinned to `target`.

@@ -7,12 +7,12 @@ import { isImagePickable, isLayerPickable } from '../shared/layer-selection.js';
 import { menuIsWithin, overflowGroupCount, placePopover } from '../shared/menu.js';
 import { isRoomId } from '../shared/room.js';
 import { buildSheetRollContext, canChangeSheetStructure, clampFloatingPosition, DEFAULT_SHEET_PANEL_MODE, readSheetPanelPreference, readSheetRollPanelPreference, toggleSheetMode, writeSheetPanelPreference, writeSheetRollPanelPreference, type SheetPanelMode, type SheetPanelPreference } from '../shared/sheet-ui.js';
-import { parseSheetMemoryHash, sheetMemoryHash, sheetMemoryUrl, type SheetMemoryLink } from '../shared/sheet-links.js';
+import { parseSheetFocusHash, sheetFocusHash, sheetMemoryHash, sheetMemoryUrl, type SheetFocusLink } from '../shared/sheet-links.js';
 import { SystemHost } from '../modules/client-host.js';
 import { loadSystemClient } from '../modules/client-registry.js';
 import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } from '../modules/manifest.js';
 import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerRequest, SheetGalleryRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
-import { makeSheetPortrait, sheetInitial, sheetSection } from './sheet-dom.js';
+import { makeSheetPortrait, renderBleachRollCard, sheetInitial, sheetSection } from './sheet-dom.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
 
 const select = <T extends HTMLElement>(selector: string): T => {
@@ -88,6 +88,7 @@ const sheetTokenPlace = select<HTMLButtonElement>('#sheet-token-place');
 const sheetPanel = select<HTMLElement>('#sheet-panel');
 const sheetCollapse = select<HTMLButtonElement>('#sheet-collapse');
 const sheetContent = select<HTMLElement>('#sheet-content');
+const sheetHeaderActions = select<HTMLElement>('#sheet-header-actions');
 const sheetNameHeading = select<HTMLElement>('#sheet-name-heading');
 const sheetOwnerLabel = select<HTMLElement>('#sheet-owner');
 const sheetSystemLabel = select<HTMLElement>('#sheet-system');
@@ -213,7 +214,7 @@ let sheetGeneration = 0;
 let editingAbilityId: string | undefined;
 let openOwnSheetAfterCreate = false;
 let pendingSheetRestoreId: string | undefined;
-let pendingMemoryLink: SheetMemoryLink | undefined = parseSheetMemoryHash(location.hash);
+let pendingFocusLink: SheetFocusLink | undefined = parseSheetFocusHash(location.hash);
 let pendingSheetFocus: (SheetFocusTarget & { sheetId: string }) | undefined;
 let pendingRollContext: { characteristicName: string; characteristicBonus: number; characterId: string; characterOwnerId: string } | undefined;
 let noteDropDepth = 0;
@@ -621,6 +622,17 @@ function currentSystemRoomView(): SystemRoomView {
     activeScene: roomState?.activeScene,
     sheets: roomState?.sheets,
     assets: roomState?.assets ?? roomState?.availableAssets,
+    diceRolls: roomState?.diceRolls,
+    openSheetId,
+    boardTokens: (() => {
+      const tokens = [...(roomState?.boardTokens ?? []), ...(roomState?.battle?.boardTokens ?? [])];
+      const seen = new Set<string>();
+      return tokens.filter((token) => {
+        if (seen.has(token.id)) return false;
+        seen.add(token.id);
+        return true;
+      });
+    })(),
     catalog: roomState?.catalog,
   };
 }
@@ -641,6 +653,7 @@ const systemHost = new SystemHost({
       identity: currentSystemIdentity() ?? fallbackIdentity,
       elements: {
         sheet: sheetContent,
+        sheetHeaderActions,
         rollControlsHome: systemRollControlsHome,
       },
       services: {
@@ -1782,10 +1795,10 @@ function updateBoard(state: RoomMessage) {
   const view = sceneView();
   applyBoardBackground(view?.background);
   applySceneView();
-  if (pendingMemoryLink) {
-    const link = pendingMemoryLink;
-    pendingMemoryLink = undefined;
-    openMemoryLink(link.sheetId, link.memoryId);
+  if (pendingFocusLink) {
+    const link = pendingFocusLink;
+    pendingFocusLink = undefined;
+    openSheetFocusLink(link.sheetId, link.collection, link.itemId);
   } else if (pendingSheetRestoreId) {
     const restoreId = pendingSheetRestoreId;
     pendingSheetRestoreId = undefined;
@@ -2017,7 +2030,10 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
   }
   const memorySheetId = reference?.type === 'memory' ? reference.sheetId ?? roll.characterId : null;
   const memoryId = reference?.type === 'memory' ? reference.itemId : null;
-  const name = document.createElement(reference?.type === 'memory' ? 'a' : 'strong');
+  const abilitySheetId = reference?.type === 'ability' && reference.sheetId && reference.itemId ? reference.sheetId : null;
+  const abilityItemId = reference?.type === 'ability' && reference.sheetId && reference.itemId ? reference.itemId : null;
+  const hasDeepLink = Boolean((memorySheetId && memoryId) || (abilitySheetId && abilityItemId));
+  const name = document.createElement(hasDeepLink ? 'a' : 'strong');
   name.className = 'dice-entry-reference-name';
   name.textContent = reference?.name || 'Без названия';
   if (name instanceof HTMLAnchorElement && memorySheetId && memoryId) {
@@ -2025,6 +2041,12 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
     name.addEventListener('click', (event) => {
       event.preventDefault();
       openMemoryReference(roll);
+    });
+  } else if (name instanceof HTMLAnchorElement && abilitySheetId && abilityItemId) {
+    name.href = `#${sheetFocusHash(abilitySheetId, 'abilities', abilityItemId)}`;
+    name.addEventListener('click', (event) => {
+      event.preventDefault();
+      openAbilityReference(roll);
     });
   }
   head.append(name);
@@ -2074,6 +2096,17 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
       card.append(toggle);
     }
     card.append(description);
+    if (abilitySheetId && abilityItemId) {
+      const actions = document.createElement('div');
+      actions.className = 'dice-entry-reference-actions';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'secondary';
+      open.textContent = 'Открыть способность';
+      open.addEventListener('click', () => openAbilityReference(roll));
+      actions.append(open);
+      card.append(actions);
+    }
   }
   item.append(card);
   return item;
@@ -2133,10 +2166,43 @@ function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
   return item;
 }
 
+function renderBleachEntry(roll: DiceRollEntry): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = 'dice-entry dice-entry-bleach';
+  const title = document.createElement('div');
+  title.className = 'dice-entry-top';
+  const actor = roll.actorName && roll.actorName !== roll.authorName ? `${roll.authorName} за ${roll.actorName}` : roll.authorName;
+  const charLabel = roll.bleachRoll?.characterName ? ` · ${roll.bleachRoll.characterName}${roll.bleachRoll.isNpc ? ' (NPC)' : ''}` : '';
+  const heading = document.createElement('span');
+  heading.textContent = `${actor}${charLabel}`;
+  const time = document.createElement('time');
+  time.className = 'dice-entry-time';
+  time.dateTime = roll.createdAt;
+  time.textContent = new Date(roll.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  title.append(heading);
+  if (isHistoricalRoll(roll)) appendHistoricalBadge(title);
+  title.append(time);
+  item.append(title);
+
+  const systemCard = systemHost.instance?.renderRollEntry?.(roll);
+  if (systemCard) {
+    item.append(systemCard);
+  } else if (roll.bleachRoll) {
+    item.append(renderBleachRollCard(roll.bleachRoll));
+  } else {
+    const detail = document.createElement('div');
+    detail.className = 'dice-entry-detail';
+    detail.textContent = `${roll.characteristicName || 'Bleach-WTM'} · Успехов: ${roll.total}`;
+    item.append(detail);
+  }
+  return item;
+}
+
 function renderDiceEntry(roll: DiceRollEntry): HTMLLIElement {
   if (roll.kind === 'sheet-reference') return renderSheetReferenceEntry(roll);
   if (roll.kind === 'ability-use') return renderAbilityEntry(roll);
   if (roll.kind === 'nechronica') return renderNechronicaEntry(roll);
+  if (roll.kind === 'bleach') return renderBleachEntry(roll);
   const item = document.createElement('li'); item.className = 'dice-entry';
   const title = document.createElement('div'); title.className = 'dice-entry-top';
   const label = roll.kind === 'free' ? `${roll.actorName} · свободный бросок` : roll.authorId === roll.actorId ? `${roll.actorName} · PbtA` : `${roll.authorName} за ${roll.actorName} · PbtA`;
@@ -2580,17 +2646,17 @@ function createOwnSheet() {
   void runCommand('sheet:create', { characterName: name.trim() });
 }
 
-function openMemoryLink(sheetId: string, memoryId: string): void {
+function openSheetFocusLink(sheetId: string, collection: 'memories' | 'abilities', itemId: string): void {
   const sheet = roomState?.sheets.find((entry) => entry.id === sheetId);
   if (!sheet) {
     showCanvasMessage('Лист персонажа недоступен или у вас нет прав на просмотр.', true);
     return;
   }
-  pendingSheetFocus = { sheetId, collection: 'memories', id: memoryId };
+  pendingSheetFocus = { sheetId, collection, id: itemId };
   const url = new URL(location.href);
-  url.hash = sheetMemoryHash(sheetId, memoryId);
+  url.hash = sheetFocusHash(sheetId, collection, itemId);
   history.replaceState(null, '', url);
-  openSheet(sheet);
+  openSheet(sheet, sheet.kind === 'token');
 }
 
 function openMemoryReference(roll: DiceRollEntry): void {
@@ -2600,7 +2666,17 @@ function openMemoryReference(roll: DiceRollEntry): void {
     showCanvasMessage('Ссылка на воспоминание недоступна.', true);
     return;
   }
-  openMemoryLink(sheetId, memoryId);
+  openSheetFocusLink(sheetId, 'memories', memoryId);
+}
+
+function openAbilityReference(roll: DiceRollEntry): void {
+  const sheetId = roll.reference?.sheetId ?? roll.characterId;
+  const abilityId = roll.reference?.itemId;
+  if (!sheetId || !abilityId) {
+    showCanvasMessage('Ссылка на способность недоступна.', true);
+    return;
+  }
+  openSheetFocusLink(sheetId, 'abilities', abilityId);
 }
 
 function positionCompactSheetPanel(): void {
@@ -2658,6 +2734,7 @@ function openSheet(sheet: CharacterSheet, compact = false) {
 
 function closeSheetPanel() {
   closeSheetRollPanel();
+  systemHost.closeTransientUi();
   const wasCompact = sheetPanelCompact;
   sheetGeneration += 1;
   openSheetId = undefined;
@@ -2696,12 +2773,15 @@ function renderSheetPanel() {
     openSheetId = undefined;
     sheetPanel.hidden = true;
     sheetPanelCompact = false;
-    sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-token-sheet');
+    sheetPanel.classList.remove('nechronica-theme', 'bleach-theme', 'is-compact-sheet', 'is-token-sheet');
+    sheetHeaderActions.replaceChildren();
     closeSheetRollPanel();
+    systemHost.closeTransientUi();
     saveSheetPanelPreference(wasCompact);
     return;
   }
   sheetPanel.classList.toggle('nechronica-theme', sheet.systemId === 'nechronica');
+  sheetPanel.classList.toggle('bleach-theme', sheet.systemId === 'bleach-wtm');
   sheetPanel.classList.toggle('is-token-sheet', sheetPanelCompact && sheet.kind === 'token');
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
   const canEdit = canEditSheet(sheet);
@@ -2711,7 +2791,7 @@ function renderSheetPanel() {
   sheetNameHeading.title = sheet.characterName || '';
   sheetOwnerLabel.textContent = sheet.assignedPlayerName
     ? `Игрок: ${sheet.assignedPlayerName}`
-    : sheetPanelCompact && sheet.kind === 'token' ? 'NPC-токен' : 'Не назначен';
+    : sheet.kind === 'token' && (sheetPanelCompact || sheet.systemId === 'bleach-wtm') ? 'NPC-токен' : 'Не назначен';
   sheetOwnerLabel.title = sheetOwnerLabel.textContent;
   const systemModule = findSystemMetadata(sheet.systemId, sheet.systemVersion);
   const systemName = systemModule?.name ?? sheet.systemId;
@@ -2746,6 +2826,7 @@ function renderSheetPanel() {
     : ownTokenPlacement ? 'Токен уже на доске — перейти к нему' : 'Создать токен из портрета и добавить на доску';
   const editing = canChangeSheetStructure(sheetDialogMode, canEdit);
   sheetContent.replaceChildren();
+  sheetHeaderActions.replaceChildren();
 
   if (editing && !systemHost.ownsProfile) {
     const identitySection = sheetSection('Персонаж', 'sheet-identity-section');
@@ -2798,7 +2879,7 @@ function renderSheetPanel() {
   systemHost.renderSheet(sheet, {
     editing,
     canEdit,
-    canRoll: canPrepareSheetRoll(sheet),
+    canRoll: sheet.systemId === 'bleach-wtm' ? canEdit : canPrepareSheetRoll(sheet),
     ...(focus ? { focus: { collection: focus.collection, id: focus.id } } : {}),
   });
   if (focus) pendingSheetFocus = undefined;
@@ -3566,7 +3647,7 @@ function closeWorkspace(message: string) {
   editingAssetIds = []; selectedMarkerAssetId = undefined; pendingAssetDeleteId = undefined;
   assetPickerMode = 'attachments'; selectedSheetPortraitAssetId = undefined; selectedAbilityAssetId = undefined;
   selectedSheetItemAssetId = undefined; sheetAssetPickerRequest = undefined; sheetGeneration += 1;
-  pendingSheetRestoreId = undefined; pendingMemoryLink = undefined; pendingSheetFocus = undefined; knownDiceRollIds = undefined; unseenDiceRolls = 0;
+  pendingSheetRestoreId = undefined; pendingFocusLink = undefined; pendingSheetFocus = undefined; knownDiceRollIds = undefined; unseenDiceRolls = 0;
   camera = { x: 0, y: 0, scale: 1 }; hasRestoredCamera = false; panGesture = undefined; openMenuTrigger = undefined;
   closeSheetRollPanel();
   sheetPanel.hidden = true;
@@ -3694,13 +3775,13 @@ makeFloatingPanelDraggable(diceHistoryPanel, 'dice-history');
 makeFloatingPanelDraggable(sheetPanel, 'sheet');
 makeFloatingPanelDraggable(sheetRollPanel, 'sheet-roll');
 window.addEventListener('hashchange', () => {
-  const link = parseSheetMemoryHash(location.hash);
+  const link = parseSheetFocusHash(location.hash);
   if (!link) return;
   if (!roomState) {
-    pendingMemoryLink = link;
+    pendingFocusLink = link;
     return;
   }
-  openMemoryLink(link.sheetId, link.memoryId);
+  openSheetFocusLink(link.sheetId, link.collection, link.itemId);
 });
 window.addEventListener('resize', () => {
   scheduleTopbarLayout();

@@ -727,7 +727,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       try {
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
-        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica') {
+        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
         } else if (input.type === 'sheet:token:place' || (typeof input.type === 'string' && (input.type.startsWith('token:') || input.type.startsWith('board-token:')))) {

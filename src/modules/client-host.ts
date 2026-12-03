@@ -121,6 +121,11 @@ export class SystemHost {
     this.mounted?.instance.renderRollControls?.();
   }
 
+  /** Closes system-owned transient surfaces such as a sheet roll window. */
+  closeTransientUi(): void {
+    this.mounted?.instance.closeTransientUi?.();
+  }
+
   /** Opens the mounted system's sheet-independent management surface. */
   openCatalog(): boolean {
     const instance = this.mounted?.instance;

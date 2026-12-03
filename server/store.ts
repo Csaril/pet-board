@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
 import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
@@ -137,15 +137,71 @@ function parseSheetReference(value: unknown): SheetReferenceSnapshot | null {
     madnessSpent: typeof source.madnessSpent === 'number' && Number.isSafeInteger(source.madnessSpent) ? source.madnessSpent : null,
     description: typeof source.description === 'string' ? source.description : '',
   };
-  // Deep-link coordinates only exist on memory cards; keep other cards free of
-  // empty optional fields so old snapshots stay byte-for-byte stable.
+  // Deep-link coordinates exist on memory cards and Bleach-WTM ability cards;
+  // keep older Nechronica ability cards free of empty optional fields.
   if (type === 'memory') {
     snapshot.sheetId = optional('sheetId');
     snapshot.itemId = optional('itemId');
     snapshot.number = typeof source.number === 'number' && Number.isSafeInteger(source.number) ? source.number : null;
+  } else if (type === 'ability' && (typeof source.sheetId === 'string' || typeof source.itemId === 'string')) {
+    snapshot.sheetId = optional('sheetId');
+    snapshot.itemId = optional('itemId');
   }
   return snapshot;
 }
+function parseBleachRollDetails(value: unknown): BleachRollDetails | null {
+  if (typeof value !== 'string' || !value) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed as BleachRollDetails;
+}
+function parseBleachAttackSnapshot(value: unknown): BleachAttackSnapshot | null {
+  if (typeof value !== 'string' || !value) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed as BleachAttackSnapshot;
+}
+function parseBleachReactionSnapshot(value: unknown): BleachReactionSnapshot | null {
+  if (typeof value !== 'string' || !value) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed as BleachReactionSnapshot;
+}
+
+function toDiceRollEntry(row: Record<string, unknown>): DiceRollEntry {
+  return {
+    id: String(row.id), authorId: String(row.author_id), authorName: String(row.author_name), actorId: String(row.actor_id), actorName: String(row.actor_name),
+    createdAt: String(row.created_at), kind: row.kind as DiceRollEntry['kind'],
+    systemId: row.system_id === null || row.system_id === undefined ? null : String(row.system_id),
+    systemVersion: row.system_version === null || row.system_version === undefined ? null : String(row.system_version),
+    dice: JSON.parse(String(row.dice_json)) as number[],
+    keptDice: JSON.parse(String(row.kept_dice_json)) as number[], discardedDie: row.discarded_die === null ? null : Number(row.discarded_die),
+    characteristicName: row.characteristic_name === null ? null : String(row.characteristic_name),
+    characterId: row.character_id === null ? null : String(row.character_id), characterOwnerId: row.character_owner_id === null ? null : String(row.character_owner_id),
+    characteristicBonus: row.characteristic_bonus === null ? null : Number(row.characteristic_bonus),
+    situationalModifier: Number(row.situational_modifier) as -1 | 0 | 1, disadvantage: Number(row.disadvantage) === 1,
+    sides: row.sides === null ? null : Number(row.sides), total: Number(row.total),
+    category: row.category as DiceRollEntry['category'], critical: row.critical as DiceRollEntry['critical'],
+    rerollOf: row.reroll_of === null ? null : String(row.reroll_of),
+    abilityId: row.ability_id === null || row.ability_id === undefined ? null : String(row.ability_id),
+    abilitySheetId: row.ability_sheet_id === null || row.ability_sheet_id === undefined ? null : String(row.ability_sheet_id),
+    abilityCharacterName: row.ability_character_name === null || row.ability_character_name === undefined ? null : String(row.ability_character_name),
+    abilityName: row.ability_name === null || row.ability_name === undefined ? null : String(row.ability_name),
+    abilityAssetId: row.ability_asset_id === null || row.ability_asset_id === undefined ? null : String(row.ability_asset_id),
+    abilitySummary: row.ability_summary === null || row.ability_summary === undefined ? null : String(row.ability_summary),
+    abilityDescription: row.ability_description === null || row.ability_description === undefined ? null : String(row.ability_description),
+    abilityFontFamily: row.ability_font_family === null || row.ability_font_family === undefined ? null : safeFont(row.ability_font_family),
+    reference: parseSheetReference(row.reference_json),
+    bleachRoll: parseBleachRollDetails(row.roll_data_json),
+    requestId: row.request_id === null || row.request_id === undefined ? null : String(row.request_id),
+    bleachAttack: parseBleachAttackSnapshot(row.attack_data_json),
+    bleachReaction: parseBleachReactionSnapshot(row.reaction_data_json),
+  };
+}
+
 /** Recursively checks an opaque system payload for a referenced asset id. */
 function jsonContainsAssetId(value: unknown, assetId: string): boolean {
   if (typeof value === 'string') return value === assetId;
@@ -257,7 +313,7 @@ export class RoomStore {
         actor_id TEXT NOT NULL,
         actor_name TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica')),
+        kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica', 'bleach')),
         system_id TEXT,
         system_version TEXT,
         dice_json TEXT NOT NULL,
@@ -282,7 +338,12 @@ export class RoomStore {
         ability_summary TEXT,
         ability_description TEXT,
         ability_font_family TEXT,
-        reference_json TEXT
+        reference_json TEXT,
+        roll_data_json TEXT,
+        request_id TEXT,
+        attack_data_json TEXT,
+        reaction_data_json TEXT,
+        reaction_attack_id TEXT
       );
       CREATE INDEX IF NOT EXISTS dice_rolls_created ON dice_rolls(created_at DESC, id DESC);
       CREATE TABLE IF NOT EXISTS board_layers (
@@ -592,6 +653,10 @@ export class RoomStore {
     };
     for (const [name, type] of abilityHistoryColumns) ensureDiceColumn(name, type);
     ensureDiceColumn('reference_json', 'TEXT');
+    ensureDiceColumn('request_id', 'TEXT');
+    ensureDiceColumn('attack_data_json', 'TEXT');
+    ensureDiceColumn('reaction_data_json', 'TEXT');
+    ensureDiceColumn('reaction_attack_id', 'TEXT');
     if (!(this.db.pragma('table_info(dice_rolls)') as Array<{ name: string }>).some((column) => column.name === 'system_id')) {
       // Rows created before system attribution existed are classified only
       // when their kind is unambiguous. The module version stays NULL because
@@ -603,7 +668,7 @@ export class RoomStore {
       })();
     }
     const diceSchema = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dice_rolls'").get() as { sql: string } | undefined;
-    if (diceSchema && (!diceSchema.sql.includes("'ability-use'") || !diceSchema.sql.includes("'sheet-reference'") || !diceSchema.sql.includes("'nechronica'"))) {
+    if (diceSchema && (!diceSchema.sql.includes("'ability-use'") || !diceSchema.sql.includes("'sheet-reference'") || !diceSchema.sql.includes("'nechronica'") || !diceSchema.sql.includes("'bleach'") || !diceSchema.sql.includes('roll_data_json'))) {
       const copyColumns = (this.db.pragma('table_info(dice_rolls)') as Array<{ name: string }>).map((column) => column.name);
       this.db.pragma('foreign_keys = OFF');
       try {
@@ -617,7 +682,7 @@ export class RoomStore {
             actor_id TEXT NOT NULL,
             actor_name TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica')),
+            kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica', 'bleach')),
             system_id TEXT,
             system_version TEXT,
             dice_json TEXT NOT NULL,
@@ -642,7 +707,12 @@ export class RoomStore {
             ability_summary TEXT,
             ability_description TEXT,
             ability_font_family TEXT,
-            reference_json TEXT
+            reference_json TEXT,
+            roll_data_json TEXT,
+            request_id TEXT,
+            attack_data_json TEXT,
+            reaction_data_json TEXT,
+            reaction_attack_id TEXT
           )`);
           const columnList = copyColumns.join(', ');
           this.db.exec(`INSERT INTO dice_rolls_new (${columnList}) SELECT ${columnList} FROM dice_rolls ORDER BY rowid`);
@@ -655,6 +725,8 @@ export class RoomStore {
       }
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS dice_rolls_system ON dice_rolls(system_id, system_version)');
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS dice_rolls_request ON dice_rolls(request_id) WHERE request_id IS NOT NULL');
+    this.db.exec('CREATE INDEX IF NOT EXISTS dice_rolls_reaction_attack ON dice_rolls(reaction_attack_id)');
     this.migrateFontFamilyConstraints();
     this.db.prepare('INSERT OR IGNORE INTO room (id, name) VALUES (1, ?)').run(roomName);
     this.migrateRoomSystem();
@@ -928,17 +1000,17 @@ export class RoomStore {
     `);
   }
   saveDiceRoll(entry: DiceRollEntry): void {
-    const insert = this.db.prepare(`INSERT INTO dice_rolls
+    const insert = this.db.prepare(`INSERT OR IGNORE INTO dice_rolls
       (id, author_id, author_name, actor_id, actor_name, created_at, kind, system_id, system_version,
        dice_json, kept_dice_json, discarded_die,
        characteristic_name, character_id, character_owner_id, characteristic_bonus, situational_modifier, disadvantage, sides, total, category, critical, reroll_of,
        ability_id, ability_sheet_id, ability_character_name, ability_name, ability_asset_id, ability_summary, ability_description, ability_font_family,
-       reference_json)
+       reference_json, roll_data_json, request_id, attack_data_json, reaction_data_json, reaction_attack_id)
       VALUES (@id, @authorId, @authorName, @actorId, @actorName, @createdAt, @kind, @systemId, @systemVersion,
        @dice, @keptDice, @discardedDie,
        @characteristicName, @characterId, @characterOwnerId, @characteristicBonus, @situationalModifier, @disadvantage, @sides, @total, @category, @critical, @rerollOf,
        @abilityId, @abilitySheetId, @abilityCharacterName, @abilityName, @abilityAssetId, @abilitySummary, @abilityDescription, @abilityFontFamily,
-       @reference)`);
+       @reference, @bleachRoll, @requestId, @bleachAttack, @bleachReaction, @reactionAttackId)`);
     this.db.transaction(() => {
       insert.run({
         id: entry.id, authorId: entry.authorId, authorName: entry.authorName, actorId: entry.actorId, actorName: entry.actorName,
@@ -951,36 +1023,47 @@ export class RoomStore {
         abilityName: entry.abilityName, abilityAssetId: entry.abilityAssetId, abilitySummary: entry.abilitySummary,
         abilityDescription: entry.abilityDescription, abilityFontFamily: entry.abilityFontFamily,
         reference: entry.reference ? JSON.stringify(entry.reference) : null,
+        bleachRoll: entry.bleachRoll ? JSON.stringify(entry.bleachRoll) : null,
+        requestId: entry.requestId ?? null,
+        bleachAttack: entry.bleachAttack ? JSON.stringify(entry.bleachAttack) : null,
+        bleachReaction: entry.bleachReaction ? JSON.stringify(entry.bleachReaction) : null,
+        reactionAttackId: entry.bleachReaction?.attackId ?? null,
       });
-      this.db.exec('DELETE FROM dice_rolls WHERE id NOT IN (SELECT id FROM dice_rolls ORDER BY created_at DESC, rowid DESC LIMIT 10)');
+      // Reactions must outlive the recent-history window so they can still be
+      // read and cancelled; attacks referenced by reactions are kept too.
+      this.db.exec(`DELETE FROM dice_rolls
+        WHERE id NOT IN (SELECT id FROM dice_rolls ORDER BY created_at DESC, rowid DESC LIMIT 10)
+          AND id NOT IN (SELECT reaction_attack_id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL)
+          AND id NOT IN (SELECT id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL)`);
     })();
   }
   getDiceRolls(): DiceRollEntry[] {
-    const rows = this.db.prepare('SELECT * FROM dice_rolls ORDER BY created_at DESC, rowid DESC LIMIT 10').all() as Array<Record<string, unknown>>;
-    return rows.map((row) => ({
-      id: String(row.id), authorId: String(row.author_id), authorName: String(row.author_name), actorId: String(row.actor_id), actorName: String(row.actor_name),
-      createdAt: String(row.created_at), kind: row.kind as DiceRollEntry['kind'],
-      systemId: row.system_id === null || row.system_id === undefined ? null : String(row.system_id),
-      systemVersion: row.system_version === null || row.system_version === undefined ? null : String(row.system_version),
-      dice: JSON.parse(String(row.dice_json)) as number[],
-      keptDice: JSON.parse(String(row.kept_dice_json)) as number[], discardedDie: row.discarded_die === null ? null : Number(row.discarded_die),
-      characteristicName: row.characteristic_name === null ? null : String(row.characteristic_name),
-      characterId: row.character_id === null ? null : String(row.character_id), characterOwnerId: row.character_owner_id === null ? null : String(row.character_owner_id),
-      characteristicBonus: row.characteristic_bonus === null ? null : Number(row.characteristic_bonus),
-      situationalModifier: Number(row.situational_modifier) as -1 | 0 | 1, disadvantage: Number(row.disadvantage) === 1,
-      sides: row.sides === null ? null : Number(row.sides), total: Number(row.total),
-      category: row.category as DiceRollEntry['category'], critical: row.critical as DiceRollEntry['critical'],
-      rerollOf: row.reroll_of === null ? null : String(row.reroll_of),
-      abilityId: row.ability_id === null || row.ability_id === undefined ? null : String(row.ability_id),
-      abilitySheetId: row.ability_sheet_id === null || row.ability_sheet_id === undefined ? null : String(row.ability_sheet_id),
-      abilityCharacterName: row.ability_character_name === null || row.ability_character_name === undefined ? null : String(row.ability_character_name),
-      abilityName: row.ability_name === null || row.ability_name === undefined ? null : String(row.ability_name),
-      abilityAssetId: row.ability_asset_id === null || row.ability_asset_id === undefined ? null : String(row.ability_asset_id),
-      abilitySummary: row.ability_summary === null || row.ability_summary === undefined ? null : String(row.ability_summary),
-      abilityDescription: row.ability_description === null || row.ability_description === undefined ? null : String(row.ability_description),
-      abilityFontFamily: row.ability_font_family === null || row.ability_font_family === undefined ? null : safeFont(row.ability_font_family),
-      reference: parseSheetReference(row.reference_json),
-    }));
+    const rows = this.db.prepare(`
+      WITH recent AS (
+        SELECT id FROM dice_rolls ORDER BY created_at DESC, rowid DESC LIMIT 10
+      ), related AS (
+        SELECT id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL
+        UNION
+        SELECT reaction_attack_id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL
+      ), keep AS (
+        SELECT id FROM recent UNION SELECT id FROM related
+      )
+      SELECT * FROM dice_rolls WHERE id IN (SELECT id FROM keep)
+      ORDER BY created_at DESC, rowid DESC`).all() as Array<Record<string, unknown>>;
+    return rows.map((row) => toDiceRollEntry(row));
+  }
+  getDiceRoll(id: string): DiceRollEntry | undefined {
+    const row = this.db.prepare('SELECT * FROM dice_rolls WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row ? toDiceRollEntry(row) : undefined;
+  }
+  findDiceRollByRequestId(requestId: string): DiceRollEntry | undefined {
+    const row = this.db.prepare('SELECT * FROM dice_rolls WHERE request_id = ?').get(requestId) as Record<string, unknown> | undefined;
+    return row ? toDiceRollEntry(row) : undefined;
+  }
+  updateDiceRollReaction(id: string, reaction: BleachReactionSnapshot): boolean {
+    const result = this.db.prepare('UPDATE dice_rolls SET reaction_data_json = ? WHERE id = ?')
+      .run(JSON.stringify(reaction), id);
+    return result.changes > 0;
   }
 
   /**
@@ -1480,6 +1563,12 @@ export class RoomStore {
     return (this.db.prepare(`${this.boardTokenQuery()}
       JOIN board_layers AS layer ON layer.id = token.layer_id
       WHERE layer.scene = ? ORDER BY token.order_index ASC`).all(scene) as BoardTokenJoinedRow[]).map(toBoardToken);
+  }
+  /** Every placement of one sheet across both scenes, used to resolve a reaction token. */
+  getBoardTokensForSheet(sheetId: string): BoardToken[] {
+    return (this.db.prepare(`${this.boardTokenQuery()}
+      WHERE COALESCE(token.sheet_id, source.sheet_id) = ?
+      ORDER BY token.order_index ASC`).all(sheetId) as BoardTokenJoinedRow[]).map(toBoardToken);
   }
   getVisibleBoardTokens(scene: BoardScene = 'board'): BoardToken[] {
     return (this.db.prepare(`${this.boardTokenQuery()}
