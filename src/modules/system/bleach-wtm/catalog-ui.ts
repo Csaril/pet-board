@@ -3,10 +3,12 @@ import type { SystemClientServices } from '../../client-contract.js';
 import { makeSheetPortrait } from '../../../client/sheet-dom.js';
 import {
   BLEACH_CATALOG_SCOPE_LABELS,
+  BLEACH_CATALOG_SECTION_DEFINITIONS,
   BLEACH_CATALOG_TAB_LABELS,
   BLEACH_CATALOG_TIER_LABELS,
   bleachCatalogSectionsFor,
   type BleachCatalog,
+  type BleachCatalogCategory,
   type BleachCatalogEntry,
   type BleachCatalogScope,
   type BleachCatalogSectionId,
@@ -19,6 +21,7 @@ type CatalogOpenKind = 'sheet' | 'list';
 interface EntryForm {
   id?: string;
   section: BleachCatalogSectionId;
+  categoryId?: string;
   tier: BleachCatalogTier | null;
   name: string;
   description: string;
@@ -27,6 +30,11 @@ interface EntryForm {
 
 interface PendingDelete {
   id: string;
+  name: string;
+}
+
+interface CategoryForm {
+  id?: string;
   name: string;
 }
 
@@ -122,6 +130,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
   let openSheetId: string | undefined;
   let scope: BleachCatalogScope = 'player';
   let activeTab: BleachCatalogTab = 'personal';
+  let selectedCategoryId: string | undefined;
+  let categoryForm: CategoryForm | undefined;
   let form: EntryForm | undefined;
   let pendingDelete: PendingDelete | undefined;
   let notice = '';
@@ -144,8 +154,13 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     return catalog()?.entries ?? [];
   }
 
-  function scopeEntries(): BleachCatalogEntry[] {
-    return entries().filter((entry) => entry.scope === scope);
+  function inheritedSectionId(category: BleachCatalogCategory | undefined, data: BleachCatalog): BleachCatalogSectionId | undefined {
+    let current = category;
+    while (current) {
+      if (current.sectionId) return current.sectionId;
+      current = data.categories.find((candidate) => candidate.id === current?.parentId);
+    }
+    return undefined;
   }
 
   function canAdd(entry: BleachCatalogEntry): boolean {
@@ -193,6 +208,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     openKind = nextKind;
     openSheetId = nextKind === 'sheet' ? sheet?.id : undefined;
     form = undefined;
+    categoryForm = undefined;
+    selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
     if (isGm() && nextKind === 'sheet' && sheet?.kind === 'token') {
@@ -213,6 +230,10 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     openKind = undefined;
     openSheetId = undefined;
     form = undefined;
+    categoryForm = undefined;
+    selectedCategoryId = undefined;
+    categoryForm = undefined;
+    selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
     if (node) {
@@ -225,6 +246,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     scope = next;
     activeTab = tabsForScope(next)[0]!;
     form = undefined;
+    categoryForm = undefined;
+    selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
     render();
@@ -233,6 +256,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
   function setTab(next: BleachCatalogTab): void {
     activeTab = next;
     form = undefined;
+    categoryForm = undefined;
+    selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
     render();
@@ -265,6 +290,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
         form = {
           id: entry.id,
           section: entry.section,
+          categoryId: entry.categoryId ?? undefined,
           tier: entry.tier,
           name: entry.name,
           description: entry.description,
@@ -392,6 +418,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       const tier = sectionDef?.personal && rawTier ? Number.parseInt(rawTier, 10) as BleachCatalogTier : null;
       const item = {
         section,
+        categoryId: current.categoryId ?? null,
         tier,
         imageAssetId: current.imageAssetId,
         name: readField(box, 'name').trim(),
@@ -430,50 +457,6 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     );
     syncSection();
     return box;
-  }
-
-  function renderSection(sectionId: BleachCatalogSectionId, list: BleachCatalogEntry[]): HTMLElement {
-    const sectionDef = bleachCatalogSectionsFor(scope, activeTab).find((entry) => entry.id === sectionId);
-    const wrap = el('section', 'bleach-catalog-section');
-    const head = el('div', 'bleach-catalog-section-head');
-    head.append(el('h3', '', sectionDef?.label ?? sectionId));
-    if (isGm()) {
-      const add = actionButton('＋ Запись');
-      add.addEventListener('click', () => {
-        const personal = sectionDef?.personal === true;
-        form = {
-          section: sectionId,
-          tier: personal ? 1 : null,
-          name: '',
-          description: '',
-          imageAssetId: null,
-        };
-        pendingDelete = undefined;
-        render();
-      });
-      head.append(add);
-    }
-    wrap.append(head);
-
-    if (!list.length) {
-      wrap.append(el('p', 'panel-note', 'В этом разделе пока нет записей.'));
-      return wrap;
-    }
-
-    if (sectionDef?.personal) {
-      const tiers: Array<BleachCatalogTier | null> = [1, 2, 3, 4, 5, null];
-      for (const tier of tiers) {
-        const tierEntries = list.filter((entry) => entry.tier === tier);
-        if (!tierEntries.length) continue;
-        const group = el('div', 'bleach-catalog-tier-group');
-        group.append(el('h4', '', tier === null ? 'Без Tier' : BLEACH_CATALOG_TIER_LABELS[tier]));
-        for (const entry of tierEntries) group.append(renderEntry(entry));
-        wrap.append(group);
-      }
-    } else {
-      for (const entry of list) wrap.append(renderEntry(entry));
-    }
-    return wrap;
   }
 
   function render(): void {
@@ -522,41 +505,185 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       return;
     }
 
-    const scopeBar = el('div', 'bleach-catalog-scope-bar');
+    const layout = el('div', 'bleach-catalog-layout');
+    const nav = el('nav', 'bleach-catalog-nav');
+    nav.setAttribute('aria-label', 'Разделы каталога Bleach-WTM');
+
     if (isGm()) {
       for (const option of ['player', 'npc'] as const) {
-        const button = actionButton(BLEACH_CATALOG_SCOPE_LABELS[option], option === scope ? 'is-active' : 'secondary');
+        const button = actionButton(BLEACH_CATALOG_SCOPE_LABELS[option], option === scope ? 'bleach-catalog-nav-item active' : 'bleach-catalog-nav-item');
         button.addEventListener('click', () => setScope(option));
-        scopeBar.append(button);
+        nav.append(button);
       }
     } else {
-      scopeBar.append(el('span', 'bleach-catalog-scope-label', 'Способности игроков'));
+      nav.append(el('span', 'bleach-catalog-scope-label', 'Способности игроков'));
     }
-    contentHost.append(scopeBar);
 
-    const tabBar = el('div', 'bleach-catalog-tab-bar');
     for (const tab of tabsForScope(scope)) {
-      const button = actionButton(BLEACH_CATALOG_TAB_LABELS[tab], tab === activeTab ? 'is-active' : 'secondary');
+      const button = actionButton(BLEACH_CATALOG_TAB_LABELS[tab], tab === activeTab ? 'bleach-catalog-nav-item active' : 'bleach-catalog-nav-item');
       button.addEventListener('click', () => setTab(tab));
-      tabBar.append(button);
+      nav.append(button);
     }
-    contentHost.append(tabBar);
+    layout.append(nav);
 
-    if (form) contentHost.append(renderForm());
+    const view = el('div', 'bleach-catalog-hierarchy');
+    const branchId: Record<BleachCatalogTab, string> = {
+      personal: 'bleach-cat-personal',
+      general: 'bleach-cat-general',
+      races: 'bleach-cat-races',
+      npc_general: 'bleach-cat-npc-general',
+    };
+    if (!selectedCategoryId) selectedCategoryId = branchId[activeTab];
 
-    const sections = bleachCatalogSectionsFor(scope, activeTab);
-    const current = scopeEntries();
-    let lastGroup: string | null = null;
-    for (const section of sections) {
-      if (section.group && section.group !== lastGroup) {
-        contentHost.append(el('h3', 'bleach-catalog-group-title', 'Кидо'));
+    let selected = data.categories.find((category) => category.id === selectedCategoryId);
+    if (!selected) {
+      selectedCategoryId = branchId[activeTab];
+      selected = data.categories.find((category) => category.id === selectedCategoryId);
+    }
+
+    if (categoryForm) {
+      const box = el('section', 'bleach-catalog-form');
+      box.append(el('h3', '', categoryForm.id ? 'Переименовать категорию' : 'Новая подкатегория'));
+      const nameInput = textField('categoryName', categoryForm.name, 120);
+      const actions = el('div', 'bleach-catalog-form-actions');
+      const save = actionButton(categoryForm.id ? 'Сохранить' : 'Создать');
+      save.addEventListener('click', () => {
+        const name = readField(box, 'categoryName').trim();
+        if (!name) {
+          notice = 'Введите название категории.';
+          render();
+          return;
+        }
+        const type = categoryForm?.id ? 'catalog:category:rename' : 'catalog:category:create';
+        const payload = categoryForm?.id
+          ? { id: categoryForm.id, name }
+          : { scope, parentId: selectedCategoryId, name };
+        categoryForm = undefined;
+        void run(type, payload, 'Категория сохранена.');
+      });
+      const cancel = actionButton('Отмена', 'secondary');
+      cancel.addEventListener('click', () => {
+        categoryForm = undefined;
+        render();
+      });
+      actions.append(save, cancel);
+      box.append(field('Название', nameInput), actions);
+      view.append(box);
+    }
+
+    if (form) view.append(renderForm());
+
+    if (selected) {
+      const toolbar = el('div', 'bleach-catalog-section-head');
+      const parent = data.categories.find((category) => category.id === selected?.parentId);
+      if (parent) {
+        const back = actionButton('← Назад');
+        back.addEventListener('click', () => {
+          selectedCategoryId = parent.id;
+          form = undefined;
+          categoryForm = undefined;
+          render();
+        });
+        toolbar.append(back);
       }
-      lastGroup = section.group;
-      const list = current
-        .filter((entry) => entry.section === section.id)
-        .sort((left, right) => left.orderIndex - right.orderIndex || left.id.localeCompare(right.id));
-      contentHost.append(renderSection(section.id, list));
+      toolbar.append(el('h3', '', selected.name));
+      if (isGm()) {
+        const createCategory = actionButton('＋ Подкатегория');
+        createCategory.addEventListener('click', () => {
+          categoryForm = { name: '' };
+          form = undefined;
+          render();
+        });
+        toolbar.append(createCategory);
+        if (parent) {
+          const renameCategory = actionButton('Переименовать', 'secondary');
+          renameCategory.addEventListener('click', () => {
+            categoryForm = { id: selected?.id, name: selected?.name ?? '' };
+            form = undefined;
+            render();
+          });
+          toolbar.append(renameCategory);
+          if (!selected?.sectionId) {
+            const deleteCategory = actionButton('Удалить', 'secondary danger-text');
+            deleteCategory.addEventListener('click', () => {
+              void run('catalog:category:delete', { id: selected?.id }, 'Категория удалена.');
+              if (parent) selectedCategoryId = parent.id;
+            });
+            toolbar.append(deleteCategory);
+          }
+        }
+      }
+      view.append(toolbar);
+
+      const children = data.categories
+        .filter((category) => category.parentId === selected?.id)
+        .sort((left, right) => left.orderIndex - right.orderIndex || left.name.localeCompare(right.name));
+
+      if (children.length) {
+        const list = el('div', 'bleach-catalog-group-list');
+        for (const child of children) {
+          const card = el('div', 'bleach-catalog-group-card');
+          const open = actionButton(child.name, 'bleach-catalog-group-open');
+          open.addEventListener('click', () => {
+            selectedCategoryId = child.id;
+            form = undefined;
+            categoryForm = undefined;
+            render();
+          });
+          const count = entries().filter((entry) =>
+            entry.categoryId === child.id ||
+            (!entry.categoryId && entry.section === child.sectionId),
+          ).length;
+          card.append(open, el('span', 'bleach-catalog-group-meta', `${count} записей`));
+          list.append(card);
+        }
+        view.append(list);
+      }
+
+      const isLeaf = children.length === 0;
+      if (isLeaf) {
+        if (isGm()) {
+          const add = actionButton('＋ Запись');
+          add.addEventListener('click', () => {
+            const section = inheritedSectionId(selected, data);
+            if (!section) {
+              notice = 'Выберите встроенный раздел каталога для записи.';
+              render();
+              return;
+            }
+            const personal = BLEACH_CATALOG_SECTION_DEFINITIONS.find((definition) => definition.id === section)?.personal === true;
+            form = { section, categoryId: selected?.id, tier: personal ? 1 : null, name: '', description: '', imageAssetId: null };
+            render();
+          });
+          view.append(add);
+        }
+
+        const list = entries()
+          .filter((entry) => entry.categoryId === selected?.id ||
+            (!entry.categoryId && entry.section === selected?.sectionId))
+          .sort((left, right) => left.orderIndex - right.orderIndex || left.id.localeCompare(right.id));
+        if (selected?.sectionId && selected.sectionId === 'personal_ichigo') {
+          // Personal entries keep tier grouping inside the selected character.
+        }
+        if (!list.length) {
+          view.append(el('p', 'panel-note', 'В этом разделе пока нет записей.'));
+        } else if (selected?.sectionId && bleachCatalogSectionsFor(scope, activeTab).find((section) => section.id === selected.sectionId)?.personal) {
+          for (const tier of [1, 2, 3, 4, 5, null] as const) {
+            const tierEntries = list.filter((entry) => entry.tier === tier);
+            if (!tierEntries.length) continue;
+            const group = el('div', 'bleach-catalog-tier-group');
+            group.append(el('h4', '', tier === null ? 'Без Tier' : BLEACH_CATALOG_TIER_LABELS[tier]));
+            for (const entry of tierEntries) group.append(renderEntry(entry));
+            view.append(group);
+          }
+        } else {
+          for (const entry of list) view.append(renderEntry(entry));
+        }
+      }
     }
+
+    layout.append(view);
+    contentHost.append(layout);
     noticeHost.classList.toggle('is-error', Boolean(notice && !notice.endsWith('.')));
   }
 

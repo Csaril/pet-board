@@ -47,6 +47,23 @@ type Tab = (typeof TABS)[number];
 
 const PRESET_STEPS = [1, 5, 10] as const;
 
+/**
+ * Visual-only emphasis for the skills that matter most in the Bleach-WTM
+ * combat loop. Keys are stable schema keys, never display labels.
+ */
+const BLEACH_WTM_HIGHLIGHTED_SKILL_KEYS = new Set<string>([
+  'melee',
+  'ranged',
+  'hoho',
+  'block',
+  'streetwise',
+  'worldLore',
+  'medicine',
+  'reiatsuControl',
+  'kidoLore',
+  'sensing',
+]);
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -1490,7 +1507,8 @@ export function createClientModule(): SystemClientModule {
         const list = el('div', 'bleach-wtm-stat-rows');
         for (const item of itemsByCategory[category]) {
           const isSelected = selectedComponents.some((entry) => entry.kind === kind && entry.key === item.key);
-          const row = el('div', `bleach-wtm-stat-row${isSelected ? ' is-selected' : ''}`);
+          const isHighlightedSkill = kind === 'skill' && BLEACH_WTM_HIGHLIGHTED_SKILL_KEYS.has(item.key);
+          const row = el('div', `bleach-wtm-stat-row${isSelected ? ' is-selected' : ''}${isHighlightedSkill ? ' is-key-skill' : ''}`);
           const selectBtn = el('button', 'bleach-wtm-stat-select', item.label);
           selectBtn.type = 'button';
           selectBtn.setAttribute('aria-pressed', String(isSelected));
@@ -1553,7 +1571,7 @@ export function createClientModule(): SystemClientModule {
   function renderAbilitiesTab(data: BleachWtmV4SheetData, options: SystemSheetRenderOptions): HTMLElement {
     const wrap = el('div', 'bleach-wtm-abilities-tab');
     const toolbar = el('div', 'bleach-wtm-toolbar');
-    if (options.canEdit) {
+    if (options.editing && options.canEdit) {
       toolbar.append(catalogUi.button());
     }
     if (options.editing) {

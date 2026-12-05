@@ -82,6 +82,7 @@ export interface BleachCatalogEntry {
   scope: BleachCatalogScope;
   tab: BleachCatalogTab;
   section: BleachCatalogSectionId;
+  categoryId: string | null;
   tier: BleachCatalogTier | null;
   orderIndex: number;
   name: string;
@@ -91,8 +92,18 @@ export interface BleachCatalogEntry {
   mechanicId: string | null;
 }
 
+export interface BleachCatalogCategory {
+  id: string;
+  scope: BleachCatalogScope;
+  parentId: string | null;
+  name: string;
+  orderIndex: number;
+  sectionId: BleachCatalogSectionId | null;
+}
+
 export interface BleachCatalog {
   entries: BleachCatalogEntry[];
+  categories: BleachCatalogCategory[];
 }
 
 export type BleachCatalogAddEntry = { presetId: string };

@@ -4,8 +4,10 @@ import type { CharacterSheet } from '../src/shared/board.js';
 import {
   BLEACH_CATALOG_SECTION_DEFINITIONS,
   bleachCatalogSection,
+  isBleachCatalogScope,
   isBleachCatalogTier,
   type BleachCatalog,
+  type BleachCatalogCategory,
   type BleachCatalogEntry,
   type BleachCatalogScope,
   type BleachCatalogSectionId,
@@ -33,12 +35,22 @@ type Db = Database.Database;
 interface EntryRow {
   id: string;
   section: string;
+  category_id: string | null;
   tier: number | null;
   image_asset_id: string | null;
   name: string;
   description: string;
   order_index: number;
   created_at: string;
+}
+
+interface CategoryRow {
+  id: string;
+  scope: string;
+  parent_id: string | null;
+  section_id: string | null;
+  name: string;
+  order_index: number;
 }
 
 const SECTION_IDS = BLEACH_CATALOG_SECTION_DEFINITIONS.map((section) => section.id) as BleachCatalogSectionId[];
@@ -100,6 +112,19 @@ function tierForSection(value: unknown, sectionId: BleachCatalogSectionId): Blea
  */
 export function ensureBleachCatalogSchema(db: Db): void {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS bleach_catalog_categories (
+      id TEXT PRIMARY KEY,
+      scope TEXT NOT NULL CHECK (scope IN ('player', 'npc')),
+      parent_id TEXT REFERENCES bleach_catalog_categories(id) ON DELETE RESTRICT,
+      section_id TEXT,
+      name TEXT NOT NULL,
+      order_index INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS bleach_catalog_categories_parent
+      ON bleach_catalog_categories(scope, parent_id, order_index);
+
     CREATE TABLE IF NOT EXISTS bleach_catalog_entries (
       id TEXT PRIMARY KEY,
       section TEXT NOT NULL CHECK (section IN (${SECTION_SQL})),
@@ -121,6 +146,55 @@ export function ensureBleachCatalogSchema(db: Db): void {
       value TEXT NOT NULL
     );
   `);
+  const entryColumns = db.prepare('PRAGMA table_info(bleach_catalog_entries)').all() as Array<{ name: string }>;
+  if (!entryColumns.some((column) => column.name === 'category_id')) {
+    db.exec('ALTER TABLE bleach_catalog_entries ADD COLUMN category_id TEXT REFERENCES bleach_catalog_categories(id) ON DELETE SET NULL');
+  }
+}
+
+function ensureBleachCatalogCategories(db: Db): void {
+  const insert = db.prepare(`INSERT OR IGNORE INTO bleach_catalog_categories
+    (id, scope, parent_id, section_id, name, order_index) VALUES (?, ?, ?, ?, ?, ?)`);
+  const roots: Array<[string, BleachCatalogScope, string, number]> = [
+    ['bleach-cat-player', 'player', 'Игроки', 0],
+    ['bleach-cat-npc', 'npc', 'NPC', 1],
+  ];
+  for (const [id, scope, name, order] of roots) insert.run(id, scope, null, null, name, order);
+
+  const branches: Array<[string, BleachCatalogScope, string, string, string | null, number]> = [
+    ['bleach-cat-personal', 'player', 'bleach-cat-player', 'Личные способности', null, 0],
+    ['bleach-cat-general', 'player', 'bleach-cat-player', 'Общие способности', null, 1],
+    ['bleach-cat-races', 'npc', 'bleach-cat-npc', 'Расы', null, 0],
+    ['bleach-cat-npc-general', 'npc', 'bleach-cat-npc', 'Обобщённые', null, 1],
+  ];
+  for (const [id, scope, parentId, name, sectionId, order] of branches) insert.run(id, scope, parentId, sectionId, name, order);
+
+  const leaves: Array<[string, BleachCatalogSectionId, string, string, number]> = [
+    ['bleach-cat-personal-ichigo', 'personal_ichigo', 'bleach-cat-personal', 'Ичиго', 0],
+    ['bleach-cat-personal-rukia', 'personal_rukia', 'bleach-cat-personal', 'Рукия', 1],
+    ['bleach-cat-personal-inoue', 'personal_inoue', 'bleach-cat-personal', 'Иноуэ', 2],
+    ['bleach-cat-personal-chad', 'personal_chad', 'bleach-cat-personal', 'Чад', 3],
+    ['bleach-cat-personal-ishida', 'personal_ishida', 'bleach-cat-personal', 'Исида', 4],
+    ['bleach-cat-techniques', 'techniques', 'bleach-cat-general', 'Приёмы', 0],
+    ['bleach-cat-kido-hado', 'kido_hado', 'bleach-cat-kido', 'Хадо', 0],
+    ['bleach-cat-kido-bakudo', 'kido_bakudo', 'bleach-cat-kido', 'Бакудо', 1],
+    ['bleach-cat-kido-kaido', 'kido_kaido', 'bleach-cat-kido', 'Кайдо', 2],
+    ['bleach-cat-npc-hollow', 'npc_hollow', 'bleach-cat-races', 'Пустые', 0],
+    ['bleach-cat-npc-shinigami', 'npc_shinigami', 'bleach-cat-races', 'Шинигами', 1],
+    ['bleach-cat-npc-quincy', 'npc_quincy', 'bleach-cat-races', 'Квинси', 2],
+    ['bleach-cat-npc-general', 'npc_general', 'bleach-cat-npc-general', 'Обобщённые', 0],
+  ];
+
+  insert.run('bleach-cat-kido', 'player', 'bleach-cat-general', null, 'Кидо', 1);
+  for (const [id, sectionId, parentId, name, order] of leaves) {
+    const section = bleachCatalogSection(sectionId)!;
+    insert.run(id, section.scope, parentId, sectionId, name, order);
+  }
+
+  const updateCategory = db.prepare('UPDATE bleach_catalog_entries SET category_id = ? WHERE section = ?');
+  for (const category of db.prepare('SELECT id, section_id FROM bleach_catalog_categories WHERE section_id IS NOT NULL').all() as Array<{ id: string; section_id: string }>) {
+    updateCategory.run(category.id, category.section_id);
+  }
 }
 
 /**
@@ -129,18 +203,20 @@ export function ensureBleachCatalogSchema(db: Db): void {
  * never returns after a restart.
  */
 export function ensureBleachCatalogSeeded(db: Db): void {
+  ensureBleachCatalogCategories(db);
   const seeded = db.prepare('SELECT value FROM bleach_catalog_meta WHERE key = ?').get('seed_version') as { value: string } | undefined;
   if (seeded) return;
   db.transaction(() => {
     const insert = db.prepare(`INSERT OR IGNORE INTO bleach_catalog_entries
-      (id, section, tier, image_asset_id, name, description, order_index)
-      VALUES (?, ?, ?, NULL, ?, ?, ?)`);
+      (id, section, category_id, tier, image_asset_id, name, description, order_index)
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`);
     for (const section of BLEACH_CATALOG_SECTION_DEFINITIONS) {
       for (let index = 0; index < 2; index += 1) {
         const id = `bcat-${section.id}-${index + 1}`;
         const tier = section.personal ? (index === 0 ? 1 : 5) : null;
         const name = `Тестовая запись «${section.label}» ${index + 1}`;
-        insert.run(id, section.id, tier, name, SEED_DESCRIPTION, index);
+        const category = db.prepare('SELECT id FROM bleach_catalog_categories WHERE section_id = ?').get(section.id) as { id: string } | undefined;
+        insert.run(id, section.id, category?.id ?? null, tier, name, SEED_DESCRIPTION, index);
       }
     }
     db.prepare('INSERT OR REPLACE INTO bleach_catalog_meta (key, value) VALUES (?, ?)').run('seed_version', SEED_VERSION);
@@ -156,6 +232,7 @@ function toEntry(row: EntryRow): BleachCatalogEntry {
     scope: section.scope,
     tab: section.tab,
     section: section.id,
+    categoryId: row.category_id,
     tier: isBleachCatalogTier(row.tier) ? row.tier : null,
     orderIndex: row.order_index,
     name: row.name,
@@ -168,6 +245,18 @@ function toEntry(row: EntryRow): BleachCatalogEntry {
 function listEntries(db: Db): BleachCatalogEntry[] {
   return (db.prepare('SELECT * FROM bleach_catalog_entries ORDER BY order_index ASC, created_at ASC, id ASC')
     .all() as EntryRow[]).map(toEntry);
+}
+
+function listCategories(db: Db): BleachCatalogCategory[] {
+  return (db.prepare('SELECT * FROM bleach_catalog_categories ORDER BY scope ASC, order_index ASC, name ASC, id ASC').all() as CategoryRow[])
+    .map((row) => ({
+      id: row.id,
+      scope: row.scope as BleachCatalogScope,
+      parentId: row.parent_id,
+      name: row.name,
+      orderIndex: row.order_index,
+      sectionId: row.section_id as BleachCatalogSectionId | null,
+    }));
 }
 
 function entryOrder(entry: BleachCatalogEntry): number {
@@ -197,7 +286,8 @@ export function getBleachCatalogFor(store: RoomStore, identity: Identity): Bleac
   const entries = identity.role === 'gm'
     ? entriesForScope(all, 'player').concat(entriesForScope(all, 'npc'))
     : entriesForScope(all, 'player');
-  return { entries: entries.sort(compareEntries) };
+  const categories = listCategories(store.db).filter((category) => identity.role === 'gm' || category.scope === 'player');
+  return { entries: entries.sort(compareEntries), categories };
 }
 
 /** True when an asset belongs to a catalog entry the identity is allowed to see. */
@@ -229,6 +319,10 @@ function getEntry(db: Db, id: string): EntryRow | undefined {
   return db.prepare('SELECT * FROM bleach_catalog_entries WHERE id = ?').get(id) as EntryRow | undefined;
 }
 
+function getCategory(db: Db, id: string): CategoryRow | undefined {
+  return db.prepare('SELECT * FROM bleach_catalog_categories WHERE id = ?').get(id) as CategoryRow | undefined;
+}
+
 function nextOrder(db: Db, section: BleachCatalogSectionId): number {
   return (db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM bleach_catalog_entries WHERE section = ?')
     .get(section) as { next: number }).next;
@@ -236,6 +330,7 @@ function nextOrder(db: Db, section: BleachCatalogSectionId): number {
 
 interface EntryFields {
   section: BleachCatalogSectionId;
+  categoryId: string | null;
   tier: BleachCatalogTier | null;
   imageAssetId: string | null;
   name: string;
@@ -244,8 +339,12 @@ interface EntryFields {
 
 function entryFields(input: Record<string, unknown>, store: RoomStore, identity: Identity, fixedSection?: BleachCatalogSectionId): EntryFields {
   const section = fixedSection ?? sectionValue(input.section);
+  const categoryId = typeof input.categoryId === 'string' && input.categoryId
+    ? input.categoryId
+    : null;
   return {
     section,
+    categoryId,
     tier: tierForSection(input.tier ?? null, section),
     imageAssetId: assetIdValue(input.imageAssetId, store, identity, 'Изображение записи каталога'),
     name: text(input.name ?? '', 'Название записи каталога', BLEACH_WTM_LIMITS.abilityName, false),
@@ -256,6 +355,16 @@ function entryFields(input: Record<string, unknown>, store: RoomStore, identity:
 function rewriteOrders(db: Db, section: BleachCatalogSectionId, orderedIds: readonly string[]): void {
   const statement = db.prepare('UPDATE bleach_catalog_entries SET order_index = ?, updated_at = CURRENT_TIMESTAMP WHERE section = ? AND id = ?');
   orderedIds.forEach((id, index) => statement.run(index, section, id));
+}
+
+function inheritedCategorySection(db: Db, categoryId: string): BleachCatalogSectionId | null {
+  let category = getCategory(db, categoryId);
+  while (category) {
+    if (category.section_id) return bleachCatalogSection(category.section_id)?.id ?? null;
+    if (!category.parent_id) break;
+    category = getCategory(db, category.parent_id);
+  }
+  return null;
 }
 
 /**
@@ -301,16 +410,62 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
   const command = objectValue(raw, 'Команда каталога');
   const db = store.db;
   switch (command.type) {
+    case 'catalog:category:create': {
+      assertKeys(command, ['scope', 'parentId', 'name']);
+      const scope = isBleachCatalogScope(command.scope)
+        ? command.scope
+        : (() => { throw new BoardCommandError('Неизвестный раздел каталога Bleach-WTM.'); })();
+      const parentId = command.parentId === null ? null : text(command.parentId, 'Родительская категория', 64, false);
+      if (parentId) {
+        const parent = getCategory(db, parentId);
+        if (!parent || parent.scope !== scope) throw new BoardCommandError('Родительская категория не найдена.');
+      }
+      const name = text(command.name, 'Название категории', 120, false);
+      const id = randomUUID();
+      const order = (db.prepare(`SELECT COALESCE(MAX(order_index), -1) + 1 AS next
+        FROM bleach_catalog_categories WHERE scope = ? AND parent_id IS ?`)
+        .get(scope, parentId) as { next: number }).next;
+      db.prepare(`INSERT INTO bleach_catalog_categories
+        (id, scope, parent_id, section_id, name, order_index) VALUES (?, ?, ?, NULL, ?, ?)`)
+        .run(id, scope, parentId, name, order);
+      return { id };
+    }
+    case 'catalog:category:rename': {
+      assertKeys(command, ['id', 'name']);
+      const id = text(command.id, 'ID категории', 64, false);
+      if (!getCategory(db, id)) throw new BoardCommandError('Категория каталога не найдена.');
+      const name = text(command.name, 'Название категории', 120, false);
+      db.prepare('UPDATE bleach_catalog_categories SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, id);
+      return { ok: true };
+    }
+    case 'catalog:category:delete': {
+      assertKeys(command, ['id']);
+      const id = text(command.id, 'ID категории', 64, false);
+      const category = getCategory(db, id);
+      if (!category) throw new BoardCommandError('Категория каталога не найдена.');
+      if (category.section_id) throw new BoardCommandError('Встроенную категорию нельзя удалить.');
+      const childCount = (db.prepare('SELECT COUNT(*) AS count FROM bleach_catalog_categories WHERE parent_id = ?').get(id) as { count: number }).count;
+      const entryCount = (db.prepare('SELECT COUNT(*) AS count FROM bleach_catalog_entries WHERE category_id = ?').get(id) as { count: number }).count;
+      if (childCount || entryCount) throw new BoardCommandError('Сначала переместите записи и вложенные категории.');
+      db.prepare('DELETE FROM bleach_catalog_categories WHERE id = ?').run(id);
+      return { ok: true };
+    }
     case 'catalog:entry:create': {
       assertKeys(command, ['section', 'tier', 'item']);
       const section = sectionValue(command.section);
       const item = objectValue(command.item, 'Запись каталога');
       const fields = entryFields({ ...item, section, tier: command.tier ?? item.tier }, store, identity, section);
+      if (fields.categoryId) {
+        const category = getCategory(db, fields.categoryId);
+        if (!category || inheritedCategorySection(db, fields.categoryId) !== section) throw new BoardCommandError('Категория записи не соответствует разделу.');
+      } else {
+        fields.categoryId = (db.prepare('SELECT id FROM bleach_catalog_categories WHERE section_id = ?').get(section) as { id: string } | undefined)?.id ?? null;
+      }
       const id = randomUUID();
       db.prepare(`INSERT INTO bleach_catalog_entries
-        (id, section, tier, image_asset_id, name, description, order_index)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, fields.section, fields.tier, fields.imageAssetId, fields.name, fields.description, nextOrder(db, section));
+        (id, section, category_id, tier, image_asset_id, name, description, order_index)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, fields.section, fields.categoryId, fields.tier, fields.imageAssetId, fields.name, fields.description, nextOrder(db, section));
       return { id };
     }
     case 'catalog:entry:update': {
@@ -319,24 +474,33 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
       const current = getEntry(db, id);
       if (!current) throw new BoardCommandError('Запись каталога не найдена.');
       const changes = objectValue(command.changes, 'Изменения записи каталога');
-      const allowed = new Set(['section', 'tier', 'imageAssetId', 'name', 'description']);
+      const allowed = new Set(['section', 'categoryId', 'tier', 'imageAssetId', 'name', 'description']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения записи каталога содержат неизвестное поле.');
       }
       const section = owns(changes, 'section') ? sectionValue(changes.section) : current.section as BleachCatalogSectionId;
+      const sectionChanged = section !== current.section;
       const fields = entryFields({
         section,
+        categoryId: sectionChanged
+          ? null
+          : (owns(changes, 'categoryId') ? changes.categoryId : current.category_id),
         tier: owns(changes, 'tier') ? changes.tier : current.tier,
         imageAssetId: owns(changes, 'imageAssetId') ? changes.imageAssetId : current.image_asset_id,
         name: owns(changes, 'name') ? changes.name : current.name,
         description: owns(changes, 'description') ? changes.description : current.description,
       }, store, identity, section);
-      const sectionChanged = section !== current.section;
+      if (fields.categoryId) {
+        const category = getCategory(db, fields.categoryId);
+        if (!category || inheritedCategorySection(db, fields.categoryId) !== section) throw new BoardCommandError('Категория записи не соответствует разделу.');
+      } else {
+        fields.categoryId = (db.prepare('SELECT id FROM bleach_catalog_categories WHERE section_id = ?').get(section) as { id: string } | undefined)?.id ?? null;
+      }
       db.prepare(`UPDATE bleach_catalog_entries SET
-        section = ?, tier = ?, image_asset_id = ?, name = ?, description = ?,
+        section = ?, category_id = ?, tier = ?, image_asset_id = ?, name = ?, description = ?,
         order_index = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`)
-        .run(fields.section, fields.tier, fields.imageAssetId, fields.name, fields.description,
+        .run(fields.section, fields.categoryId, fields.tier, fields.imageAssetId, fields.name, fields.description,
           sectionChanged ? nextOrder(db, section) : current.order_index, id);
       if (sectionChanged) {
         const remaining = (db.prepare('SELECT id FROM bleach_catalog_entries WHERE section = ? AND id <> ? ORDER BY order_index ASC, created_at ASC, id ASC')
@@ -395,6 +559,7 @@ function resolveEntry(db: Db, presetId: string): BleachCatalogEntry {
       scope: definition.scope,
       tab: definition.scope === 'player' ? 'personal' : 'races',
       section: definition.section,
+      categoryId: null,
       tier: definition.tier,
       orderIndex: definition.orderIndex,
       name: definition.name,

@@ -117,6 +117,7 @@ export function bleachWtmMechanicCatalogEntries(): BleachCatalogEntry[] {
     scope: definition.scope,
     tab: definition.scope === 'player' ? 'personal' : 'races',
     section: definition.section,
+    categoryId: null,
     tier: definition.tier,
     orderIndex: definition.orderIndex,
     name: definition.name,
@@ -201,4 +202,3 @@ export function bleachWtmBlockDamageAbsorbed(
 export function bleachWtmOnEncounterStart(carriers: readonly MechanicCarrier[]): number {
   return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadRevancha) ? 0 : 0;
 }
-

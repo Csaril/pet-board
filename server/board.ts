@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { BoardFontFamily, BoardImage, BoardScene, CropRect, LayerAudience, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import type { BoardFontFamily, BoardImage, BoardScene, BoardShape, BoardShapeColor, BoardShapeType, CropRect, LayerAudience, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import { BOARD_SHAPE_COLORS, BOARD_SHAPE_STROKE_WIDTHS, BOARD_SHAPE_TYPES } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { BoardCommandError } from './errors.js';
-import type { Identity } from './store.js';
+import type { Identity, ShapePatch } from './store.js';
 import { RoomStore } from './store.js';
 import { objectValue, owns, text } from './validation.js';
 
@@ -29,6 +30,13 @@ function boolean(value: unknown, label: string): boolean {
 }
 function gmOnly(identity: Identity): void {
   if (identity.role !== 'gm') throw new BoardCommandError('Это действие доступно только ведущему.');
+}
+/** Shape drawing is a Bleach-WTM board tool; other systems never see or mutate shapes. */
+function bleachShapesOnly(store: RoomStore): void {
+  const system = store.roomSystem;
+  if (!system.fixed || system.id !== 'bleach-wtm') {
+    throw new BoardCommandError('Рисование на доске доступно только в комнате Bleach-WTM.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+  }
 }
 function audience(value: unknown): LayerAudience {
   if (value !== 'gm-only' && value !== 'all-players') throw new BoardCommandError('Недопустимая видимость слоя.');
@@ -86,6 +94,50 @@ function crop(value: unknown): CropRect | null {
   };
   if (result.x + result.width > 1.000001 || result.y + result.height > 1.000001) throw new BoardCommandError('Обрезка выходит за границы изображения.');
   return result;
+}
+
+const MIN_SHAPE_SIZE = 6;
+const MAX_SHAPE_SIZE = 100_000;
+const SHAPE_COORDINATE_LIMIT = 10_000_000;
+
+function shapeType(value: unknown): BoardShapeType {
+  if (!BOARD_SHAPE_TYPES.includes(value as BoardShapeType)) throw new BoardCommandError('Недопустимый тип фигуры.');
+  return value as BoardShapeType;
+}
+function shapeColor(value: unknown): BoardShapeColor {
+  if (!BOARD_SHAPE_COLORS.includes(value as BoardShapeColor)) throw new BoardCommandError('Недопустимый цвет фигуры.');
+  return value as BoardShapeColor;
+}
+function shapeStrokeWidth(value: unknown): number {
+  if (!BOARD_SHAPE_STROKE_WIDTHS.includes(value as (typeof BOARD_SHAPE_STROKE_WIDTHS)[number])) throw new BoardCommandError('Недопустимая толщина линии.');
+  return value as number;
+}
+function shapePoints(value: unknown): [number, number, number, number] {
+  if (!Array.isArray(value) || value.length !== 4) throw new BoardCommandError('Линия должна содержать две конечные точки.');
+  return [
+    number(value[0], 'points.x1', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT),
+    number(value[1], 'points.y1', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT),
+    number(value[2], 'points.x2', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT),
+    number(value[3], 'points.y2', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT),
+  ];
+}
+function lineBounds(points: [number, number, number, number]): Pick<BoardShape, 'x' | 'y' | 'width' | 'height'> {
+  return {
+    x: Math.min(points[0], points[2]),
+    y: Math.min(points[1], points[3]),
+    width: Math.abs(points[2] - points[0]),
+    height: Math.abs(points[3] - points[1]),
+  };
+}
+function lineLength(points: [number, number, number, number]): number {
+  return Math.hypot(points[2] - points[0], points[3] - points[1]);
+}
+function requireShapeSize(type: BoardShapeType, width: number, height: number, points: BoardShape['points']): void {
+  if (type === 'line') {
+    if (!points || lineLength(points) < MIN_SHAPE_SIZE) throw new BoardCommandError('Линия слишком короткая.');
+    return;
+  }
+  if (width < MIN_SHAPE_SIZE || height < MIN_SHAPE_SIZE) throw new BoardCommandError('Фигура слишком маленькая.');
 }
 
 export function executeBoardCommand(store: RoomStore, identity: Identity, raw: unknown): void {
@@ -252,6 +304,109 @@ export function executeBoardCommand(store: RoomStore, identity: Identity, raw: u
       if (layerInScene(store, object.layerId, scene)?.locked) throw new BoardCommandError('Слой заблокирован.');
       if (command.direction !== 'front' && command.direction !== 'back') throw new BoardCommandError('Недопустимое направление.');
       store.reorderObject(object.id, command.direction);
+      return;
+    }
+    case 'shape:create': {
+      gmOnly(identity);
+      bleachShapesOnly(store);
+      const scene = commandScene(store, identity, command);
+      const type = shapeType(command.shapeType);
+      const layerId = text(command.layerId, 'ID слоя', 64);
+      const layer = layerInScene(store, layerId, scene);
+      if (!layer) throw new BoardCommandError('Слой не найден.');
+      if (layer.locked) throw new BoardCommandError('Слой заблокирован.');
+      const color = shapeColor(command.color);
+      const strokeWidth = shapeStrokeWidth(command.strokeWidth);
+      let x: number;
+      let y: number;
+      let width: number;
+      let height: number;
+      let points: BoardShape['points'] = null;
+      if (type === 'line') {
+        points = shapePoints(command.points);
+        ({ x, y, width, height } = lineBounds(points));
+      } else {
+        x = number(command.x, 'x', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT);
+        y = number(command.y, 'y', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT);
+        width = number(command.width, 'width', MIN_SHAPE_SIZE, MAX_SHAPE_SIZE);
+        height = number(command.height, 'height', MIN_SHAPE_SIZE, MAX_SHAPE_SIZE);
+        if (type === 'square' || type === 'circle') {
+          const size = Math.max(width, height);
+          width = size;
+          height = size;
+        }
+      }
+      requireShapeSize(type, width, height, points);
+      store.createShape({
+        id: randomUUID(), type, layerId: layer.id, x, y, width, height, points,
+        color, strokeWidth, creatorId: identity.participantId, orderIndex: store.nextShapeOrder(layer.id),
+      });
+      return;
+    }
+    case 'shape:update': {
+      gmOnly(identity);
+      bleachShapesOnly(store);
+      const scene = commandScene(store, identity, command);
+      const id = text(command.id, 'ID фигуры', 64);
+      const shape = store.getShape(id);
+      if (!shape) throw new BoardCommandError('Фигура не найдена.');
+      const source = layerInScene(store, shape.layerId, scene);
+      if (!source || source.locked) throw new BoardCommandError('Слой заблокирован.');
+      const changes = objectValue(command.changes, 'Изменения фигуры');
+      const allowed = new Set(['x', 'y', 'width', 'height', 'points', 'layerId']);
+      if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
+        throw new BoardCommandError('Фигура содержит недопустимые поля.');
+      }
+      let x = owns(changes, 'x') ? number(changes.x, 'x', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT) : shape.x;
+      let y = owns(changes, 'y') ? number(changes.y, 'y', -SHAPE_COORDINATE_LIMIT, SHAPE_COORDINATE_LIMIT) : shape.y;
+      let width = owns(changes, 'width') ? number(changes.width, 'width', 0, MAX_SHAPE_SIZE) : shape.width;
+      let height = owns(changes, 'height') ? number(changes.height, 'height', 0, MAX_SHAPE_SIZE) : shape.height;
+      let points = shape.points;
+      if (shape.type === 'line') {
+        if (owns(changes, 'points')) {
+          points = shapePoints(changes.points);
+        } else if (owns(changes, 'x') || owns(changes, 'y') || owns(changes, 'width') || owns(changes, 'height')) {
+          if (!shape.points) throw new BoardCommandError('У линии отсутствуют конечные точки.');
+          const scaleX = shape.width > 0 ? width / shape.width : 1;
+          const scaleY = shape.height > 0 ? height / shape.height : 1;
+          points = [
+            x + (shape.points[0] - shape.x) * scaleX,
+            y + (shape.points[1] - shape.y) * scaleY,
+            x + (shape.points[2] - shape.x) * scaleX,
+            y + (shape.points[3] - shape.y) * scaleY,
+          ];
+        }
+        if (!points) throw new BoardCommandError('У линии отсутствуют конечные точки.');
+        ({ x, y, width, height } = lineBounds(points));
+      } else {
+        if (owns(changes, 'points')) throw new BoardCommandError('Конечные точки доступны только для линии.');
+        if (shape.type === 'square' || shape.type === 'circle') {
+          const size = Math.max(width, height);
+          width = size;
+          height = size;
+        }
+      }
+      requireShapeSize(shape.type, width, height, points);
+      const patch: ShapePatch = {
+        x, y, width, height, points: shape.type === 'line' ? points : null,
+      };
+      if (owns(changes, 'layerId')) {
+        const target = layerInScene(store, text(changes.layerId, 'ID слоя', 64), scene);
+        if (!target) throw new BoardCommandError('Целевой слой не найден.');
+        if (target.locked) throw new BoardCommandError('Целевой слой заблокирован.');
+        patch.layerId = target.id;
+      }
+      store.updateShape(id, patch);
+      return;
+    }
+    case 'shape:delete': {
+      gmOnly(identity);
+      bleachShapesOnly(store);
+      const scene = commandScene(store, identity, command);
+      const shape = store.getShape(text(command.id, 'ID фигуры', 64));
+      if (!shape) throw new BoardCommandError('Фигура не найдена.');
+      if (layerInScene(store, shape.layerId, scene)?.locked) throw new BoardCommandError('Слой заблокирован.');
+      store.deleteShape(shape.id);
       return;
     }
     case 'note-marker:create': {

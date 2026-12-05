@@ -381,6 +381,28 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .floating-dice-panel { position: fixed; z-index: 10; display: flex; flex-direction: column; width: min(350px, calc(100vw - 24px)); max-height: min(78vh, 700px); overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--surface) 98%, transparent); box-shadow: 0 10px 35px var(--shadow-panel); }
 .dice-tools-panel { left: 16px; bottom: 16px; overflow-y: auto; }
 .dice-history-panel { right: 16px; bottom: 16px; }
+.drawing-panel { left: 16px; top: 76px; width: min(264px, calc(100vw - 24px)); max-height: none; }
+.drawing-section { display: grid; gap: 6px; padding: 9px 13px; border-bottom: 1px solid var(--border-subtle); }
+.drawing-label { color: var(--text-label); font-size: 10px; font-weight: 600; }
+.drawing-tools { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.drawing-tool { height: 30px; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-primary); font-size: 15px; line-height: 1; }
+.drawing-tool:hover { border-color: var(--accent-border); background: var(--hover-bg); }
+.drawing-tool.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.drawing-swatches { display: flex; gap: 7px; }
+.drawing-swatch { width: 26px; height: 26px; margin: 0; padding: 0; border: 2px solid var(--surface); border-radius: 50%; box-shadow: 0 0 0 1px var(--border-strong); }
+.drawing-swatch[data-shape-color="red"] { background: #e53935; }
+.drawing-swatch[data-shape-color="blue"] { background: #1e88e5; }
+.drawing-swatch[data-shape-color="yellow"] { background: #fdd835; }
+.drawing-swatch[data-shape-color="green"] { background: #43a047; }
+.drawing-swatch[data-shape-color="white"] { background: #ffffff; }
+.drawing-swatch[data-shape-color="black"] { background: #000000; }
+.drawing-swatch.active { box-shadow: 0 0 0 2px var(--accent), 0 0 0 3px var(--surface); }
+.drawing-widths { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.drawing-width { height: 28px; margin: 0; padding: 0 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-primary); font-size: 10px; font-weight: 600; }
+.drawing-width:hover { border-color: var(--accent-border); background: var(--hover-bg); }
+.drawing-width.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.drawing-hint { margin: 0; padding: 8px 13px; border-bottom: 1px solid var(--border-subtle); }
+.drawing-panel > .panel-note:last-child { margin: 0; padding: 8px 13px 11px; }
 .dice-panel-heading { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; padding: 10px 10px 8px; border-bottom: 1px solid var(--border-subtle); }
 .dice-panel-heading[data-panel-drag-handle] { cursor: grab; user-select: none; touch-action: none; }
 .dice-panel-heading[data-panel-drag-handle]:active { cursor: grabbing; }
@@ -1262,6 +1284,22 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --shadow-panel: #172B3B1F;
   --shadow-float: #172B3B33;
   --shadow-control: #172B3B12;
+  /* Permanent emphasis for tactically important skills. Light theme uses a
+     warm amber palette, deliberately different from the blue roll selection. */
+  --bleach-skill-highlight-bg: #FBF2DC;
+  --bleach-skill-highlight-bg-hover: #F7E7C3;
+  --bleach-skill-highlight-border: #D8B25A;
+  --bleach-skill-highlight-text: #6B4A12;
+  --bleach-skill-highlight-marker: #C9972F;
+  --bleach-skill-highlight-bg-active: #EFD9A4;
+  --bleach-skill-highlight-bg-disabled: #F4ECD9;
+  --bleach-skill-highlight-border-disabled: #DFCFA6;
+  --bleach-skill-highlight-text-disabled: #7A6238;
+  /* Active roll selection keeps the main theme accent, so it always wins. */
+  --bleach-stat-selected-bg: var(--accent-soft);
+  --bleach-stat-selected-border: var(--accent);
+  --bleach-stat-selected-text: var(--accent-text);
+  --bleach-stat-selected-marker: var(--accent);
 }
 :root[data-theme="dark"].bleach-wtm-theme,
 :root[data-theme="dark"] .bleach-wtm-theme {
@@ -1316,6 +1354,20 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --shadow-panel: #00000080;
   --shadow-float: #00000099;
   --shadow-control: #00000055;
+  /* Dark theme uses a muted teal highlight, while roll selection stays orange. */
+  --bleach-skill-highlight-bg: #123337;
+  --bleach-skill-highlight-bg-hover: #174349;
+  --bleach-skill-highlight-border: #2FAEB4;
+  --bleach-skill-highlight-text: #8FE3E1;
+  --bleach-skill-highlight-marker: #37C6CB;
+  --bleach-skill-highlight-bg-active: #1D545B;
+  --bleach-skill-highlight-bg-disabled: #1C2F31;
+  --bleach-skill-highlight-border-disabled: #2F6669;
+  --bleach-skill-highlight-text-disabled: #7FB3B1;
+  --bleach-stat-selected-bg: var(--accent-soft);
+  --bleach-stat-selected-border: var(--accent);
+  --bleach-stat-selected-text: var(--accent-text);
+  --bleach-stat-selected-marker: var(--accent);
 }
 /* Panels keep the ice-blue surface; content cards stay white (dark: surface). */
 .bleach-wtm-theme .note-dialog,
@@ -1936,9 +1988,24 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
 }
 .bleach-wtm-stat-row:hover { background: var(--hover); }
 .bleach-wtm-stat-row.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: var(--bleach-stat-selected-border);
+  background: var(--bleach-stat-selected-bg);
+  box-shadow: inset 4px 0 0 var(--bleach-stat-selected-marker);
+}
+/* Tactically important skills have their own amber/teal palette. The
+   :not(.is-selected) guard makes the blue/orange roll selection completely
+   replace it, so the two states can never be confused. */
+.bleach-wtm-stat-row.is-key-skill:not(.is-selected) {
+  border-color: var(--bleach-skill-highlight-border);
+  background: var(--bleach-skill-highlight-bg);
+  box-shadow: inset 2px 0 0 var(--bleach-skill-highlight-marker);
+}
+.bleach-wtm-stat-row.is-key-skill:not(.is-selected) .bleach-wtm-stat-select {
+  color: var(--bleach-skill-highlight-text);
+  font-weight: 700;
+}
+.bleach-wtm-stat-row.is-key-skill:hover:not(.is-selected) {
+  background: var(--bleach-skill-highlight-bg-hover);
 }
 .bleach-wtm-stat-select {
   flex: 1 1 auto;
@@ -1956,7 +2023,10 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   overflow-wrap: anywhere;
 }
 .bleach-wtm-stat-select:hover { background: transparent; color: var(--accent-text); }
-.bleach-wtm-stat-row.is-selected .bleach-wtm-stat-select { color: var(--accent-text); font-weight: 700; }
+.bleach-wtm-stat-row.is-selected .bleach-wtm-stat-select {
+  color: var(--bleach-stat-selected-text);
+  font-weight: 700;
+}
 .bleach-wtm-stat-val {
   min-width: 24px;
   text-align: right;
@@ -2298,6 +2368,38 @@ button.bleach-reaction-action {
   padding: 0 5px;
   font-size: 10px;
   white-space: nowrap;
+}
+/* All three defensive reactions share one tactical accent so they read as a
+   group. Dodge was intentionally removed from the skill list, but the combat
+   reaction keeps the same highlight. Roll selection uses a different palette,
+   so these rules never mix with it. */
+button.bleach-reaction-action:is(.is-block, .is-dodge, .is-accept) {
+  border-color: var(--bleach-skill-highlight-border);
+  background: var(--bleach-skill-highlight-bg);
+  color: var(--bleach-skill-highlight-text);
+  font-weight: 700;
+  transition: background .12s ease, border-color .12s ease;
+}
+button.bleach-reaction-action:is(.is-block, .is-dodge, .is-accept):hover {
+  border-color: var(--bleach-skill-highlight-marker);
+  background: var(--bleach-skill-highlight-bg-hover);
+}
+button.bleach-reaction-action:is(.is-block, .is-dodge, .is-accept):active {
+  border-color: var(--bleach-skill-highlight-text);
+  background: var(--bleach-skill-highlight-bg-active);
+  box-shadow: inset 0 1px 2px var(--shadow-control);
+}
+button.bleach-reaction-action:is(.is-block, .is-dodge, .is-accept):disabled {
+  border-color: var(--bleach-skill-highlight-border-disabled);
+  background: var(--bleach-skill-highlight-bg-disabled);
+  color: var(--bleach-skill-highlight-text-disabled);
+  cursor: default;
+}
+/* Restore the pre-existing dodge result card styling; block and accept cards
+   stay neutral, exactly as they were before the previous task. */
+.bleach-reaction-card.is-dodge {
+  border-color: var(--bleach-skill-highlight-border);
+  background: var(--bleach-skill-highlight-bg);
 }
 .bleach-reaction-list {
   display: grid;
@@ -2915,10 +3017,79 @@ button.bleach-reaction-form-submit {
 .bleach-catalog-notice { min-height: 16px; padding: 0 18px 12px; color: var(--text-secondary); font-size: 11px; }
 .bleach-catalog-notice.is-error { color: var(--danger-text); }
 
+.bleach-catalog-layout {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  min-height: 420px;
+}
+.bleach-catalog-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  border-right: 1px solid var(--border-subtle);
+}
+.bleach-catalog-nav-item {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--text-body);
+  text-align: left;
+}
+.bleach-catalog-nav-item.active {
+  border: 0;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.bleach-catalog-hierarchy {
+  min-width: 0;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+}
+.bleach-catalog-group-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.bleach-catalog-group-card {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+}
+.bleach-catalog-group-open {
+  width: 100%;
+  height: 34px;
+  margin: 0;
+  justify-content: flex-start;
+  font-weight: 700;
+}
+.bleach-catalog-group-meta {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
 .bleach-reaction-revancha { color: #8f4318; font-weight: 600; }
 .bleach-reaction-hierro { color: var(--text-secondary); }
 
 @media (max-width: 700px) {
   .bleach-catalog-dialog { width: calc(100vw - 16px); max-height: 94vh; }
   .bleach-catalog-form { grid-template-columns: 1fr; }
-}
+  .bleach-catalog-layout { grid-template-columns: 1fr; }
+  .bleach-catalog-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .bleach-catalog-nav-item { width: auto; flex: 0 0 auto; height: 32px; white-space: nowrap; }
+  .bleach-catalog-group-list { grid-template-columns: 1fr; }
+} 

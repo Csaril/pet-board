@@ -132,6 +132,40 @@ export interface NoteMarker {
   assetHeight?: number;
 }
 
+/** Fixed geometry tools available to the GM drawing mode. */
+export const BOARD_SHAPE_TYPES = ['line', 'square', 'rectangle', 'circle', 'ellipse', 'triangle'] as const;
+export type BoardShapeType = (typeof BOARD_SHAPE_TYPES)[number];
+
+/** Small fixed contour palette; shapes never use fills or free colour input. */
+export const BOARD_SHAPE_COLORS = ['red', 'blue', 'yellow', 'green', 'white', 'black'] as const;
+export type BoardShapeColor = (typeof BOARD_SHAPE_COLORS)[number];
+
+/** Stroke widths are world units, so zoom scales them with the board. */
+export const BOARD_SHAPE_STROKE_WIDTHS = [2, 4, 8] as const;
+export type BoardShapeStrokeWidth = (typeof BOARD_SHAPE_STROKE_WIDTHS)[number];
+
+/**
+ * A lightweight contour drawn on the board. Closed shapes use the bounding
+ * box `x/y/width/height`; a line additionally keeps absolute world endpoints.
+ * Shapes are ordinary room objects: they live on a layer, are serialized with
+ * the scene and use the same room permissions as every other board object.
+ */
+export interface BoardShape {
+  id: string;
+  type: BoardShapeType;
+  layerId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Absolute world endpoints `[x1, y1, x2, y2]` for lines, otherwise null. */
+  points: [number, number, number, number] | null;
+  color: BoardShapeColor;
+  strokeWidth: number;
+  creatorId: string;
+  orderIndex: number;
+}
+
 export interface RoomParticipant {
   participantId: string;
   name: string;
@@ -260,6 +294,7 @@ export interface BoardSnapshot {
   boardTokens: BoardToken[];
   stickers: BoardSticker[];
   noteMarkers: NoteMarker[];
+  shapes: BoardShape[];
   /** The GM receives the battle scene even while it is not active, for local preview. */
   battle?: BoardSceneSnapshot;
   /** GM-only token library. Never sent to players. */
@@ -291,6 +326,7 @@ export interface BoardSceneSnapshot {
   boardTokens: BoardToken[];
   stickers: BoardSticker[];
   noteMarkers: NoteMarker[];
+  shapes: BoardShape[];
 }
 
 export type InitiativeParticipantKind = 'player' | 'npc';

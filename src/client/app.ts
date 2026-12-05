@@ -1,5 +1,6 @@
 import Konva from 'konva';
-import type { BoardAsset, BoardAssetUsage, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardAssetUsage, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
+import { BOARD_SHAPE_COLORS, BOARD_SHAPE_STROKE_WIDTHS } from '../shared/board.js';
 import { cameraForBounds, isValidCamera, screenToWorld, zoomKeepingScreenPoint } from '../shared/camera.js';
 import { BOARD_FONT_OPTIONS, canvasFontFamily, cssFontFamily, isBoardFontFamily } from '../shared/fonts.js';
 import { clampRect, cropToDisplayRect, displayRectToCrop, lockTransformScales, transformedSize, type Rect } from '../shared/image-geometry.js';
@@ -63,6 +64,9 @@ const noteImageUploadStatus = select<HTMLUListElement>('#note-image-upload-statu
 const notePlacementHint = select<HTMLElement>('#note-place-hint');
 const diceToolsPanel = select<HTMLElement>('#dice-tools-panel');
 const diceHistoryPanel = select<HTMLElement>('#dice-history-panel');
+const drawingPanel = select<HTMLElement>('#drawing-panel');
+const drawingToggle = select<HTMLButtonElement>('#drawing-toggle');
+const shapeTools = select<HTMLElement>('#shape-tools');
 const initiativePanel = select<HTMLElement>('#initiative-panel');
 const initiativeToggle = select<HTMLButtonElement>('#initiative-toggle');
 const initiativeRound = select<HTMLElement>('#initiative-round');
@@ -119,6 +123,7 @@ const topbarTail = select<HTMLElement>('.topbar-tail');
 const topbarMoreToggle = select<HTMLButtonElement>('#topbar-more-toggle');
 const topbarMoreMenu = select<HTMLElement>('#topbar-more-menu');
 const topbarMoreStatic = select<HTMLElement>('#topbar-more-static');
+const bleachCatalogOpen = select<HTMLButtonElement>('#bleach-catalog-open');
 const themeControl = select<HTMLElement>('#topbar-theme-control');
 const themeLightButton = select<HTMLButtonElement>('#theme-light');
 const themeDarkButton = select<HTMLButtonElement>('#theme-dark');
@@ -171,6 +176,29 @@ interface RenderedObject {
 interface RenderedSticker { group: Konva.Group; background: Konva.Rect; text: Konva.Text }
 interface RenderedMarker { group: Konva.Group }
 interface RenderedToken { group: Konva.Group }
+interface RenderedShape { group: Konva.Group }
+interface ShapeGeometry {
+  x: number; y: number; width: number; height: number;
+  points: [number, number, number, number] | null;
+}
+interface ShapeDrawing {
+  tool: BoardShapeType;
+  layerId: string;
+  color: BoardShapeColor;
+  strokeWidth: number;
+  start: { x: number; y: number };
+  current: { x: number; y: number };
+  geometry: ShapeGeometry;
+  group: Konva.Group;
+  node: Konva.Shape;
+}
+
+const SHAPE_COLOR_VALUES: Record<BoardShapeColor, string> = {
+  red: '#e53935', blue: '#1e88e5', yellow: '#fdd835', green: '#43a047', white: '#ffffff', black: '#000000',
+};
+const SHAPE_LABELS: Record<BoardShapeType, string> = {
+  line: 'Линия', square: 'Квадрат', rectangle: 'Прямоугольник', circle: 'Круг', ellipse: 'Овал', triangle: 'Треугольник',
+};
 
 let identity: AppIdentity | undefined;
 let roomState: RoomMessage | undefined;
@@ -185,6 +213,7 @@ let transformer: Konva.Transformer | undefined;
 let cropTransformer: Konva.Transformer | undefined;
 let markerTransformer: Konva.Transformer | undefined;
 let tokenTransformer: Konva.Transformer | undefined;
+let shapeTransformer: Konva.Transformer | undefined;
 let markerResizeMode = false;
 let markerResizeOriginal: { id: string; width: number; height: number } | undefined;
 let resizeObserver: ResizeObserver | undefined;
@@ -192,6 +221,11 @@ let selectedObjectId: string | undefined;
 let selectedStickerId: string | undefined;
 let selectedMarkerId: string | undefined;
 let selectedTokenId: string | undefined;
+let selectedShapeId: string | undefined;
+let drawingTool: BoardShapeType | undefined;
+let drawingColor: BoardShapeColor = 'red';
+let drawingStrokeWidth: number = BOARD_SHAPE_STROKE_WIDTHS[1];
+let shapeDrawing: ShapeDrawing | undefined;
 let activeLayerId: string | undefined;
 let notePlacementId: string | undefined;
 let openNoteId: string | undefined;
@@ -251,6 +285,7 @@ const renderedObjects = new Map<string, RenderedObject>();
 const renderedStickers = new Map<string, RenderedSticker>();
 const renderedMarkers = new Map<string, RenderedMarker>();
 const renderedTokens = new Map<string, RenderedToken>();
+const renderedShapes = new Map<string, RenderedShape>();
 const pendingCommands = new Map<string, PendingCommand>();
 
 function showConnection(label: string, state: 'online' | 'reconnecting' | 'offline') {
@@ -303,6 +338,7 @@ function sceneView(): BoardSceneSnapshot | undefined {
     boardTokens: roomState.boardTokens,
     stickers: roomState.stickers,
     noteMarkers: roomState.noteMarkers,
+    shapes: roomState.shapes,
   };
 }
 
@@ -581,7 +617,7 @@ function withCommandScene(type: string, data: Record<string, unknown>): Record<s
   if (!roomState) return data;
   const sceneAware = type.startsWith('layer:') || type.startsWith('object:') || type.startsWith('note-marker:')
     || type.startsWith('sticker:') || type.startsWith('token:') || type.startsWith('board-token:')
-    || type === 'room:background:set';
+    || type.startsWith('shape:') || type === 'room:background:set';
   if (!sceneAware) return data;
   const scene = currentScene();
   if (scene === roomState.activeScene) return data;
@@ -877,30 +913,67 @@ function setupStage() {
       return newBox;
     },
   });
+  shapeTransformer = new Konva.Transformer({
+    rotateEnabled: false,
+    flipEnabled: false,
+    keepRatio: false,
+    ignoreStroke: true,
+    borderStroke: '#426c59',
+    anchorStroke: '#426c59',
+    anchorFill: '#fff',
+    anchorSize: 8,
+    padding: 2,
+    enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'],
+    boundBoxFunc: (oldBox, newBox) => {
+      const scale = stage?.scaleX() || 1;
+      const shape = sceneView()?.shapes.find((entry) => entry.id === selectedShapeId);
+      if (shape?.type === 'line') {
+        return Math.hypot(newBox.width, newBox.height) < 6 * scale ? oldBox : newBox;
+      }
+      const minimum = 6 * scale;
+      if (Math.abs(newBox.width) < minimum || Math.abs(newBox.height) < minimum) return oldBox;
+      return newBox;
+    },
+  });
   interactionLayer.add(transformer);
   interactionLayer.add(cropTransformer);
   interactionLayer.add(markerTransformer);
   interactionLayer.add(tokenTransformer);
+  interactionLayer.add(shapeTransformer);
   stage.add(boardLayer, interactionLayer);
   stage.on('mousedown touchstart', (event) => {
+    if (drawingTool) {
+      if (identity?.role !== 'gm' || !roomState) return;
+      const pointer = stage!.getPointerPosition();
+      if (!pointer) return;
+      beginShapeDrawing(pointer);
+      event.evt?.preventDefault?.();
+      return;
+    }
     if (event.target !== stage || cropMode) return;
     const pointer = stage!.getPointerPosition();
     if (!pointer) return;
     panGesture = { x: pointer.x, y: pointer.y, cameraX: stage!.x(), cameraY: stage!.y() };
   });
-  stage.on('mousemove touchmove', () => {
+  stage.on('mousemove touchmove', (event) => {
+    if (shapeDrawing) {
+      const pointer = stage!.getPointerPosition();
+      if (pointer) updateShapeDrawing(pointer, Boolean((event.evt as MouseEvent | undefined)?.shiftKey));
+      return;
+    }
     if (!panGesture) return;
     const pointer = stage!.getPointerPosition();
     if (!pointer) return;
     stage!.position({ x: panGesture.cameraX + pointer.x - panGesture.x, y: panGesture.cameraY + pointer.y - panGesture.y });
     boardLayer!.batchDraw();
   });
-  stage.on('mouseup touchend', () => {
+  stage.on('mouseup touchend', (event) => {
+    if (shapeDrawing) { finishShapeDrawing(Boolean((event.evt as MouseEvent | undefined)?.shiftKey)); return; }
     panGesture = undefined;
     saveCamera();
   });
   stage.on('click tap', (event) => {
-    if (event.target !== stage) return;
+    if (event.target !== stage || drawingTool) return;
     if (notePlacementId) {
       const pointer = stage!.getPointerPosition();
       const layer = activeLayerId && sceneView()?.layers.find((entry) => entry.id === activeLayerId);
@@ -952,11 +1025,31 @@ function setupStage() {
   select<HTMLButtonElement>('#fit-board').addEventListener('click', fitAllObjects);
 }
 
+window.addEventListener('mouseup', (event) => { if (shapeDrawing) finishShapeDrawing(event.shiftKey); });
+window.addEventListener('touchend', () => { if (shapeDrawing) finishShapeDrawing(); });
+window.addEventListener('keyup', (event) => {
+  if (event.key === 'Shift' && shapeDrawing) refreshShapeDrawingPreview(false);
+});
+
 window.addEventListener('keydown', (event) => {
+  // Shift is sampled from pointer events too; this keeps the preview in sync
+  // when the modifier is pressed or released without moving the mouse.
+  if (event.key === 'Shift' && shapeDrawing) refreshShapeDrawingPreview(true);
   if (event.key === 'Escape' && notePlacementId) {
     notePlacementId = undefined; notePlacementHint.hidden = true; canvasContainer.style.cursor = '';
   }
   if (event.key === 'Escape' && markerResizeMode) cancelMarkerResize();
+  if (event.key === 'Escape' && (shapeDrawing || drawingTool)) {
+    cancelShapeDrawing();
+    if (drawingTool) setDrawingTool(undefined);
+  }
+  if (event.key === 'Delete' && selectedShapeId) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !target.closest('input, textarea, select, [contenteditable="true"]')) {
+      event.preventDefault();
+      deleteSelectedShape();
+    }
+  }
 });
 
 function fitAllObjects() {
@@ -970,6 +1063,7 @@ function fitAllObjects() {
   });
   for (const sticker of view.stickers.filter((item) => visibleIds.has(item.layerId))) boundsRects.push({ x: sticker.x, y: sticker.y, width: sticker.width, height: sticker.height });
   for (const marker of view.noteMarkers.filter((item) => visibleIds.has(item.layerId))) boundsRects.push({ x: marker.x, y: marker.y, width: marker.width, height: marker.height });
+  for (const shape of view.shapes.filter((item) => visibleIds.has(item.layerId))) boundsRects.push({ x: shape.x, y: shape.y, width: shape.width, height: shape.height });
   const bounds = boundsRects.length ? {
     minX: Math.min(...boundsRects.map((rect) => rect.x)), minY: Math.min(...boundsRects.map((rect) => rect.y)),
     maxX: Math.max(...boundsRects.map((rect) => rect.x + rect.width)), maxY: Math.max(...boundsRects.map((rect) => rect.y + rect.height)),
@@ -1047,8 +1141,9 @@ function drawObjects() {
   cropTransformer?.nodes([]);
   markerTransformer?.nodes([]);
   tokenTransformer?.nodes([]);
+  shapeTransformer?.nodes([]);
   renderedObjects.clear();
-  renderedStickers.clear(); renderedMarkers.clear(); renderedTokens.clear();
+  renderedStickers.clear(); renderedMarkers.clear(); renderedTokens.clear(); renderedShapes.clear();
   const visibleLayers = view.layers.filter((layer) => layer.visible).sort((a, b) => a.orderIndex - b.orderIndex);
   for (const layer of visibleLayers) {
     const objects = view.objects.filter((object) => object.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex);
@@ -1255,12 +1350,290 @@ function drawObjects() {
       });
       boardLayer.add(group); renderedMarkers.set(marker.id, { group });
     }
+    for (const shape of (view.shapes || []).filter((entry) => entry.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex)) {
+      const pickable = identity?.role === 'gm' && isLayerPickable(identity?.role, layer.id, activeLayerId);
+      const group = new Konva.Group({
+        x: shape.x, y: shape.y, width: shape.width, height: shape.height,
+        listening: pickable,
+        draggable: pickable && !layer.locked && !drawingTool,
+        name: `board-shape ${shape.id}`,
+      });
+      const geometry: ShapeGeometry = {
+        x: shape.x, y: shape.y, width: shape.width, height: shape.height, points: shape.points,
+      };
+      group.add(createShapeNode(shape.type, geometry, shape.color, shape.strokeWidth, pickable));
+      group.on('click tap', (event) => { event.cancelBubble = true; setSelectedShape(shape.id); });
+      group.on('dragend', () => {
+        if (identity?.role !== 'gm' || layer.locked) return;
+        void runCommand('shape:update', { id: shape.id, changes: { x: clampWorld(group.x()), y: clampWorld(group.y()) } });
+      });
+      group.on('transformend', () => {
+        if (identity?.role !== 'gm' || layer.locked) return;
+        const scaleX = group.scaleX();
+        const scaleY = group.scaleY();
+        const x = clampWorld(group.x());
+        const y = clampWorld(group.y());
+        group.scale({ x: 1, y: 1 });
+        if (shape.type === 'line') {
+          const points = shape.points ?? [shape.x, shape.y, shape.x + shape.width, shape.y + shape.height];
+          const next: [number, number, number, number] = [
+            x + (points[0] - shape.x) * scaleX,
+            y + (points[1] - shape.y) * scaleY,
+            x + (points[2] - shape.x) * scaleX,
+            y + (points[3] - shape.y) * scaleY,
+          ];
+          shape.points = next;
+          shape.x = Math.min(next[0], next[2]);
+          shape.y = Math.min(next[1], next[3]);
+          shape.width = Math.abs(next[2] - next[0]);
+          shape.height = Math.abs(next[3] - next[1]);
+          drawObjects();
+          void runCommand('shape:update', { id: shape.id, changes: { points: next.map((value) => Math.round(value * 100) / 100) } });
+          return;
+        }
+        let width = Math.max(6, Math.round(shape.width * Math.abs(scaleX)));
+        let height = Math.max(6, Math.round(shape.height * Math.abs(scaleY)));
+        if (shape.type === 'square' || shape.type === 'circle') {
+          const size = Math.max(width, height);
+          width = size; height = size;
+        }
+        shape.x = x; shape.y = y; shape.width = width; shape.height = height;
+        drawObjects();
+        void runCommand('shape:update', { id: shape.id, changes: { x, y, width, height } });
+      });
+      boardLayer.add(group);
+      renderedShapes.set(shape.id, { group });
+    }
   }
   updateSelectionControls();
   boardLayer.batchDraw();
 }
 
 function clampWorld(value: number) { return Math.max(-MAX_WORLD_COORDINATE, Math.min(MAX_WORLD_COORDINATE, value)); }
+
+function shapeGeometry(tool: BoardShapeType, start: { x: number; y: number }, current: { x: number; y: number }, constrainLine = false): ShapeGeometry {
+  if (tool === 'line') {
+    const end = constrainLine
+      ? (Math.abs(current.x - start.x) >= Math.abs(current.y - start.y)
+        ? { x: current.x, y: start.y }
+        : { x: start.x, y: current.y })
+      : current;
+    return {
+      x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+      width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y),
+      points: [start.x, start.y, end.x, end.y],
+    };
+  }
+  let dx = current.x - start.x;
+  let dy = current.y - start.y;
+  if (tool === 'square' || tool === 'circle') {
+    const size = Math.max(Math.abs(dx), Math.abs(dy));
+    dx = (dx < 0 ? -1 : 1) * size;
+    dy = (dy < 0 ? -1 : 1) * size;
+  }
+  return {
+    x: Math.min(start.x, start.x + dx), y: Math.min(start.y, start.y + dy),
+    width: Math.abs(dx), height: Math.abs(dy), points: null,
+  };
+}
+
+function relativeLinePoints(geometry: ShapeGeometry): number[] {
+  const points = geometry.points ?? [geometry.x, geometry.y, geometry.x, geometry.y];
+  return [points[0] - geometry.x, points[1] - geometry.y, points[2] - geometry.x, points[3] - geometry.y];
+}
+
+function createShapeNode(tool: BoardShapeType, geometry: ShapeGeometry, color: BoardShapeColor, strokeWidth: number, listening: boolean): Konva.Shape {
+  const common = {
+    stroke: SHAPE_COLOR_VALUES[color], strokeWidth, listening,
+    hitStrokeWidth: Math.max(12, strokeWidth), perfectDrawEnabled: false,
+  };
+  if (tool === 'line') {
+    return new Konva.Line({ ...common, points: relativeLinePoints(geometry), lineCap: 'round', lineJoin: 'round' });
+  }
+  if (tool === 'triangle') {
+    return new Konva.Line({
+      ...common, closed: true, lineJoin: 'round',
+      points: [geometry.width / 2, 0, 0, geometry.height, geometry.width, geometry.height],
+    });
+  }
+  if (tool === 'circle' || tool === 'ellipse') {
+    return new Konva.Ellipse({
+      ...common, x: geometry.width / 2, y: geometry.height / 2,
+      radiusX: geometry.width / 2, radiusY: geometry.height / 2,
+    });
+  }
+  return new Konva.Rect({ ...common, x: 0, y: 0, width: geometry.width, height: geometry.height });
+}
+
+function applyShapeNodeGeometry(node: Konva.Shape, tool: BoardShapeType, geometry: ShapeGeometry): void {
+  if (tool === 'line') { (node as Konva.Line).points(relativeLinePoints(geometry)); return; }
+  if (tool === 'triangle') {
+    (node as Konva.Line).points([geometry.width / 2, 0, 0, geometry.height, geometry.width, geometry.height]);
+    return;
+  }
+  if (tool === 'circle' || tool === 'ellipse') {
+    node.setAttrs({ x: geometry.width / 2, y: geometry.height / 2, radiusX: geometry.width / 2, radiusY: geometry.height / 2 });
+    return;
+  }
+  node.setAttrs({ width: geometry.width, height: geometry.height });
+}
+
+function drawingAllowed(): boolean {
+  return Boolean(identity?.role === 'gm' && roomState?.system.fixed && roomState.system.id === 'bleach-wtm' && roomState.system.version);
+}
+
+function setDrawingTool(tool: BoardShapeType | undefined): void {
+  if (tool && !drawingAllowed()) return;
+  if (tool) {
+    const layer = activeLayerId ? sceneView()?.layers.find((entry) => entry.id === activeLayerId) : undefined;
+    if (!layer || layer.locked) {
+      showCanvasMessage('Выберите незаблокированный слой для рисования.', true);
+      return;
+    }
+  }
+  drawingTool = tool;
+  cancelShapeDrawing();
+  selectedObjectId = undefined; selectedStickerId = undefined; selectedMarkerId = undefined;
+  selectedTokenId = undefined; selectedShapeId = undefined;
+  cropMode = false; markerResizeMode = false; markerResizeOriginal = undefined;
+  transformer?.nodes([]); cropTransformer?.nodes([]); markerTransformer?.nodes([]);
+  tokenTransformer?.nodes([]); shapeTransformer?.nodes([]);
+  if (boardLayer) boardLayer.listening(!tool);
+  canvasContainer.style.cursor = tool ? 'crosshair' : '';
+  updateDrawingControls();
+  drawObjects();
+}
+
+function updateDrawingControls(): void {
+  for (const button of drawingPanel.querySelectorAll<HTMLButtonElement>('[data-drawing-tool]')) {
+    const active = button.dataset.drawingTool === drawingTool;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  select<HTMLButtonElement>('#drawing-select').classList.toggle('active', !drawingTool);
+  for (const button of drawingPanel.querySelectorAll<HTMLButtonElement>('[data-shape-color]')) {
+    button.classList.toggle('active', button.dataset.shapeColor === drawingColor);
+    button.setAttribute('aria-pressed', String(button.dataset.shapeColor === drawingColor));
+  }
+  for (const button of drawingPanel.querySelectorAll<HTMLButtonElement>('[data-shape-width]')) {
+    const active = Number(button.dataset.shapeWidth) === drawingStrokeWidth;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  const layer = activeLayerId ? sceneView()?.layers.find((entry) => entry.id === activeLayerId) : undefined;
+  select<HTMLElement>('#drawing-layer-hint').textContent = layer
+    ? layer.locked ? 'Активный слой заблокирован.' : `Слой: ${layer.name}`
+    : 'Выберите слой доски.';
+}
+
+function updateDrawingAvailability(): void {
+  const allowed = drawingAllowed();
+  drawingToggle.hidden = !allowed;
+  if (!allowed) {
+    if (drawingTool) setDrawingTool(undefined);
+    drawingPanel.hidden = true;
+    drawingToggle.setAttribute('aria-expanded', 'false');
+  }
+  if (allowed) updateDrawingControls();
+}
+
+function beginShapeDrawing(pointer: { x: number; y: number }): void {
+  if (!drawingTool || identity?.role !== 'gm' || !stage) return;
+  const layer = activeLayerId ? sceneView()?.layers.find((entry) => entry.id === activeLayerId) : undefined;
+  if (!layer || layer.locked) {
+    showCanvasMessage('Выберите незаблокированный слой для рисования.', true);
+    return;
+  }
+  cancelShapeDrawing();
+  const world = screenToWorld(pointer, { x: stage.x(), y: stage.y(), scale: stage.scaleX() });
+  const start = { x: clampWorld(world.x), y: clampWorld(world.y) };
+  const geometry: ShapeGeometry = {
+    x: start.x, y: start.y, width: 0, height: 0, points: [start.x, start.y, start.x, start.y],
+  };
+  const group = new Konva.Group({ x: start.x, y: start.y, listening: false });
+  const node = createShapeNode(drawingTool, geometry, drawingColor, drawingStrokeWidth, false);
+  group.add(node);
+  interactionLayer?.add(group);
+  shapeDrawing = {
+    tool: drawingTool, layerId: layer.id, color: drawingColor,
+    strokeWidth: drawingStrokeWidth, start, current: start, geometry, group, node,
+  };
+  interactionLayer?.batchDraw();
+}
+
+function refreshShapeDrawingPreview(constrainLine: boolean): void {
+  if (!shapeDrawing) return;
+  const geometry = shapeGeometry(shapeDrawing.tool, shapeDrawing.start, shapeDrawing.current, constrainLine);
+  shapeDrawing.geometry = geometry;
+  shapeDrawing.group.position({ x: geometry.x, y: geometry.y });
+  applyShapeNodeGeometry(shapeDrawing.node, shapeDrawing.tool, geometry);
+  interactionLayer?.batchDraw();
+}
+
+function updateShapeDrawing(pointer: { x: number; y: number }, constrainLine = false): void {
+  if (!shapeDrawing || !stage) return;
+  const world = screenToWorld(pointer, { x: stage.x(), y: stage.y(), scale: stage.scaleX() });
+  shapeDrawing.current = { x: clampWorld(world.x), y: clampWorld(world.y) };
+  refreshShapeDrawingPreview(constrainLine);
+}
+
+function cancelShapeDrawing(): void {
+  if (!shapeDrawing) return;
+  shapeDrawing.group.destroy();
+  shapeDrawing = undefined;
+  interactionLayer?.batchDraw();
+}
+
+function finishShapeDrawing(constrainLine = false): void {
+  const state = shapeDrawing;
+  if (!state) return;
+  cancelShapeDrawing();
+  const { tool, layerId, color, strokeWidth } = state;
+  const geometry = shapeGeometry(tool, state.start, state.current, constrainLine);
+  if (tool === 'line') {
+    const points = geometry.points;
+    if (!points || Math.hypot(points[2] - points[0], points[3] - points[1]) < 6) {
+      showCanvasMessage('Линия слишком короткая.', true);
+      return;
+    }
+    void runCommand('shape:create', {
+      shapeType: tool, layerId, color, strokeWidth,
+      points: points.map((value) => Math.round(value * 100) / 100),
+    });
+    return;
+  }
+  if (geometry.width < 6 || geometry.height < 6) {
+    showCanvasMessage('Фигура слишком маленькая.', true);
+    return;
+  }
+  void runCommand('shape:create', {
+    shapeType: tool, layerId, color, strokeWidth,
+    x: Math.round(geometry.x), y: Math.round(geometry.y),
+    width: Math.max(6, Math.round(geometry.width)), height: Math.max(6, Math.round(geometry.height)),
+  });
+}
+
+function setSelectedShape(id: string | undefined) {
+  if (id) {
+    const shape = sceneView()?.shapes.find((entry) => entry.id === id);
+    const layer = shape && sceneView()?.layers.find((entry) => entry.id === shape.layerId);
+    if (!shape || !layer || identity?.role !== 'gm' || !isLayerPickable(identity.role, layer.id, activeLayerId)) id = undefined;
+  }
+  selectedObjectId = undefined; selectedStickerId = undefined; selectedMarkerId = undefined;
+  selectedTokenId = undefined; selectedShapeId = id;
+  cropMode = false; markerResizeMode = false; markerResizeOriginal = undefined;
+  updateSelectionControls();
+  drawObjects();
+}
+
+function deleteSelectedShape(): void {
+  const shape = sceneView()?.shapes.find((entry) => entry.id === selectedShapeId);
+  const layer = shape && sceneView()?.layers.find((entry) => entry.id === shape.layerId);
+  if (!shape || !layer || identity?.role !== 'gm' || layer.locked || !isLayerPickable(identity.role, layer.id, activeLayerId)) return;
+  selectedShapeId = undefined;
+  drawObjects();
+  void runCommand('shape:delete', { id: shape.id });
+}
 
 /** Drop a selection that the current role may no longer pick. */
 function clearSelectionOutsideActiveLayer(): void {
@@ -1270,6 +1643,9 @@ function clearSelectionOutsideActiveLayer(): void {
   const token = sceneView()?.boardTokens?.find((entry) => entry.id === selectedTokenId);
   const tokenLayer = token && sceneView()?.layers.find((entry) => entry.id === token.layerId);
   if (token && tokenLayer && identity?.role === 'gm' && !isLayerPickable('gm', tokenLayer.id, activeLayerId)) selectedTokenId = undefined;
+  const shape = sceneView()?.shapes?.find((entry) => entry.id === selectedShapeId);
+  const shapeLayer = shape && sceneView()?.layers.find((entry) => entry.id === shape.layerId);
+  if (shape && shapeLayer && identity?.role === 'gm' && !isLayerPickable('gm', shapeLayer.id, activeLayerId)) selectedShapeId = undefined;
   if (identity?.role !== 'gm') {
     if (!selectedObjectId && !selectedStickerId && !selectedMarkerId && !selectedTokenId) {
       cropMode = false;
@@ -1296,7 +1672,7 @@ function setSelectedObject(id: string | undefined) {
     if (!item || !layer || !isImagePickable(identity?.role, layer.id, activeLayerId, item.allowPlayerMove)) id = undefined;
   }
   const changed = id !== selectedObjectId;
-  selectedObjectId = id; selectedStickerId = undefined; selectedMarkerId = undefined; selectedTokenId = undefined;
+  selectedObjectId = id; selectedStickerId = undefined; selectedMarkerId = undefined; selectedTokenId = undefined; selectedShapeId = undefined;
   markerResizeMode = false; markerResizeOriginal = undefined;
   updateSelectionControls();
   if (cropMode && changed) cropMode = false;
@@ -1309,7 +1685,7 @@ function setSelectedSticker(id: string | undefined) {
     const layer = sticker && sceneView()?.layers.find((entry) => entry.id === sticker.layerId);
     if (!layer || !isLayerPickable(identity?.role, layer.id, activeLayerId)) id = undefined;
   }
-  selectedObjectId = undefined; selectedMarkerId = undefined; selectedTokenId = undefined; selectedStickerId = id; cropMode = false; markerResizeMode = false; markerResizeOriginal = undefined; updateSelectionControls(); drawObjects();
+  selectedObjectId = undefined; selectedMarkerId = undefined; selectedTokenId = undefined; selectedShapeId = undefined; selectedStickerId = id; cropMode = false; markerResizeMode = false; markerResizeOriginal = undefined; updateSelectionControls(); drawObjects();
 }
 function setSelectedMarker(id: string | undefined) {
   if (id) {
@@ -1318,7 +1694,7 @@ function setSelectedMarker(id: string | undefined) {
     if (!layer || !isLayerPickable(identity?.role, layer.id, activeLayerId)) id = undefined;
   }
   const changed = id !== selectedMarkerId;
-  selectedObjectId = undefined; selectedStickerId = undefined; selectedTokenId = undefined; selectedMarkerId = id; cropMode = false;
+  selectedObjectId = undefined; selectedStickerId = undefined; selectedTokenId = undefined; selectedShapeId = undefined; selectedMarkerId = id; cropMode = false;
   if (changed) { markerResizeMode = false; markerResizeOriginal = undefined; }
   updateSelectionControls(); drawObjects();
 }
@@ -1330,7 +1706,7 @@ function setSelectedToken(id: string | undefined) {
     const owned = token && (identity?.role === 'gm' || token.ownerId === identity?.participantId);
     if (!token || !layer || !owned || (identity?.role === 'gm' && !isLayerPickable('gm', layer.id, activeLayerId))) id = undefined;
   }
-  selectedObjectId = undefined; selectedStickerId = undefined; selectedMarkerId = undefined; selectedTokenId = id;
+  selectedObjectId = undefined; selectedStickerId = undefined; selectedMarkerId = undefined; selectedShapeId = undefined; selectedTokenId = id;
   cropMode = false; markerResizeMode = false; markerResizeOriginal = undefined;
   drawObjects();
 }
@@ -1366,6 +1742,9 @@ function updateSelectionControls() {
   const token = sceneView()?.boardTokens?.find((entry) => entry.id === selectedTokenId);
   const tokenLayer = token && sceneView()?.layers.find((entry) => entry.id === token.layerId);
   const tokenRendered = token && renderedTokens.get(token.id);
+  const shape = sceneView()?.shapes?.find((entry) => entry.id === selectedShapeId);
+  const shapeLayer = shape && sceneView()?.layers.find((entry) => entry.id === shape.layerId);
+  const shapeRendered = shape && renderedShapes.get(shape.id);
   const canEditToken = !!token && !!tokenLayer && !tokenLayer.locked
     && (identity?.role === 'gm'
       ? isLayerPickable('gm', tokenLayer.id, activeLayerId)
@@ -1374,15 +1753,31 @@ function updateSelectionControls() {
   objectTools.hidden = true;
   tokenTools.hidden = true;
   tokenTransformer?.nodes([]);
+  shapeTools.hidden = true;
+  shapeTransformer?.nodes([]);
   stickerTools.hidden = !sticker || !stickerRendered || !canEditSticker;
   const canResizeMarker = !!marker && !!markerRendered && !!markerLayer && !markerLayer.locked && isLayerPickable(identity?.role, markerLayer.id, activeLayerId) && identity?.role === 'gm';
   markerTools.hidden = !canResizeMarker;
   if (markerResizeMode && !canResizeMarker) { markerResizeMode = false; markerResizeOriginal = undefined; }
-  select<HTMLElement>('#lock-indicator').hidden = !(sticker && stickerLayer?.locked || marker && markerLayer?.locked || token && tokenLayer?.locked);
+  select<HTMLElement>('#lock-indicator').hidden = !(sticker && stickerLayer?.locked || marker && markerLayer?.locked || token && tokenLayer?.locked || shape && shapeLayer?.locked);
   const markerResizeButton = select<HTMLButtonElement>('#marker-resize');
   markerResizeButton.disabled = !canResizeMarker;
   markerResizeButton.classList.toggle('active', markerResizeMode);
   markerResizeButton.setAttribute('aria-pressed', String(markerResizeMode));
+  if (shape && shapeRendered) {
+    transformer?.nodes([]); cropTransformer?.nodes([]); markerTransformer?.nodes([]); tokenTransformer?.nodes([]);
+    const editable = identity?.role === 'gm' && !!shapeLayer && !shapeLayer.locked && isLayerPickable(identity.role, shapeLayer.id, activeLayerId);
+    shapeTransformer?.nodes(editable ? [shapeRendered.group] : []);
+    if (shapeTransformer) {
+      shapeTransformer.keepRatio(shape.type === 'square' || shape.type === 'circle');
+      shapeTransformer.enabledAnchors(shape.type === 'square' || shape.type === 'circle'
+        ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+        : ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right']);
+    }
+    shapeTools.hidden = !editable;
+    select<HTMLElement>('#shape-selection-name').textContent = SHAPE_LABELS[shape.type];
+    return;
+  }
   if (token && tokenRendered) {
     transformer?.nodes([]); cropTransformer?.nodes([]); markerTransformer?.nodes([]);
     tokenTransformer?.nodes(identity?.role === 'gm' && canEditToken ? [tokenRendered.group] : []);
@@ -1754,7 +2149,7 @@ function setupParticipantUi(participantId: string): void {
   }
 }
 
-function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll'): void {
+function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll' | 'drawing'): void {
   const bringToFront = () => {
     // The compact token sheet is a fixed sidebar, not a floating window.
     if (panel.classList.contains('is-compact-sheet')) return;
@@ -1789,7 +2184,7 @@ function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dic
       if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
       if (key === 'sheet') saveSheetPanelPreference();
       else if (key === 'sheet-roll') saveSheetRollPanelPreference();
-      else if (identity?.participantId) saveFloatingPanel(panel, identity.participantId, key);
+      else if (identity?.participantId && key !== 'drawing') saveFloatingPanel(panel, identity.participantId, key);
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', finish);
@@ -1836,12 +2231,14 @@ function updateBoard(state: RoomMessage) {
   if (!view?.stickers.some((item) => item.id === selectedStickerId)) selectedStickerId = undefined;
   if (!view?.noteMarkers.some((item) => item.id === selectedMarkerId)) selectedMarkerId = undefined;
   if (!view?.boardTokens.some((item) => item.id === selectedTokenId)) selectedTokenId = undefined;
+  if (!view?.shapes.some((item) => item.id === selectedShapeId)) selectedShapeId = undefined;
   // A layer change (local switch or a server update) must not leave the GM editing an off-layer item.
   clearSelectionOutsideActiveLayer();
   select<HTMLButtonElement>('#sticker-create').hidden = false;
   refreshCreateToggle();
   updateTokenUi();
   updateSheetsCatalogButton();
+  updateDrawingAvailability();
   scheduleTopbarLayout();
   updateBattleControls();
   renderLayers();
@@ -2071,9 +2468,11 @@ function setViewingBattle(next: boolean): void {
   selectedObjectId = undefined;
   selectedStickerId = undefined;
   selectedMarkerId = undefined;
+  selectedShapeId = undefined;
   cropMode = false;
   markerResizeMode = false;
   markerResizeOriginal = undefined;
+  if (drawingTool) setDrawingTool(undefined);
   updateBattleControls();
   renderLayers();
   drawObjects();
@@ -2594,6 +2993,10 @@ function updateSheetsCatalogButton(): void {
     && (roomState.system.id === 'nechronica' || roomState.system.id === 'bleach-wtm')
     && Boolean(systemHost.instance?.openCatalog);
   button.hidden = !available;
+  bleachCatalogOpen.hidden = !(identity?.role === 'gm'
+    && roomState?.system.fixed === true
+    && roomState.system.id === 'bleach-wtm'
+    && Boolean(systemHost.instance?.openCatalog));
 }
 
 function updateTokenUi(): void {
@@ -3646,6 +4049,7 @@ function setActiveLayer(layerId: string): void {
   localStorage.setItem(activeLayerStorageKey(), layerId);
   clearSelectionOutsideActiveLayer();
   renderLayers();
+  if (drawingAllowed()) updateDrawingControls();
   // Rebuild hit areas: only items on the new active layer stay pickable.
   drawObjects();
 }
@@ -3698,14 +4102,14 @@ function renderLayers() {
     });
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'layer-action'; remove.textContent = '×'; remove.title = 'Удалить слой';
     remove.addEventListener('click', () => {
-      const objectCount = (sceneView()?.objects.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.stickers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.noteMarkers.filter((object) => object.layerId === layer.id).length || 0);
+      const objectCount = (sceneView()?.objects.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.stickers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.noteMarkers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.shapes.filter((object) => object.layerId === layer.id).length || 0);
       const deleteObjects = objectCount > 0 && window.confirm(`В слое ${objectCount} объектов. Удалить слой вместе с объектами?`);
       if (objectCount > 0 && !deleteObjects) return;
       void runCommand('layer:delete', { id: layer.id, deleteObjects });
     });
     meta.append(access, rename, remove);
     const state = document.createElement('div'); state.className = 'layer-state';
-    const layerCount = (sceneView()?.objects ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.stickers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.noteMarkers ?? []).filter((object) => object.layerId === layer.id).length;
+    const layerCount = (sceneView()?.objects ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.stickers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.noteMarkers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.shapes ?? []).filter((object) => object.layerId === layer.id).length;
     state.textContent = `${layerCount} объектов`;
     item.append(main, meta, state);
     layersList.append(item);
@@ -3832,14 +4236,15 @@ function closeWorkspace(message: string) {
   systemActivation = undefined;
   systemHost.deactivate();
   resizeObserver?.disconnect();
-  stage?.destroy(); stage = undefined; boardLayer = undefined; interactionLayer = undefined; transformer = undefined; cropTransformer = undefined; markerTransformer = undefined;
+  stage?.destroy(); stage = undefined; boardLayer = undefined; interactionLayer = undefined; transformer = undefined; cropTransformer = undefined; markerTransformer = undefined; shapeTransformer = undefined;
   markerResizeMode = false; markerResizeOriginal = undefined;
   selectedObjectId = undefined; roomState = undefined; imageCache.clear(); renderedObjects.clear();
   applySystemTheme();
   // Room-local state must not leak into the next room the user joins.
   viewingBattle = false; cropMode = false; lastBoardScene = undefined;
-  selectedStickerId = undefined; selectedMarkerId = undefined; activeLayerId = undefined;
-  renderedStickers.clear(); renderedMarkers.clear();
+  selectedStickerId = undefined; selectedMarkerId = undefined; selectedShapeId = undefined; activeLayerId = undefined;
+  drawingTool = undefined; shapeDrawing = undefined; drawingPanel.hidden = true; drawingToggle.setAttribute('aria-expanded', 'false'); canvasContainer.style.cursor = '';
+  renderedStickers.clear(); renderedMarkers.clear(); renderedShapes.clear();
   notePlacementId = undefined; openNoteId = undefined; editingNoteId = undefined;
   noteDialogMode = 'view'; notesPanelMode = 'board'; noteDropDepth = 0; pendingNoteUploads = 0;
   editingAssetIds = []; selectedMarkerAssetId = undefined; pendingAssetDeleteId = undefined;
@@ -3899,6 +4304,57 @@ select<HTMLButtonElement>('#dice-history-close').addEventListener('click', () =>
 select<HTMLButtonElement>('#dice-tools-reset').addEventListener('click', () => resetFloatingPanelPosition(diceToolsPanel, 'dice-tools', 'left'));
 select<HTMLButtonElement>('#dice-history-reset').addEventListener('click', () => resetFloatingPanelPosition(diceHistoryPanel, 'dice-history', 'right'));
 select<HTMLButtonElement>('#initiative-toggle').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', initiativePanel.hidden));
+drawingToggle.addEventListener('click', () => {
+  if (!drawingAllowed()) return;
+  drawingPanel.hidden = !drawingPanel.hidden;
+  drawingToggle.setAttribute('aria-expanded', String(!drawingPanel.hidden));
+  if (drawingPanel.hidden) {
+    setDrawingTool(undefined);
+    return;
+  }
+  drawingPanel.style.zIndex = String(++floatingPanelZ);
+  if (!drawingPanel.style.top) {
+    drawingPanel.style.left = '16px';
+    drawingPanel.style.top = '76px';
+    drawingPanel.style.right = 'auto';
+    drawingPanel.style.bottom = 'auto';
+  }
+  clampFloatingPanel(drawingPanel);
+  updateDrawingControls();
+});
+select<HTMLButtonElement>('#drawing-close').addEventListener('click', () => {
+  drawingPanel.hidden = true;
+  drawingToggle.setAttribute('aria-expanded', 'false');
+  setDrawingTool(undefined);
+});
+select<HTMLButtonElement>('#drawing-reset').addEventListener('click', () => {
+  drawingPanel.style.left = '16px';
+  drawingPanel.style.top = '76px';
+  drawingPanel.style.right = 'auto';
+  drawingPanel.style.bottom = 'auto';
+  clampFloatingPanel(drawingPanel);
+});
+select<HTMLButtonElement>('#drawing-select').addEventListener('click', () => setDrawingTool(undefined));
+for (const button of drawingPanel.querySelectorAll<HTMLButtonElement>('[data-drawing-tool]')) {
+  button.addEventListener('click', () => setDrawingTool(button.dataset.drawingTool as BoardShapeType));
+}
+for (const button of drawingPanel.querySelectorAll<HTMLButtonElement>('[data-shape-color]')) {
+  button.addEventListener('click', () => {
+    const color = button.dataset.shapeColor as BoardShapeColor;
+    if (!BOARD_SHAPE_COLORS.includes(color)) return;
+    drawingColor = color;
+    updateDrawingControls();
+  });
+}
+for (const button of drawingPanel.querySelectorAll<HTMLButtonElement>('[data-shape-width]')) {
+  button.addEventListener('click', () => {
+    const width = Number(button.dataset.shapeWidth) as (typeof BOARD_SHAPE_STROKE_WIDTHS)[number];
+    if (!BOARD_SHAPE_STROKE_WIDTHS.includes(width)) return;
+    drawingStrokeWidth = width;
+    updateDrawingControls();
+  });
+}
+select<HTMLButtonElement>('#shape-delete').addEventListener('click', deleteSelectedShape);
 select<HTMLButtonElement>('#initiative-close').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', false));
 select<HTMLButtonElement>('#initiative-reset').addEventListener('click', () => resetFloatingPanelPosition(initiativePanel, 'initiative', 'right'));
 select<HTMLButtonElement>('#initiative-generate').addEventListener('click', () => { void runInitiativeCommand('initiative:generate'); });
@@ -3915,6 +4371,11 @@ select<HTMLButtonElement>('#sheets-close').addEventListener('click', () => {
 });
 select<HTMLButtonElement>('#sheets-catalog').addEventListener('click', () => {
   systemHost.openCatalog();
+});
+bleachCatalogOpen.addEventListener('click', () => {
+  if (identity?.role !== 'gm' || roomState?.system.id !== 'bleach-wtm') return;
+  systemHost.openCatalog();
+  closeMenus();
 });
 select<HTMLButtonElement>('#tokens-toggle').addEventListener('click', () => {
   if (identity?.role !== 'gm' || !tokenSystemEnabled()) return;
@@ -3977,6 +4438,7 @@ sheetEditToggle.addEventListener('click', () => {
 makeFloatingPanelDraggable(diceToolsPanel, 'dice-tools');
 makeFloatingPanelDraggable(diceHistoryPanel, 'dice-history');
 makeFloatingPanelDraggable(initiativePanel, 'initiative');
+makeFloatingPanelDraggable(drawingPanel, 'drawing');
 makeFloatingPanelDraggable(sheetPanel, 'sheet');
 makeFloatingPanelDraggable(sheetRollPanel, 'sheet-roll');
 window.addEventListener('hashchange', () => {

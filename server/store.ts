@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
 import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
@@ -18,6 +18,10 @@ export interface LayerPatch { name?: string; visible?: boolean; locked?: boolean
 export interface ObjectPatch {
   x?: number; y?: number; width?: number; height?: number; layerId?: string;
   flipX?: boolean; flipY?: boolean; crop?: CropRect | null; allowPlayerMove?: boolean; freeStretch?: boolean; orderIndex?: number;
+}
+export interface ShapePatch {
+  x?: number; y?: number; width?: number; height?: number; layerId?: string;
+  points?: [number, number, number, number] | null; orderIndex?: number;
 }
 export interface StickerInput extends Omit<BoardSticker, 'orderIndex'> { orderIndex?: number }
 export interface StickerPatch { text?: string; x?: number; y?: number; width?: number; height?: number; bgColor?: StickerBackground; textColor?: StickerTextColor; fontSize?: number; fontFamily?: BoardFontFamily; layerId?: string }
@@ -71,6 +75,10 @@ type ObjectRow = {
   id: string; asset_id: string; layer_id: string; x: number; y: number; width: number; height: number;
   order_index: number; flip_x: number; flip_y: number; crop_json: string | null; allow_player_move: number; free_stretch: number;
 };
+type ShapeRow = {
+  id: string; shape_type: BoardShapeType; layer_id: string; x: number; y: number; width: number; height: number;
+  points_json: string | null; color: BoardShapeColor; stroke_width: number; creator_id: string; order_index: number;
+};
 type AssetRow = { id: string; sha256: string; mime_type: BoardAsset['mimeType']; original_name: string; size: number; width: number; height: number; created_at: string };
 type StickerRow = { id: string; creator_id: string; layer_id: string; text: string; x: number; y: number; width: number; height: number; bg_color: StickerBackground; text_color: StickerTextColor; font_size: number; font_family: BoardFontFamily; order_index: number };
 type NoteRow = { id: string; title: string; body: string; access: NoteAccess; selected_participant_ids: string; created_by: string; created_at: string; updated_at: string; note_type: NoteType; owner_id: string | null; owner_name: string | null; marker_id?: string; marker_type: 'text' | 'image'; marker_text: string | null; marker_asset_id: string | null; font_family: BoardFontFamily };
@@ -105,6 +113,22 @@ function toObject(row: ObjectRow): BoardImage {
     crop: row.crop_json ? JSON.parse(row.crop_json) as CropRect : null,
     allowPlayerMove: row.allow_player_move === 1,
     freeStretch: row.free_stretch === 1,
+  };
+}
+function toShape(row: ShapeRow): BoardShape {
+  let points: BoardShape['points'] = null;
+  if (row.points_json) {
+    try {
+      const parsed = JSON.parse(row.points_json) as unknown;
+      if (Array.isArray(parsed) && parsed.length === 4 && parsed.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+        points = parsed as [number, number, number, number];
+      }
+    } catch { /* Corrupt points fall back to null; validation prevents new ones. */ }
+  }
+  return {
+    id: row.id, type: row.shape_type, layerId: row.layer_id, x: row.x, y: row.y,
+    width: row.width, height: row.height, points, color: row.color,
+    strokeWidth: row.stroke_width, creatorId: row.creator_id, orderIndex: row.order_index,
   };
 }
 function toAsset(row: AssetRow): BoardAsset {
@@ -400,6 +424,21 @@ export class RoomStore {
       );
       CREATE INDEX IF NOT EXISTS board_objects_layer_order ON board_objects(layer_id, order_index);
       CREATE INDEX IF NOT EXISTS board_objects_asset ON board_objects(asset_id);
+      CREATE TABLE IF NOT EXISTS board_shapes (
+        id TEXT PRIMARY KEY,
+        shape_type TEXT NOT NULL CHECK (shape_type IN ('line', 'square', 'rectangle', 'circle', 'ellipse', 'triangle')),
+        layer_id TEXT NOT NULL REFERENCES board_layers(id) ON DELETE RESTRICT,
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        width REAL NOT NULL,
+        height REAL NOT NULL,
+        points_json TEXT,
+        color TEXT NOT NULL CHECK (color IN ('red', 'blue', 'yellow', 'green', 'white', 'black')),
+        stroke_width REAL NOT NULL,
+        creator_id TEXT NOT NULL,
+        order_index INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS board_shapes_layer_order ON board_shapes(layer_id, order_index);
       CREATE TABLE IF NOT EXISTS notes (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -605,6 +644,35 @@ export class RoomStore {
     const objectColumns = this.db.pragma('table_info(board_objects)') as Array<{ name: string }>;
     if (!objectColumns.some((column) => column.name === 'free_stretch')) {
       this.db.exec('ALTER TABLE board_objects ADD COLUMN free_stretch INTEGER NOT NULL DEFAULT 0 CHECK (free_stretch IN (0, 1))');
+    }
+    // SQLite cannot extend a CHECK constraint in place. Rebuild the shape table
+    // once so rooms created before the black swatch existed accept it.
+    const shapeSchema = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'board_shapes'").get() as { sql: string } | undefined;
+    if (shapeSchema && !shapeSchema.sql.includes("'black'")) {
+      const migrateShapeColors = this.db.transaction(() => {
+        this.db.exec('DROP INDEX IF EXISTS board_shapes_layer_order');
+        this.db.exec('ALTER TABLE board_shapes RENAME TO board_shapes_legacy_colors');
+        this.db.exec(`CREATE TABLE board_shapes (
+          id TEXT PRIMARY KEY,
+          shape_type TEXT NOT NULL CHECK (shape_type IN ('line', 'square', 'rectangle', 'circle', 'ellipse', 'triangle')),
+          layer_id TEXT NOT NULL REFERENCES board_layers(id) ON DELETE RESTRICT,
+          x REAL NOT NULL,
+          y REAL NOT NULL,
+          width REAL NOT NULL,
+          height REAL NOT NULL,
+          points_json TEXT,
+          color TEXT NOT NULL CHECK (color IN ('red', 'blue', 'yellow', 'green', 'white', 'black')),
+          stroke_width REAL NOT NULL,
+          creator_id TEXT NOT NULL,
+          order_index INTEGER NOT NULL
+        )`);
+        this.db.exec(`INSERT INTO board_shapes (id, shape_type, layer_id, x, y, width, height, points_json, color, stroke_width, creator_id, order_index)
+          SELECT id, shape_type, layer_id, x, y, width, height, points_json, color, stroke_width, creator_id, order_index
+          FROM board_shapes_legacy_colors`);
+        this.db.exec('DROP TABLE board_shapes_legacy_colors');
+        this.db.exec('CREATE INDEX board_shapes_layer_order ON board_shapes(layer_id, order_index)');
+      });
+      migrateShapeColors();
     }
     const roomColumns = this.db.pragma('table_info(room)') as Array<{ name: string }>;
     if (!roomColumns.some((column) => column.name === 'allow_player_stickers')) {
@@ -1196,20 +1264,23 @@ export class RoomStore {
   countObjectsInLayer(layerId: string): number {
     return (this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM board_objects WHERE layer_id = ?) +
+      (SELECT COUNT(*) FROM board_shapes WHERE layer_id = ?) +
       (SELECT COUNT(*) FROM stickers WHERE layer_id = ?) +
       (SELECT COUNT(*) FROM note_markers WHERE layer_id = ?) +
-      (SELECT COUNT(*) FROM board_tokens WHERE layer_id = ?) AS count`).get(layerId, layerId, layerId, layerId) as { count: number }).count;
+      (SELECT COUNT(*) FROM board_tokens WHERE layer_id = ?) AS count`).get(layerId, layerId, layerId, layerId, layerId) as { count: number }).count;
   }
   deleteLayer(id: string, targetLayerId?: string, deleteObjects = false): void {
     const scene = this.getLayer(id)?.scene ?? 'board';
     const transaction = this.db.transaction(() => {
       if (targetLayerId) {
         this.db.prepare('UPDATE board_objects SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
+        this.db.prepare('UPDATE board_shapes SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
         this.db.prepare('UPDATE stickers SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
         this.db.prepare('UPDATE note_markers SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
         this.db.prepare('UPDATE board_tokens SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
       } else if (deleteObjects) {
         this.db.prepare('DELETE FROM board_objects WHERE layer_id = ?').run(id);
+        this.db.prepare('DELETE FROM board_shapes WHERE layer_id = ?').run(id);
         this.db.prepare('DELETE FROM stickers WHERE layer_id = ?').run(id);
         this.db.prepare('DELETE FROM note_markers WHERE layer_id = ?').run(id);
         this.db.prepare('DELETE FROM board_tokens WHERE layer_id = ?').run(id);
@@ -1360,6 +1431,38 @@ export class RoomStore {
     const next = direction === 'front' ? this.nextObjectOrder(object.layerId) :
       (this.db.prepare('SELECT COALESCE(MIN(order_index), 0) - 1 AS next FROM board_objects WHERE layer_id = ?').get(object.layerId) as { next: number }).next;
     this.updateObject(id, { orderIndex: next });
+  }
+
+  getShapes(scene: BoardScene = 'board'): BoardShape[] {
+    return (this.db.prepare(`SELECT shape.* FROM board_shapes AS shape
+      JOIN board_layers AS layer ON layer.id = shape.layer_id
+      WHERE layer.scene = ? ORDER BY shape.order_index ASC`).all(scene) as ShapeRow[]).map(toShape);
+  }
+  getShape(id: string): BoardShape | undefined {
+    const row = this.db.prepare('SELECT * FROM board_shapes WHERE id = ?').get(id) as ShapeRow | undefined;
+    return row ? toShape(row) : undefined;
+  }
+  createShape(shape: BoardShape): void {
+    this.db.prepare(`INSERT INTO board_shapes
+      (id, shape_type, layer_id, x, y, width, height, points_json, color, stroke_width, creator_id, order_index)
+      VALUES (@id, @type, @layerId, @x, @y, @width, @height, @points, @color, @strokeWidth, @creatorId, @orderIndex)`)
+      .run({ ...shape, points: shape.points ? JSON.stringify(shape.points) : null });
+  }
+  updateShape(id: string, patch: ShapePatch): void {
+    const columns: Record<keyof ShapePatch, string> = {
+      x: 'x', y: 'y', width: 'width', height: 'height', layerId: 'layer_id',
+      points: 'points_json', orderIndex: 'order_index',
+    };
+    const entries = Object.entries(patch) as Array<[keyof ShapePatch, ShapePatch[keyof ShapePatch]]>;
+    if (entries.length === 0) return;
+    this.db.prepare(`UPDATE board_shapes SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')} WHERE id = @id`)
+      .run({ id, ...Object.fromEntries(entries.map(([key, value]) => [
+        key, key === 'points' ? value ? JSON.stringify(value) : null : value,
+      ])) });
+  }
+  deleteShape(id: string): void { this.db.prepare('DELETE FROM board_shapes WHERE id = ?').run(id); }
+  nextShapeOrder(layerId: string): number {
+    return (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_shapes WHERE layer_id = ?').get(layerId) as { next: number }).next;
   }
 
   createNote(note: NoteInput): void {
@@ -2119,6 +2222,7 @@ export class RoomStore {
         boardTokens: this.getBoardTokens(scene),
         stickers: this.getStickers(scene),
         noteMarkers: this.getNoteMarkers(scene),
+        shapes: this.getShapes(scene),
       };
     }
     const layers = allLayers.filter((layer) => layer.audience === 'all-players' && layer.visible);
@@ -2130,6 +2234,7 @@ export class RoomStore {
       boardTokens: this.getVisibleBoardTokens(scene),
       stickers: this.getStickers(scene).filter((sticker) => visibleIds.has(sticker.layerId)),
       noteMarkers: this.getNoteMarkers(scene).filter((marker) => visibleIds.has(marker.layerId) && this.canReadNote(marker.noteId, identity)),
+      shapes: this.getShapes(scene).filter((shape) => visibleIds.has(shape.layerId)),
     };
   }
 

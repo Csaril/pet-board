@@ -109,6 +109,8 @@ import '../styles/global.css';
             <div id="topbar-more-static" class="topbar-more-static" role="none">
               <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
               <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
+              <button id="bleach-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈</span> Каталог</button>
+              <button id="drawing-toggle" class="menu-item gm-only" data-manual-visibility="true" type="button" role="menuitem" aria-controls="drawing-panel" aria-expanded="false" hidden><span aria-hidden="true">✎</span> Рисование на доске</button>
             </div>
           </div>
           <button id="leave" class="tool-button secondary" type="button">Выйти</button>
@@ -160,6 +162,10 @@ import '../styles/global.css';
             <button id="token-duplicate" type="button">Дублировать на доске</button>
             <button id="token-remove" class="danger" type="button" hidden>Убрать с доски</button>
           </div>
+          <div id="shape-tools" class="object-tools shape-tools" hidden>
+            <span id="shape-selection-name" class="selection-name">Фигура</span>
+            <button id="shape-delete" class="danger" type="button">Удалить</button>
+          </div>
           <div id="note-place-hint" class="canvas-message" role="status" hidden>Нажмите на доске, чтобы поставить метку заметки · Esc — отмена</div>
           <aside id="dice-tools-panel" class="floating-dice-panel dice-tools-panel" aria-label="Инструменты бросков" hidden>
             <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Игровые броски</p><h2>Инструменты</h2></div><button id="dice-tools-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель инструментов на место">⌖</button><button id="dice-tools-close" class="icon-button" type="button" aria-label="Закрыть инструменты бросков">×</button></div>
@@ -188,6 +194,42 @@ import '../styles/global.css';
               </div>
               <p id="initiative-message" class="message" role="status" aria-live="polite"></p>
             </div>
+          </aside>
+          <aside id="drawing-panel" class="floating-dice-panel drawing-panel gm-only" data-manual-visibility="true" aria-label="Рисование на доске" hidden>
+            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Разметка</p><h2>Рисование</h2></div><button id="drawing-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель рисования на место">⌖</button><button id="drawing-close" class="icon-button" type="button" aria-label="Закрыть панель рисования">×</button></div>
+            <div class="drawing-section">
+              <span class="drawing-label">Инструмент</span>
+              <div class="drawing-tools" role="group" aria-label="Инструмент рисования">
+                <button class="drawing-tool" type="button" data-drawing-tool="line" title="Линия" aria-pressed="false">╱</button>
+                <button class="drawing-tool" type="button" data-drawing-tool="square" title="Квадрат" aria-pressed="false">□</button>
+                <button class="drawing-tool" type="button" data-drawing-tool="rectangle" title="Прямоугольник" aria-pressed="false">▭</button>
+                <button class="drawing-tool" type="button" data-drawing-tool="circle" title="Круг" aria-pressed="false">○</button>
+                <button class="drawing-tool" type="button" data-drawing-tool="ellipse" title="Овал" aria-pressed="false">⬭</button>
+                <button class="drawing-tool" type="button" data-drawing-tool="triangle" title="Треугольник" aria-pressed="false">△</button>
+                <button id="drawing-select" class="drawing-tool" type="button" title="Обычный режим" aria-pressed="false">↖</button>
+              </div>
+            </div>
+            <div class="drawing-section">
+              <span class="drawing-label">Цвет</span>
+              <div class="drawing-swatches" role="group" aria-label="Цвет контура">
+                <button class="drawing-swatch" type="button" data-shape-color="red" title="Красный" aria-pressed="false"></button>
+                <button class="drawing-swatch" type="button" data-shape-color="blue" title="Синий" aria-pressed="false"></button>
+                <button class="drawing-swatch" type="button" data-shape-color="yellow" title="Жёлтый" aria-pressed="false"></button>
+                <button class="drawing-swatch" type="button" data-shape-color="green" title="Зелёный" aria-pressed="false"></button>
+                <button class="drawing-swatch" type="button" data-shape-color="white" title="Белый" aria-pressed="false"></button>
+                <button class="drawing-swatch" type="button" data-shape-color="black" title="Чёрный" aria-pressed="false"></button>
+              </div>
+            </div>
+            <div class="drawing-section">
+              <span class="drawing-label">Толщина</span>
+              <div class="drawing-widths" role="group" aria-label="Толщина линии">
+                <button class="drawing-width" type="button" data-shape-width="2" aria-pressed="false">Тонкая</button>
+                <button class="drawing-width" type="button" data-shape-width="4" aria-pressed="false">Средняя</button>
+                <button class="drawing-width" type="button" data-shape-width="8" aria-pressed="false">Толстая</button>
+              </div>
+            </div>
+            <p id="drawing-layer-hint" class="panel-note drawing-hint">Выберите слой доски.</p>
+            <p class="panel-note">Перетащите по доске, чтобы создать фигуру. Esc — выйти из режима рисования.</p>
           </aside>
         </section>
 
