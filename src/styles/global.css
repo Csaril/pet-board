@@ -2807,12 +2807,25 @@ button.bleach-reaction-form-submit {
   accent-color: var(--accent);
 }
 .bleach-wtm-awakenings {
-  display: grid;
-  gap: 5px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
   padding: 7px 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-secondary);
+}
+.bleach-wtm-awakenings-title {
+  flex: 0 0 auto;
+  font-size: 10px;
+  letter-spacing: .04em;
+}
+.bleach-wtm-awakenings-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 .bleach-wtm-awakening-toggle {
   display: inline-flex;

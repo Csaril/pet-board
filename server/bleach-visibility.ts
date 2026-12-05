@@ -66,7 +66,7 @@ function restrictedV4(source: BleachWtmV4SheetData): BleachWtmV4SheetData {
     attributes: createV4Attributes(),
     skills: createV4Skills(),
     modifiers: { hp: 0, reiatsu: 0, speed: 0, strength: 0 },
-    resources: { hp: source.resources.hp, reiatsu: source.resources.reiatsu, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
+    resources: { hp: source.resources.hp, reiatsu: source.resources.reiatsu, revancha: 0, combo: 0, dragonScales: 0, ginto: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: 0,
     experienceAvailable: 0,
     experienceExpenses: [],
@@ -84,7 +84,7 @@ function restrictedV4(source: BleachWtmV4SheetData): BleachWtmV4SheetData {
 function emptyV4(): BleachWtmV4SheetData {
   return {
     ...createDefaultBleachWtmV4SheetData(),
-    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
+    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, ginto: 0, firstTransformation: false, secondTransformation: false },
     viewer: { restricted: true, maxHp: 0, maxReiatsu: 0, speed: 0 },
   };
 }

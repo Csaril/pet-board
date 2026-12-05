@@ -431,9 +431,9 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:resource:set': {
-      assertKeys(command, ['hp', 'reiatsu', 'revancha', 'combo', 'dragonScales', 'firstTransformation', 'secondTransformation'], 'Команда ресурсов Bleach-WTM');
+      assertKeys(command, ['hp', 'reiatsu', 'revancha', 'combo', 'dragonScales', 'ginto', 'firstTransformation', 'secondTransformation'], 'Команда ресурсов Bleach-WTM');
       if (!owns(command, 'hp') && !owns(command, 'reiatsu') && !owns(command, 'revancha') && !owns(command, 'combo')
-        && !owns(command, 'dragonScales') && !owns(command, 'firstTransformation') && !owns(command, 'secondTransformation')) {
+        && !owns(command, 'dragonScales') && !owns(command, 'ginto') && !owns(command, 'firstTransformation') && !owns(command, 'secondTransformation')) {
         throw new BoardCommandError('Укажите значение ресурса Bleach-WTM.');
       }
       const data = readSheetData(sheet);
@@ -445,6 +445,9 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       if (owns(command, 'dragonScales') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess)) {
         throw new BoardCommandError('Счётчик Чешуек дракона доступен только при способности «Принцесса-дракон».');
+      }
+      if (owns(command, 'ginto') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaGinto)) {
+        throw new BoardCommandError('Счётчик Гинто доступен только при способности «Гинто».');
       }
       if (owns(command, 'firstTransformation') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)) {
         throw new BoardCommandError('Первая трансформация доступна только при соответствующей способности.');
@@ -466,6 +469,9 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       if (owns(command, 'dragonScales')) {
         data.resources.dragonScales = integer(command.dragonScales, 'Чешуйки дракона', 0, 1_000_000);
+      }
+      if (owns(command, 'ginto')) {
+        data.resources.ginto = integer(command.ginto, 'Гинто', 0, 1_000_000);
       }
       if (owns(command, 'firstTransformation')) {
         if (typeof command.firstTransformation !== 'boolean') throw new BoardCommandError('Недопустимое состояние первой трансформации.');
@@ -870,7 +876,9 @@ function createReaction(context: SystemSheetCommandContext): void {
   const rawIncomingDamage = incomingDamage;
   let revanchaGained = 0;
   if (kind === 'block') {
-    const absorbed = bleachWtmBlockDamageAbsorbed(data.abilities, rawIncomingDamage);
+    const attackDamage = attack.bleachAttack.successes + attack.bleachAttack.weaponDamage;
+    const receivedDamage = rawIncomingDamage;
+    const absorbed = bleachWtmBlockDamageAbsorbed(data.abilities, attackDamage, receivedDamage);
     if (absorbed > 0) {
       const before = data.resources.revancha;
       data.resources.revancha = Math.max(0, Math.min(before + absorbed, derived.maxReiatsu));
@@ -1008,7 +1016,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (command.type !== 'dice:bleach') {
     throw new BoardCommandError('Неизвестная команда броска Bleach-WTM.');
   }
-  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage']);
+  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil']);
   if (Object.keys(command).some((key) => !allowedKeys.has(key))) {
     throw new BoardCommandError('Некорректная команда броска Bleach-WTM.');
   }
@@ -1082,6 +1090,21 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     hadoDamage = integer(command.hadoDamage, 'урон Хадо', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
   } else if (command.hadoDamage !== undefined) {
     throw new BoardCommandError('Урон Хадо указывается только при включённом Хадо.');
+  }
+  const heiligPfeil = command.heiligPfeil === undefined
+    ? 0
+    : integer(command.heiligPfeil, 'Heilig Pfeil', 0, BLEACH_WTM_LIMITS.statMax);
+  if (heiligPfeil > 0) {
+    if (rollType !== 'attack') throw new BoardCommandError('Heilig Pfeil доступен только для атаки.');
+    if (!bleachWtmHasMechanic(data?.abilities ?? [], BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen)) {
+      throw new BoardCommandError('Способность «Heilig Bogen» отсутствует на листе.');
+    }
+    if (heiligPfeil > data!.skills.reiatsuControl) {
+      throw new BoardCommandError(`Heilig Pfeil не может превышать Контроль Реяцу (${data!.skills.reiatsuControl}).`);
+    }
+    if (heiligPfeil > data!.resources.reiatsu) {
+      throw new BoardCommandError('Недостаточно текущего Реяцу для Heilig Pfeil. Уменьшите значение.');
+    }
   }
 
   let baseDiceCount: number;
@@ -1158,8 +1181,16 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       attackDamageModifier,
       hadoEnabled,
       hadoDamage,
-      weaponDamage: hadoEnabled ? hadoDamage : derived.weaponDamage + attackDamageModifier,
+      heiligPfeil,
+      weaponDamage: bleachWtmHasMechanic(data!.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen)
+        ? (hadoEnabled ? hadoDamage : 0) + heiligPfeil + data!.weaponDamageModifier + attackDamageModifier
+        : hadoEnabled ? hadoDamage : derived.weaponDamage + attackDamageModifier,
     };
+  }
+
+  if (heiligPfeil > 0 && sheet) {
+    data!.resources.reiatsu = Math.max(BLEACH_WTM_LIMITS.resourceMin, data!.resources.reiatsu - heiligPfeil);
+    saveData(store, sheet.id, data!);
   }
 
   return {

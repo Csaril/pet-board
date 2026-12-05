@@ -461,6 +461,8 @@ export interface BleachAttackSnapshot {
   /** Hado replaces the ordinary weapon formula for this attack only. */
   hadoEnabled?: boolean;
   hadoDamage?: number;
+  /** Temporary Heilig Pfeil bonus for one Heilig Bogen attack. */
+  heiligPfeil?: number;
   /** Strength + Strength modifier + weapon modifier + temporary attack modifier. */
   weaponDamage: number;
 }

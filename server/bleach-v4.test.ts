@@ -11,6 +11,7 @@ import {
 import {
   BLEACH_WTM_MECHANIC_IDS,
   bleachWtmFinalizeIncomingDamage,
+  bleachWtmBlockDamageAbsorbed,
   bleachWtmOnEncounterStart,
   type BleachWtmMechanicId,
 } from '../src/modules/system/bleach-wtm/mechanics.js';
@@ -130,7 +131,7 @@ test('каталог: ровно 26 тестовых записей, по две
       );
     }
     // Code-backed mechanics are merged, not stored as seeds.
-    assert.equal(catalogFor(store, gm).entries.filter((entry) => entry.mechanicId).length, 10);
+    assert.equal(catalogFor(store, gm).entries.filter((entry) => entry.mechanicId).length, 12);
   }));
 
 test('каталог: удалённая запись не возвращается после повторного сидирования', () =>
@@ -149,7 +150,7 @@ test('каталог: игрок не получает NPC-раздел, вед�
     assert.ok(playerCatalog.entries.every((entry) => entry.scope === 'player'));
     assert.ok(!playerCatalog.entries.some((entry) => entry.section.startsWith('npc_')));
     assert.ok(!playerCatalog.entries.some((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.hollowHierro));
-    assert.equal(playerCatalog.entries.filter((entry) => entry.mechanicId).length, 9);
+    assert.equal(playerCatalog.entries.filter((entry) => entry.mechanicId).length, 11);
 
     const gmCatalog = catalogFor(store, gm);
     assert.ok(gmCatalog.entries.some((entry) => entry.scope === 'npc'));
@@ -547,6 +548,106 @@ test('механика: Комбо ограничено 0–4, сбрасыва�
     assert.equal(dataOf(store, sheetId).resources.combo, 0);
   }));
 
+test('механика: Heilig Pfeil списывает Реяцу один раз и сохраняет итоговый урон', () =>
+  withStore('heilig-pfeil', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Исида');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.reiryokuLevel = 1;
+    data.resources.reiatsu = 8;
+    data.attributes.strength = 10;
+    data.modifiers.strength = 20;
+    data.skills.reiatsuControl = 3;
+    data.weaponDamageModifier = 2;
+    data.skills.ranged = 1;
+    data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen, 0)];
+    storeData(store, sheetId, data);
+
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: {
+        type: 'dice:bleach',
+        sheetId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'ranged' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+        heiligPfeil: 3,
+        requestId: 'heilig-1',
+      },
+    });
+    assert.equal(attack.bleachAttack?.weaponDamage, 5);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 4);
+    store.saveDiceRoll(attack);
+
+    const repeated = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: {
+        type: 'dice:bleach',
+        sheetId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'ranged' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+        heiligPfeil: 3,
+        requestId: 'heilig-1',
+      },
+    });
+    assert.equal(repeated.id, attack.id);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 4);
+
+    assert.throws(() => bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: {
+        type: 'dice:bleach',
+        sheetId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'ranged' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+        heiligPfeil: 6,
+      },
+    }), /Контроль Реяцу|Недостаточно/);
+  }));
+
+test('механика: Гинто хранится вручную и не сбрасывается инициативой', () =>
+  withStore('ginto', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Исида Гинто');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaGinto, 0)];
+    storeData(store, sheetId, data);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, ginto: 7 });
+    assert.equal(dataOf(store, sheetId).resources.ginto, 7);
+
+    await executeInitiativeCommand(store, gm, { type: 'initiative:generate' });
+    assert.equal(dataOf(store, sheetId).resources.ginto, 7);
+
+    data.abilities = [];
+    storeData(store, sheetId, data);
+    assert.equal(dataOf(store, sheetId).resources.ginto, 0);
+  }));
+
 test('механика: Трансформированная рука добавляет бонусы к урону и блоку', () => {
   const data = createDefaultBleachWtmV4SheetData();
   data.attributes = { ...data.attributes, strength: 5 };
@@ -575,6 +676,15 @@ test('механика: Иерро уменьшает уже итоговый у
   assert.deepEqual(bleachWtmFinalizeIncomingDamage(hierro, 5), { damage: 4, reduced: 1 });
   assert.deepEqual(bleachWtmFinalizeIncomingDamage(hierro, 1), { damage: 0, reduced: 1 });
   assert.deepEqual(bleachWtmFinalizeIncomingDamage([], 5), { damage: 5, reduced: 0 });
+});
+
+test('Revancha: поглощённый блок начисляет разницу исходящего и полученного урона', () => {
+  const carriers = [{ mechanicId: BLEACH_WTM_MECHANIC_IDS.chadRevancha }];
+  assert.equal(bleachWtmBlockDamageAbsorbed(carriers, 8, 1), 7);
+  assert.equal(bleachWtmBlockDamageAbsorbed(carriers, 8, 3), 5);
+  assert.equal(bleachWtmBlockDamageAbsorbed(carriers, 8, 6), 2);
+  assert.equal(bleachWtmBlockDamageAbsorbed(carriers, 8, 8), 0);
+  assert.equal(bleachWtmBlockDamageAbsorbed([], 8, 1), 0);
 });
 
 test('механика: Revancha ограничена максимумом Реяцу и сбрасывается в начале встречи', () => {
@@ -784,9 +894,9 @@ test('реакция: блок Чада поглощает урон до Иер�
     assert.equal(reaction.weaponDamage, derived.blockWeaponDamage);
     assert.equal(reaction.rawIncomingDamage, 1);
     assert.equal(reaction.incomingDamage, 1);
-    assert.equal(reaction.revanchaGained, 1);
+    assert.equal(reaction.revanchaGained, 0);
     assert.equal(reaction.hierroReduced, 0);
-    assert.equal(dataOf(store, defenderId).resources.revancha, 1);
+    assert.equal(dataOf(store, defenderId).resources.revancha, 0);
 
     // The same requestId returns the existing reaction without a second charge.
     const repeated: SystemSheetCommandContext = {
@@ -795,7 +905,7 @@ test('реакция: блок Чада поглощает урон до Иер�
     };
     bleachV4.executeSheetCommand!(repeated);
     assert.equal((repeated.result as { reactionId: string }).reactionId, reactionId);
-    assert.equal(dataOf(store, defenderId).resources.revancha, 1);
+    assert.equal(dataOf(store, defenderId).resources.revancha, 0);
   }));
 
 test('реакция: Иерро NPC сводит минимальный блок 1 к 0', () =>

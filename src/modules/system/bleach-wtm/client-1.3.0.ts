@@ -24,6 +24,7 @@ import {
   BleachWtmSheetSchemaError,
   bleachWtmHasCombo,
   bleachWtmHasDragonScales,
+  bleachWtmHasGinto,
   bleachWtmHasRevancha,
   calculateBleachWtmDerived,
   effectiveBleachWtmV4Gallery,
@@ -102,6 +103,7 @@ export function createClientModule(): SystemClientModule {
   let componentAttackDamageModifier = 0;
   let componentHadoEnabled = false;
   let componentHadoDamage = 0;
+  let componentHeiligPfeil = 0;
   let selectedComponents: BleachStatRef[] = [];
   let selectionNotice = '';
   let focusedAbilityId: string | undefined;
@@ -564,7 +566,7 @@ export function createClientModule(): SystemClientModule {
     hadoCheckbox.type = 'checkbox';
     hadoCheckbox.checked = componentHadoEnabled;
     const hadoRow = el('label', 'bleach-wtm-hado-toggle');
-    hadoRow.append(hadoCheckbox, el('span', '', 'Хадо'));
+    hadoRow.append(el('span', '', 'Хадо'), hadoCheckbox);
     hadoRow.hidden = !hasHado;
     const hadoInput = el('input', 'bleach-wtm-roll-popover-modifier');
     hadoInput.type = 'number';
@@ -576,6 +578,17 @@ export function createClientModule(): SystemClientModule {
     const hadoField = labeled('Урон Хадо', hadoInput, 'bleach-wtm-field bleach-wtm-roll-popover-field');
     hadoField.hidden = true;
     popover.append(hadoRow, hadoField);
+
+    const hasHeiligBogen = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen);
+    const heiligInput = el('input', 'bleach-wtm-roll-popover-modifier');
+    heiligInput.type = 'number';
+    heiligInput.min = '0';
+    heiligInput.step = '1';
+    heiligInput.value = String(componentHeiligPfeil);
+    heiligInput.setAttribute('aria-label', 'Дополнительный урон Heilig Pfeil');
+    const heiligField = labeled('Heilig Pfeil', heiligInput, 'bleach-wtm-field bleach-wtm-roll-popover-field');
+    heiligField.hidden = true;
+    popover.append(heiligField);
 
     const reiryokuValue = el('strong', 'bleach-wtm-roll-popover-reiryoku-value');
     const reiryokuHint = el('span', 'bleach-wtm-roll-popover-hint');
@@ -649,6 +662,24 @@ export function createClientModule(): SystemClientModule {
       return { ok: true, value: parsed };
     };
 
+    const readHeiligPfeil = (): { ok: true; value: number } | { ok: false; error: string } => {
+      const raw = heiligInput.value.trim();
+      if (!raw) return { ok: true, value: 0 };
+      if (!/^\d+$/.test(raw)) return { ok: false, error: 'Heilig Pfeil должен быть неотрицательным целым числом.' };
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed)) return { ok: false, error: 'Некорректное значение Heilig Pfeil.' };
+      const limit = Math.min(data.skills.reiatsuControl, data.resources.reiatsu);
+      if (parsed > limit) {
+        return {
+          ok: false,
+          error: parsed > data.skills.reiatsuControl
+            ? `Heilig Pfeil не может превышать Контроль Реяцу (${data.skills.reiatsuControl}).`
+            : `Недостаточно Реяцу. Максимум для расхода: ${limit}.`,
+        };
+      }
+      return { ok: true, value: parsed };
+    };
+
     const sync = (): void => {
       check = validateBleachRollSelection(selection, data);
       clearButton.disabled = selection.length === 0;
@@ -661,6 +692,7 @@ export function createClientModule(): SystemClientModule {
       attackDamagePreview.hidden = !attackMode;
       hadoRow.hidden = !attackMode || !hasHado;
       hadoField.hidden = !attackMode || !hasHado || !hadoCheckbox.checked;
+      heiligField.hidden = !attackMode || !hasHeiligBogen;
       reiryokuValue.textContent = String(data.reiryokuLevel);
       reiryokuHint.textContent = `Доступно бонусных единиц: ${data.reiryokuLevel}`;
       if (!check.ok) {
@@ -680,6 +712,19 @@ export function createClientModule(): SystemClientModule {
       base.textContent = `${first.value} + ${second.value} = ${check.baseDiceCount}d10`;
 
       if (attackMode) {
+        if (hasHeiligBogen) {
+          const heilig = readHeiligPfeil();
+          if (!heilig.ok) {
+            attackDamagePreview.textContent = heilig.error;
+            attackDamagePreview.classList.add('is-error');
+            total.textContent = `База: ${check.baseDiceCount}d10`;
+            error.textContent = heilig.error;
+            error.hidden = false;
+            submit.disabled = true;
+            return;
+          }
+          componentHeiligPfeil = heilig.value;
+        }
         if (hadoCheckbox.checked) {
           const hado = readHadoDamage();
           if (!hado.ok) {
@@ -694,9 +739,24 @@ export function createClientModule(): SystemClientModule {
           componentHadoEnabled = true;
           componentHadoDamage = hado.value;
           attackDamagePreview.classList.remove('is-error');
-          attackDamagePreview.textContent = `Хадо заменяет базовый урон оружия: ${hado.value}`;
+          attackDamagePreview.textContent = `Хадо заменяет базовый урон оружия: ${hado.value}${componentHeiligPfeil ? ` + Heilig Pfeil ${componentHeiligPfeil}` : ''} + мод. оружия ${data.weaponDamageModifier} = ${hado.value + componentHeiligPfeil + data.weaponDamageModifier}`;
         } else {
           componentHadoEnabled = false;
+        if (hasHeiligBogen) {
+          const attackDamage = readAttackDamageModifier();
+          if (!attackDamage.ok) {
+            attackDamagePreview.textContent = attackDamage.error;
+            attackDamagePreview.classList.add('is-error');
+            total.textContent = `База: ${check.baseDiceCount}d10`;
+            error.textContent = attackDamage.error;
+            error.hidden = false;
+            submit.disabled = true;
+            return;
+          }
+          componentAttackDamageModifier = attackDamage.value;
+          attackDamagePreview.classList.remove('is-error');
+          attackDamagePreview.textContent = `Heilig Bogen 0 + Heilig Pfeil ${componentHeiligPfeil} + мод. оружия ${data.weaponDamageModifier}${attackDamage.value ? ` + мод. атаки ${attackDamage.value}` : ''} = ${componentHeiligPfeil + data.weaponDamageModifier + attackDamage.value}`;
+        } else {
         const attackDamage = readAttackDamageModifier();
         if (!attackDamage.ok) {
           attackDamagePreview.textContent = attackDamage.error;
@@ -720,6 +780,7 @@ export function createClientModule(): SystemClientModule {
         }
         parts.push(`атака ${attackDamage.value}`);
         attackDamagePreview.textContent = `${parts.join(' + ')} = ${derived.weaponDamage + attackDamage.value}`;
+        }
         }
       }
 
@@ -761,6 +822,7 @@ export function createClientModule(): SystemClientModule {
       sync();
     });
     hadoInput.addEventListener('input', sync);
+    heiligInput.addEventListener('input', sync);
     clearButton.addEventListener('click', () => {
       selection = [];
       selectedComponents = [];
@@ -768,7 +830,9 @@ export function createClientModule(): SystemClientModule {
       componentAttackDamageModifier = 0;
       componentHadoEnabled = false;
       componentHadoDamage = 0;
+      componentHeiligPfeil = 0;
       attackDamageInput.value = '0';
+      heiligInput.value = '0';
       selectionNotice = '';
       rerender();
     });
@@ -794,6 +858,7 @@ export function createClientModule(): SystemClientModule {
       let attackDamage = 0;
       let hadoEnabled = false;
       let hadoDamage = 0;
+      let heiligPfeil = 0;
       if (rollType === 'attack') {
         const attackDamageCheck = readAttackDamageModifier();
         if (!attackDamageCheck.ok) {
@@ -813,6 +878,16 @@ export function createClientModule(): SystemClientModule {
           }
           hadoDamage = hadoCheck.value;
         }
+        if (hasHeiligBogen) {
+          const heiligCheck = readHeiligPfeil();
+          if (!heiligCheck.ok) {
+            error.textContent = heiligCheck.error;
+            error.hidden = false;
+            return;
+          }
+          heiligPfeil = heiligCheck.value;
+          componentHeiligPfeil = heiligPfeil;
+        }
       }
       const sheetId = currentSheet.id;
       componentRollModifier = modifier.value;
@@ -831,6 +906,7 @@ export function createClientModule(): SystemClientModule {
       if (rollType === 'attack') {
         command.hadoEnabled = hadoEnabled;
         if (hadoEnabled) command.hadoDamage = hadoDamage;
+        if (hasHeiligBogen) command.heiligPfeil = heiligPfeil;
       }
       void services().command('dice:bleach', command).then((ok) => {
         if (closed) return;
@@ -1055,6 +1131,38 @@ export function createClientModule(): SystemClientModule {
     return card;
   }
 
+  function renderGintoEffect(
+    data: BleachWtmV4SheetData,
+    options: SystemSheetRenderOptions,
+  ): HTMLElement {
+    const row = el('div', 'bleach-wtm-revancha-effect');
+    const label = el('div', 'bleach-wtm-revancha-label');
+    label.append(el('strong', 'bleach-wtm-revancha-title', 'Гинто'), el('span', 'bleach-wtm-revancha-note', 'Ручной счётчик'));
+    row.append(label);
+    row.append(el('span', 'bleach-wtm-revancha-ratio', String(data.resources.ginto)));
+    if (!options.canEdit) return row;
+    const commit = (value: number): void => {
+      void sendSheetCommand('sheet:bleach:resource:set', { ginto: Math.max(0, value) });
+    };
+    const controls = el('div', 'bleach-wtm-revancha-controls');
+    const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
+    dec.addEventListener('click', () => commit(data.resources.ginto - 1));
+    const direct = el('input', 'bleach-wtm-revancha-input');
+    direct.type = 'number';
+    direct.min = '0';
+    direct.value = String(data.resources.ginto);
+    direct.setAttribute('aria-label', 'Гинто: текущее значение');
+    direct.addEventListener('change', () => {
+      const parsed = Number.parseInt(direct.value, 10);
+      commit(Number.isSafeInteger(parsed) ? parsed : data.resources.ginto);
+    });
+    const inc = el('button', 'secondary bleach-wtm-revancha-step-btn', '+');
+    inc.addEventListener('click', () => commit(data.resources.ginto + 1));
+    controls.append(dec, direct, inc);
+    row.append(controls);
+    return row;
+  }
+
   function renderDragonScalesEffect(
     data: BleachWtmV4SheetData,
     options: SystemSheetRenderOptions,
@@ -1093,7 +1201,8 @@ export function createClientModule(): SystemClientModule {
     options: SystemSheetRenderOptions,
   ): HTMLElement {
     const group = el('div', 'bleach-wtm-awakenings');
-    group.append(el('strong', 'bleach-wtm-revancha-title', 'Пробуждение'));
+    group.append(el('strong', 'bleach-wtm-awakenings-title', 'Пробуждение'));
+    const row = el('div', 'bleach-wtm-awakenings-row');
     const items = [
       {
         mechanicId: BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation,
@@ -1116,12 +1225,15 @@ export function createClientModule(): SystemClientModule {
       input.checked = item.active;
       input.disabled = !options.canEdit;
       input.setAttribute('aria-label', item.label);
+      input.title = item.label;
+      label.title = item.label;
       input.addEventListener('change', () => {
         void sendSheetCommand('sheet:bleach:resource:set', { [item.field]: input.checked });
       });
-      label.append(input, el('span', '', item.label));
-      group.append(label);
+      label.append(input);
+      row.append(label);
     }
+    group.append(row);
     return group;
   }
 
@@ -1398,9 +1510,10 @@ export function createClientModule(): SystemClientModule {
     const hasRevancha = bleachWtmHasRevancha(data);
     const hasCombo = bleachWtmHasCombo(data);
     const hasDragonScales = bleachWtmHasDragonScales(data);
+    const hasGinto = bleachWtmHasGinto(data);
     const hasAwakenings = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
       || bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation);
-    if (!data.effects.length && !hasRevancha && !hasCombo && !hasDragonScales && !hasAwakenings) {
+    if (!data.effects.length && !hasRevancha && !hasCombo && !hasDragonScales && !hasGinto && !hasAwakenings) {
       bar.append(el('p', 'bleach-wtm-effects-empty', 'Нет активных эффектов'));
       return bar;
     }
@@ -1414,6 +1527,9 @@ export function createClientModule(): SystemClientModule {
     }
     if (hasDragonScales) {
       list.append(renderDragonScalesEffect(data, options));
+    }
+    if (hasGinto) {
+      list.append(renderGintoEffect(data, options));
     }
     if (hasAwakenings) {
       list.append(renderAwakeningsEffect(data, options));

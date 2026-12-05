@@ -17,6 +17,8 @@ export const BLEACH_WTM_MECHANIC_IDS = {
   inoueDragonPrincess: 'inoue_dragon_princess',
   inoueFirstTransformation: 'inoue_first_transformation',
   inoueSecondTransformation: 'inoue_second_transformation',
+  ishidaHeiligBogen: 'ishida_heilig_bogen',
+  ishidaGinto: 'ishida_ginto',
   hollowHierro: 'hollow_hierro',
 } as const;
 
@@ -124,6 +126,24 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     section: 'personal_inoue',
     tier: 1,
     orderIndex: 108,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen,
+    name: 'Heilig Bogen',
+    description: 'Священный лук квинси. Heilig Pfeil позволяет временно увеличить урон атаки ценой Реяцу.',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 1,
+    orderIndex: 109,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaGinto,
+    name: 'Гинто',
+    description: 'Ручной счётчик заполнения тонких трубок из Рейши. Значение изменяется только вручную и сохраняется между боями.',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 1,
+    orderIndex: 110,
   },
 ] as const;
 
@@ -255,10 +275,11 @@ export function bleachWtmFinalizeIncomingDamage(
  */
 export function bleachWtmBlockDamageAbsorbed(
   carriers: readonly MechanicCarrier[],
-  blockedDamage: number,
+  attackDamage: number,
+  receivedDamage: number,
 ): number {
   if (!bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadRevancha)) return 0;
-  return Math.max(0, blockedDamage);
+  return Math.max(0, attackDamage - receivedDamage);
 }
 
 /** onEncounterStart: a new encounter always starts with zero Revancha. */

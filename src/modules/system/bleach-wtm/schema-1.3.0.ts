@@ -89,6 +89,8 @@ export interface BleachWtmResources {
   /** Independent awakening toggles in the shared «Пробуждение» effect group. */
   firstTransformation: boolean;
   secondTransformation: boolean;
+  /** Manual Ginto divisions for Uryu Ishida. */
+  ginto: number;
 }
 
 export interface BleachWtmV4SheetData {
@@ -164,7 +166,7 @@ export function createDefaultBleachWtmV4SheetData(): BleachWtmV4SheetData {
     attributes: createDefaultAttributes(),
     skills: createDefaultSkills(),
     modifiers: { hp: 0, reiatsu: 0, speed: 0, strength: 0 },
-    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
+    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, ginto: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: 0,
     experienceAvailable: 0,
     experienceExpenses: [],
@@ -262,6 +264,10 @@ export function bleachWtmHasDragonScales(data: BleachWtmV4SheetData): boolean {
   return bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess);
 }
 
+export function bleachWtmHasGinto(data: BleachWtmV4SheetData): boolean {
+  return bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaGinto);
+}
+
 /**
  * Clamps current resources when maximums drop. The Revancha counter exists
  * only while its ability is present and can never exceed max Reiatsu.
@@ -278,6 +284,9 @@ export function clampBleachWtmResources(data: BleachWtmV4SheetData): BleachWtmV4
     : 0;
   data.resources.dragonScales = bleachWtmHasDragonScales(data)
     ? Math.max(0, data.resources.dragonScales)
+    : 0;
+  data.resources.ginto = bleachWtmHasGinto(data)
+    ? Math.max(0, data.resources.ginto)
     : 0;
   data.resources.firstTransformation = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
     ? data.resources.firstTransformation
@@ -439,7 +448,7 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     attributes: parseAttributes(value.attributes),
     skills: parseSkills(value.skills),
     modifiers: parseModifiers(value.modifiers),
-    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
+    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, ginto: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: clampInt(value.weaponDamageModifier, 0, BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax),
     experienceAvailable: clampInt(value.experienceAvailable, 0, 0, BLEACH_WTM_LIMITS.experienceMax),
     experienceExpenses: parseExpenses(value.experienceExpenses),
@@ -455,6 +464,9 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     combo: 0,
     dragonScales: typeof rawResources?.dragonScales === 'number'
       ? clampInt(rawResources.dragonScales, 0, 0, 1_000_000)
+      : 0,
+    ginto: typeof rawResources?.ginto === 'number'
+      ? clampInt(rawResources.ginto, 0, 0, 1_000_000)
       : 0,
     firstTransformation: typeof rawResources?.firstTransformation === 'boolean'
       && bleachWtmHasMechanic(base.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
@@ -472,6 +484,7 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     revancha: clampInt(rawResources?.revancha, 0, 0, Math.max(0, derived.maxReiatsu)),
     combo: clampInt(rawResources?.combo, 0, 0, 4),
     dragonScales: clampInt(rawResources?.dragonScales, 0, 0, 1_000_000),
+    ginto: clampInt(rawResources?.ginto, 0, 0, 1_000_000),
     firstTransformation: typeof rawResources?.firstTransformation === 'boolean'
       && bleachWtmHasMechanic(base.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
       ? rawResources.firstTransformation
@@ -492,7 +505,7 @@ function fromV3(v3: BleachWtmV3SheetData): BleachWtmV4SheetData {
     attributes: { ...v3.attributes },
     skills: { ...v3.skills },
     modifiers: { ...v3.modifiers },
-    resources: { hp: v3.resources.hp, reiatsu: v3.resources.reiatsu, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
+    resources: { hp: v3.resources.hp, reiatsu: v3.resources.reiatsu, revancha: 0, combo: 0, dragonScales: 0, ginto: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: v3.weaponDamageModifier,
     experienceAvailable: v3.experienceAvailable,
     experienceExpenses: v3.experienceExpenses.map((entry) => ({ ...entry })),
