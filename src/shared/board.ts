@@ -458,6 +458,9 @@ export interface BleachAttackSnapshot {
   weaponDamageModifier: number;
   /** Temporary weapon damage modifier entered for this attack only. */
   attackDamageModifier: number;
+  /** Hado replaces the ordinary weapon formula for this attack only. */
+  hadoEnabled?: boolean;
+  hadoDamage?: number;
   /** Strength + Strength modifier + weapon modifier + temporary attack modifier. */
   weaponDamage: number;
 }

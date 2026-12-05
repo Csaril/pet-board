@@ -11,6 +11,12 @@ export const BLEACH_WTM_MECHANIC_IDS = {
   chadMightyPhysique: 'chad_mighty_physique',
   chadRevancha: 'chad_revancha',
   chadTransformedArm: 'chad_transformed_arm',
+  ichigoZanpakuto: 'ichigo_zanpakuto',
+  ichigoFuriousFighter: 'ichigo_furious_fighter',
+  hado: 'hado_application',
+  inoueDragonPrincess: 'inoue_dragon_princess',
+  inoueFirstTransformation: 'inoue_first_transformation',
+  inoueSecondTransformation: 'inoue_second_transformation',
   hollowHierro: 'hollow_hierro',
 } as const;
 
@@ -64,6 +70,60 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     section: 'npc_hollow',
     tier: null,
     orderIndex: 100,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ichigoZanpakuto,
+    name: 'Обладатель огромного Занпакто',
+    description: 'Занпакто Ичиго пока и не имеет имени, но уже представляет собой грозное оружие, длиной с целого Ичиго. Базовый урон Занпакто Ичиго — 2.',
+    scope: 'player',
+    section: 'personal_ichigo',
+    tier: 1,
+    orderIndex: 103,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter,
+    name: 'Неистовый боец',
+    description: 'Ичиго получает ручной счётчик комбо от 0 до 4. В начале боя счётчик сбрасывается до 0.',
+    scope: 'player',
+    section: 'personal_ichigo',
+    tier: 1,
+    orderIndex: 104,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.hado,
+    name: 'Применение Хадо',
+    description: 'Особые знания Шинигами позволяют применять заклинания, чья суть вписана в мироустройство.',
+    scope: 'player',
+    section: 'kido_hado',
+    tier: null,
+    orderIndex: 105,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess,
+    name: 'Принцесса-дракон',
+    description: 'Сила, пробудившаяся в Орихимэ, желание быть сильной и помогать своим друзьям обрели образ дракона. Используя передачу пламени, на теле Орихимэ появляются чешуйки дракона.',
+    scope: 'player',
+    section: 'personal_inoue',
+    tier: 1,
+    orderIndex: 106,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation,
+    name: 'Первая трансформация',
+    description: 'Поглощая крупицу накопившейся в ней энергии, Орихимэ пробуждает драконью силу внутри себя. Полным действием совершите превращение: максимум Реяцу увеличивается на 5, восстанавливается 10 Реяцу, а урон оружия увеличивается на 1.',
+    scope: 'player',
+    section: 'personal_inoue',
+    tier: 1,
+    orderIndex: 107,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation,
+    name: 'Вторая трансформация',
+    description: 'Из висков Орихимэ вырывается пара рогов, направленных вверх. Полным действием совершите превращение: максимум Реяцу увеличивается на 5 и восстанавливается 10 Реяцу.',
+    scope: 'player',
+    section: 'personal_inoue',
+    tier: 1,
+    orderIndex: 108,
   },
 ] as const;
 
@@ -163,7 +223,10 @@ export function bleachWtmDeriveStatEffects(carriers: readonly MechanicCarrier[])
  * the ordinary Strength-based weapon formula; it never replaces that formula.
  */
 export function bleachWtmPrepareAttack(carriers: readonly MechanicCarrier[]): number {
-  return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadTransformedArm) ? 1 : 0;
+  let bonus = 0;
+  if (bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadTransformedArm)) bonus += 1;
+  if (bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.ichigoZanpakuto)) bonus += 2;
+  return bonus;
 }
 
 /**

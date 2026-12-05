@@ -291,7 +291,7 @@ function restoreRoundReiatsu(store: RoomStore, sheetIds: readonly string[]): num
  * reset (or otherwise touch) the same sheet twice. Panel opens, round ends and
  * reordering never call this.
  */
-function resetEncounterRevancha(store: RoomStore): number {
+function resetEncounterResources(store: RoomStore): number {
   const sheetIds = new Set<string>();
   for (const token of store.getBoardTokens(store.activeScene)) {
     if (token.sheetId) sheetIds.add(token.sheetId);
@@ -306,10 +306,35 @@ function resetEncounterRevancha(store: RoomStore): number {
     } catch {
       continue;
     }
-    if (!bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.chadRevancha)) continue;
-    const next = bleachWtmOnEncounterStart(data.abilities);
-    if (data.resources.revancha === next) continue;
-    data.resources.revancha = next;
+    let changed = false;
+    if (bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.chadRevancha)) {
+      const next = bleachWtmOnEncounterStart(data.abilities);
+      if (data.resources.revancha !== next) {
+        data.resources.revancha = next;
+        changed = true;
+      }
+    }
+    if (bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter)) {
+      if (data.resources.combo !== 0) {
+        data.resources.combo = 0;
+        changed = true;
+      }
+    }
+    if (bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess)) {
+      if (data.resources.dragonScales !== 0) {
+        data.resources.dragonScales = 0;
+        changed = true;
+      }
+    }
+    if (data.resources.firstTransformation) {
+      data.resources.firstTransformation = false;
+      changed = true;
+    }
+    if (data.resources.secondTransformation) {
+      data.resources.secondTransformation = false;
+      changed = true;
+    }
+    if (!changed) continue;
     store.updateSheetSystemData(sheetId, data);
     reset += 1;
   }
@@ -326,7 +351,7 @@ function executeInitiativeCommand(context: SystemInitiativeCommandContext): unkn
     case 'initiative:generate': {
       assertKeys(command, [], 'Команда генерации инициативы');
       // New encounter: reset Revancha once per unique placed sheet.
-      resetEncounterRevancha(store);
+      resetEncounterResources(store);
       const initiative = store.setInitiative(buildInitiativeEntries(store));
       context.result = initiative;
       return initiative;
@@ -406,13 +431,26 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:resource:set': {
-      assertKeys(command, ['hp', 'reiatsu', 'revancha'], 'Команда ресурсов Bleach-WTM');
-      if (!owns(command, 'hp') && !owns(command, 'reiatsu') && !owns(command, 'revancha')) {
-        throw new BoardCommandError('Укажите значение здоровья, Реяцу или Revancha.');
+      assertKeys(command, ['hp', 'reiatsu', 'revancha', 'combo', 'dragonScales', 'firstTransformation', 'secondTransformation'], 'Команда ресурсов Bleach-WTM');
+      if (!owns(command, 'hp') && !owns(command, 'reiatsu') && !owns(command, 'revancha') && !owns(command, 'combo')
+        && !owns(command, 'dragonScales') && !owns(command, 'firstTransformation') && !owns(command, 'secondTransformation')) {
+        throw new BoardCommandError('Укажите значение ресурса Bleach-WTM.');
       }
       const data = readSheetData(sheet);
       if (owns(command, 'revancha') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.chadRevancha)) {
         throw new BoardCommandError('Счётчик Revancha доступен только при способности Revancha.');
+      }
+      if (owns(command, 'combo') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter)) {
+        throw new BoardCommandError('Счётчик Комбо доступен только при способности «Неистовый боец».');
+      }
+      if (owns(command, 'dragonScales') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess)) {
+        throw new BoardCommandError('Счётчик Чешуек дракона доступен только при способности «Принцесса-дракон».');
+      }
+      if (owns(command, 'firstTransformation') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)) {
+        throw new BoardCommandError('Первая трансформация доступна только при соответствующей способности.');
+      }
+      if (owns(command, 'secondTransformation') && !bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation)) {
+        throw new BoardCommandError('Вторая трансформация доступна только при соответствующей способности.');
       }
       if (owns(command, 'hp')) {
         data.resources.hp = integer(command.hp, 'здоровье', 0, BLEACH_WTM_LIMITS.experienceMax);
@@ -422,6 +460,38 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       if (owns(command, 'revancha')) {
         data.resources.revancha = integer(command.revancha, 'Revancha', 0, BLEACH_WTM_LIMITS.experienceMax);
+      }
+      if (owns(command, 'combo')) {
+        data.resources.combo = integer(command.combo, 'Комбо', 0, 4);
+      }
+      if (owns(command, 'dragonScales')) {
+        data.resources.dragonScales = integer(command.dragonScales, 'Чешуйки дракона', 0, 1_000_000);
+      }
+      if (owns(command, 'firstTransformation')) {
+        if (typeof command.firstTransformation !== 'boolean') throw new BoardCommandError('Недопустимое состояние первой трансформации.');
+        if (!data.resources.firstTransformation && command.firstTransformation) {
+          data.resources.firstTransformation = true;
+          const nextMax = calculateBleachWtmDerived(data).maxReiatsu;
+          data.resources.reiatsu = Math.max(
+            BLEACH_WTM_LIMITS.resourceMin,
+            Math.min(data.resources.reiatsu + 10, nextMax),
+          );
+        } else {
+          data.resources.firstTransformation = command.firstTransformation;
+        }
+      }
+      if (owns(command, 'secondTransformation')) {
+        if (typeof command.secondTransformation !== 'boolean') throw new BoardCommandError('Недопустимое состояние второй трансформации.');
+        if (!data.resources.secondTransformation && command.secondTransformation) {
+          data.resources.secondTransformation = true;
+          const nextMax = calculateBleachWtmDerived(data).maxReiatsu;
+          data.resources.reiatsu = Math.max(
+            BLEACH_WTM_LIMITS.resourceMin,
+            Math.min(data.resources.reiatsu + 10, nextMax),
+          );
+        } else {
+          data.resources.secondTransformation = command.secondTransformation;
+        }
       }
       clampBleachWtmResources(data);
       saveData(store, sheet.id, data);
@@ -938,7 +1008,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (command.type !== 'dice:bleach') {
     throw new BoardCommandError('Неизвестная команда броска Bleach-WTM.');
   }
-  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier']);
+  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage']);
   if (Object.keys(command).some((key) => !allowedKeys.has(key))) {
     throw new BoardCommandError('Некорректная команда броска Bleach-WTM.');
   }
@@ -1000,6 +1070,18 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     : integer(command.attackDamageModifier, 'модификатор урона оружия', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
   if (rollType !== 'attack' && attackDamageModifier !== 0) {
     throw new BoardCommandError('Модификатор урона оружия доступен только для атаки.');
+  }
+  const hadoEnabled = command.hadoEnabled === undefined ? false : command.hadoEnabled;
+  if (typeof hadoEnabled !== 'boolean') throw new BoardCommandError('Недопустимое значение флажка Хадо.');
+  if (hadoEnabled && rollType !== 'attack') throw new BoardCommandError('Хадо доступно только для атаки.');
+  let hadoDamage = 0;
+  if (hadoEnabled) {
+    if (!bleachWtmHasMechanic(data?.abilities ?? [], BLEACH_WTM_MECHANIC_IDS.hado)) {
+      throw new BoardCommandError('Способность «Применение Хадо» отсутствует на листе.');
+    }
+    hadoDamage = integer(command.hadoDamage, 'урон Хадо', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
+  } else if (command.hadoDamage !== undefined) {
+    throw new BoardCommandError('Урон Хадо указывается только при включённом Хадо.');
   }
 
   let baseDiceCount: number;
@@ -1074,7 +1156,9 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       strengthModifier: data!.modifiers.strength,
       weaponDamageModifier: data!.weaponDamageModifier,
       attackDamageModifier,
-      weaponDamage: derived.weaponDamage + attackDamageModifier,
+      hadoEnabled,
+      hadoDamage,
+      weaponDamage: hadoEnabled ? hadoDamage : derived.weaponDamage + attackDamageModifier,
     };
   }
 

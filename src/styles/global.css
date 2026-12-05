@@ -2395,12 +2395,6 @@ button.bleach-reaction-action:is(.is-block, .is-dodge, .is-accept):disabled {
   color: var(--bleach-skill-highlight-text-disabled);
   cursor: default;
 }
-/* Restore the pre-existing dodge result card styling; block and accept cards
-   stay neutral, exactly as they were before the previous task. */
-.bleach-reaction-card.is-dodge {
-  border-color: var(--bleach-skill-highlight-border);
-  background: var(--bleach-skill-highlight-bg);
-}
 .bleach-reaction-list {
   display: grid;
   gap: 5px;
@@ -2794,6 +2788,40 @@ button.bleach-reaction-form-submit {
 }
 .bleach-wtm-revancha-ratio.is-negative { color: var(--danger-text); }
 .bleach-wtm-revancha-controls { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
+.bleach-wtm-hado-toggle {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+.bleach-wtm-hado-toggle input,
+.bleach-wtm-awakening-toggle input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.bleach-wtm-awakenings {
+  display: grid;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-awakening-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 22px;
+  font-size: 11px;
+}
 .bleach-wtm-revancha-step-btn {
   width: 24px;
   height: 24px;

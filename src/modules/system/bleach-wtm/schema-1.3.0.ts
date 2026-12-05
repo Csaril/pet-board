@@ -82,6 +82,13 @@ export interface BleachWtmResources {
   reiatsu: number;
   /** Only meaningful while the Revancha mechanic is present in the sheet. */
   revancha: number;
+  /** Manual combo counter for Ichigo's Furious Fighter ability. */
+  combo: number;
+  /** Manual dragon scales counter for Inoue's Dragon Princess ability. */
+  dragonScales: number;
+  /** Independent awakening toggles in the shared «Пробуждение» effect group. */
+  firstTransformation: boolean;
+  secondTransformation: boolean;
 }
 
 export interface BleachWtmV4SheetData {
@@ -157,7 +164,7 @@ export function createDefaultBleachWtmV4SheetData(): BleachWtmV4SheetData {
     attributes: createDefaultAttributes(),
     skills: createDefaultSkills(),
     modifiers: { hp: 0, reiatsu: 0, speed: 0, strength: 0 },
-    resources: { hp: 0, reiatsu: 0, revancha: 0 },
+    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: 0,
     experienceAvailable: 0,
     experienceExpenses: [],
@@ -193,7 +200,12 @@ export function calculateBleachWtmDerived(data: BleachWtmV4SheetData): BleachWtm
 
   const baseMaxReiatsu = 5 + (data.reiryokuLevel + highestMentalAttribute) * 2;
   const reiatsuModifier = data.modifiers.reiatsu;
-  const maxReiatsu = viewer ? viewer.maxReiatsu : baseMaxReiatsu + reiatsuModifier;
+  const firstTransformationBonus = data.resources.firstTransformation
+    && bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation) ? 5 : 0;
+  const secondTransformationBonus = data.resources.secondTransformation
+    && bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation) ? 5 : 0;
+  const transformationReiatsuBonus = firstTransformationBonus + secondTransformationBonus;
+  const maxReiatsu = viewer ? viewer.maxReiatsu : baseMaxReiatsu + reiatsuModifier + transformationReiatsuBonus;
 
   const baseSpeed = data.attributes.agility;
   const speedModifier = data.modifiers.speed;
@@ -201,7 +213,9 @@ export function calculateBleachWtmDerived(data: BleachWtmV4SheetData): BleachWtm
 
   const effectiveStrength = data.attributes.strength + data.modifiers.strength;
   const weaponDamageBase = effectiveStrength;
-  const weaponDamageBonus = bleachWtmPrepareAttack(data.abilities);
+  const weaponDamageBonus = bleachWtmPrepareAttack(data.abilities)
+    + (data.resources.firstTransformation
+      && bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation) ? 1 : 0);
   const blockDiceBonus = bleachWtmPrepareBlock(data.abilities);
   const weaponDamage = weaponDamageBase + data.weaponDamageModifier + weaponDamageBonus;
   const blockWeaponDamage = weaponDamageBase + data.weaponDamageModifier + weaponDamageBonus;
@@ -240,6 +254,14 @@ export function bleachWtmHasRevancha(data: BleachWtmV4SheetData): boolean {
   return bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.chadRevancha);
 }
 
+export function bleachWtmHasCombo(data: BleachWtmV4SheetData): boolean {
+  return bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter);
+}
+
+export function bleachWtmHasDragonScales(data: BleachWtmV4SheetData): boolean {
+  return bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess);
+}
+
 /**
  * Clamps current resources when maximums drop. The Revancha counter exists
  * only while its ability is present and can never exceed max Reiatsu.
@@ -251,6 +273,18 @@ export function clampBleachWtmResources(data: BleachWtmV4SheetData): BleachWtmV4
   data.resources.revancha = bleachWtmHasRevancha(data)
     ? Math.max(0, Math.min(data.resources.revancha, derived.maxReiatsu))
     : 0;
+  data.resources.combo = bleachWtmHasCombo(data)
+    ? Math.max(0, Math.min(data.resources.combo, 4))
+    : 0;
+  data.resources.dragonScales = bleachWtmHasDragonScales(data)
+    ? Math.max(0, data.resources.dragonScales)
+    : 0;
+  data.resources.firstTransformation = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
+    ? data.resources.firstTransformation
+    : false;
+  data.resources.secondTransformation = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation)
+    ? data.resources.secondTransformation
+    : false;
   return data;
 }
 
@@ -405,7 +439,7 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     attributes: parseAttributes(value.attributes),
     skills: parseSkills(value.skills),
     modifiers: parseModifiers(value.modifiers),
-    resources: { hp: 0, reiatsu: 0, revancha: 0 },
+    resources: { hp: 0, reiatsu: 0, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: clampInt(value.weaponDamageModifier, 0, BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax),
     experienceAvailable: clampInt(value.experienceAvailable, 0, 0, BLEACH_WTM_LIMITS.experienceMax),
     experienceExpenses: parseExpenses(value.experienceExpenses),
@@ -413,12 +447,39 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     effects: parseEffects(value.effects),
     ...(viewer ? { viewer } : {}),
   };
-  const derived = calculateBleachWtmDerived(base);
   const rawResources = isRecord(value.resources) ? value.resources : undefined;
+  base.resources = {
+    hp: 0,
+    reiatsu: 0,
+    revancha: 0,
+    combo: 0,
+    dragonScales: typeof rawResources?.dragonScales === 'number'
+      ? clampInt(rawResources.dragonScales, 0, 0, 1_000_000)
+      : 0,
+    firstTransformation: typeof rawResources?.firstTransformation === 'boolean'
+      && bleachWtmHasMechanic(base.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
+      ? rawResources.firstTransformation
+      : false,
+    secondTransformation: typeof rawResources?.secondTransformation === 'boolean'
+      && bleachWtmHasMechanic(base.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation)
+      ? rawResources.secondTransformation
+      : false,
+  };
+  const derived = calculateBleachWtmDerived(base);
   base.resources = {
     hp: clampInt(rawResources?.hp, derived.maxHp, 0, derived.maxHp),
     reiatsu: clampInt(rawResources?.reiatsu, derived.maxReiatsu, BLEACH_WTM_LIMITS.resourceMin, derived.maxReiatsu),
     revancha: clampInt(rawResources?.revancha, 0, 0, Math.max(0, derived.maxReiatsu)),
+    combo: clampInt(rawResources?.combo, 0, 0, 4),
+    dragonScales: clampInt(rawResources?.dragonScales, 0, 0, 1_000_000),
+    firstTransformation: typeof rawResources?.firstTransformation === 'boolean'
+      && bleachWtmHasMechanic(base.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
+      ? rawResources.firstTransformation
+      : false,
+    secondTransformation: typeof rawResources?.secondTransformation === 'boolean'
+      && bleachWtmHasMechanic(base.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation)
+      ? rawResources.secondTransformation
+      : false,
   };
   return clampBleachWtmResources(base);
 }
@@ -431,7 +492,7 @@ function fromV3(v3: BleachWtmV3SheetData): BleachWtmV4SheetData {
     attributes: { ...v3.attributes },
     skills: { ...v3.skills },
     modifiers: { ...v3.modifiers },
-    resources: { hp: v3.resources.hp, reiatsu: v3.resources.reiatsu, revancha: 0 },
+    resources: { hp: v3.resources.hp, reiatsu: v3.resources.reiatsu, revancha: 0, combo: 0, dragonScales: 0, firstTransformation: false, secondTransformation: false },
     weaponDamageModifier: v3.weaponDamageModifier,
     experienceAvailable: v3.experienceAvailable,
     experienceExpenses: v3.experienceExpenses.map((entry) => ({ ...entry })),

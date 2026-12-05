@@ -14,6 +14,7 @@ import type {
 } from '../../client-contract.js';
 import { makeSheetPortrait, renderBleachRollCard } from '../../../client/sheet-dom.js';
 import { bleachWtmSelectedAssetId, type BleachWtmImage } from './schema.js';
+import { BLEACH_WTM_MECHANIC_IDS, bleachWtmHasMechanic } from './mechanics.js';
 import {
   BLEACH_WTM_ATTRIBUTE_DEFINITIONS,
   BLEACH_WTM_CATEGORY_KEYS,
@@ -21,6 +22,8 @@ import {
   BLEACH_WTM_LIMITS,
   BLEACH_WTM_SKILL_DEFINITIONS,
   BleachWtmSheetSchemaError,
+  bleachWtmHasCombo,
+  bleachWtmHasDragonScales,
   bleachWtmHasRevancha,
   calculateBleachWtmDerived,
   effectiveBleachWtmV4Gallery,
@@ -97,6 +100,8 @@ export function createClientModule(): SystemClientModule {
   let customReiryokuLevel = 0;
   let componentRollModifier = 0;
   let componentAttackDamageModifier = 0;
+  let componentHadoEnabled = false;
+  let componentHadoDamage = 0;
   let selectedComponents: BleachStatRef[] = [];
   let selectionNotice = '';
   let focusedAbilityId: string | undefined;
@@ -554,6 +559,24 @@ export function createClientModule(): SystemClientModule {
     attackDamagePreview.hidden = true;
     popover.append(attackDamageField, attackDamagePreview);
 
+    const hasHado = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.hado);
+    const hadoCheckbox = el('input');
+    hadoCheckbox.type = 'checkbox';
+    hadoCheckbox.checked = componentHadoEnabled;
+    const hadoRow = el('label', 'bleach-wtm-hado-toggle');
+    hadoRow.append(hadoCheckbox, el('span', '', 'Хадо'));
+    hadoRow.hidden = !hasHado;
+    const hadoInput = el('input', 'bleach-wtm-roll-popover-modifier');
+    hadoInput.type = 'number';
+    hadoInput.min = String(BLEACH_WTM_LIMITS.modifierMin);
+    hadoInput.max = String(BLEACH_WTM_LIMITS.modifierMax);
+    hadoInput.step = '1';
+    hadoInput.value = String(componentHadoDamage);
+    hadoInput.setAttribute('aria-label', 'Урон Хадо');
+    const hadoField = labeled('Урон Хадо', hadoInput, 'bleach-wtm-field bleach-wtm-roll-popover-field');
+    hadoField.hidden = true;
+    popover.append(hadoRow, hadoField);
+
     const reiryokuValue = el('strong', 'bleach-wtm-roll-popover-reiryoku-value');
     const reiryokuHint = el('span', 'bleach-wtm-roll-popover-hint');
     const reiryoku = el('div', 'bleach-wtm-roll-popover-reiryoku');
@@ -615,6 +638,17 @@ export function createClientModule(): SystemClientModule {
       return { ok: true, value: parsed };
     };
 
+    const readHadoDamage = (): { ok: true; value: number } | { ok: false; error: string } => {
+      const raw = hadoInput.value.trim();
+      if (!raw) return { ok: false, error: 'Укажите урон Хадо.' };
+      if (!/^[+-]?\d+$/.test(raw)) return { ok: false, error: 'Урон Хадо должен быть целым числом.' };
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed) || parsed < BLEACH_WTM_LIMITS.modifierMin || parsed > BLEACH_WTM_LIMITS.modifierMax) {
+        return { ok: false, error: `Урон Хадо должен быть в пределах от ${BLEACH_WTM_LIMITS.modifierMin} до ${BLEACH_WTM_LIMITS.modifierMax}.` };
+      }
+      return { ok: true, value: parsed };
+    };
+
     const sync = (): void => {
       check = validateBleachRollSelection(selection, data);
       clearButton.disabled = selection.length === 0;
@@ -625,6 +659,8 @@ export function createClientModule(): SystemClientModule {
       const attackMode = rollType === 'attack';
       attackDamageField.hidden = !attackMode;
       attackDamagePreview.hidden = !attackMode;
+      hadoRow.hidden = !attackMode || !hasHado;
+      hadoField.hidden = !attackMode || !hasHado || !hadoCheckbox.checked;
       reiryokuValue.textContent = String(data.reiryokuLevel);
       reiryokuHint.textContent = `Доступно бонусных единиц: ${data.reiryokuLevel}`;
       if (!check.ok) {
@@ -644,6 +680,23 @@ export function createClientModule(): SystemClientModule {
       base.textContent = `${first.value} + ${second.value} = ${check.baseDiceCount}d10`;
 
       if (attackMode) {
+        if (hadoCheckbox.checked) {
+          const hado = readHadoDamage();
+          if (!hado.ok) {
+            attackDamagePreview.textContent = hado.error;
+            attackDamagePreview.classList.add('is-error');
+            total.textContent = `База: ${check.baseDiceCount}d10`;
+            error.textContent = hado.error;
+            error.hidden = false;
+            submit.disabled = true;
+            return;
+          }
+          componentHadoEnabled = true;
+          componentHadoDamage = hado.value;
+          attackDamagePreview.classList.remove('is-error');
+          attackDamagePreview.textContent = `Хадо заменяет базовый урон оружия: ${hado.value}`;
+        } else {
+          componentHadoEnabled = false;
         const attackDamage = readAttackDamageModifier();
         if (!attackDamage.ok) {
           attackDamagePreview.textContent = attackDamage.error;
@@ -667,6 +720,7 @@ export function createClientModule(): SystemClientModule {
         }
         parts.push(`атака ${attackDamage.value}`);
         attackDamagePreview.textContent = `${parts.join(' + ')} = ${derived.weaponDamage + attackDamage.value}`;
+        }
       }
 
       const modifier = readModifier();
@@ -702,11 +756,18 @@ export function createClientModule(): SystemClientModule {
     });
     modifierInput.addEventListener('input', sync);
     attackDamageInput.addEventListener('input', sync);
+    hadoCheckbox.addEventListener('change', () => {
+      componentHadoEnabled = hadoCheckbox.checked;
+      sync();
+    });
+    hadoInput.addEventListener('input', sync);
     clearButton.addEventListener('click', () => {
       selection = [];
       selectedComponents = [];
       componentRollModifier = 0;
       componentAttackDamageModifier = 0;
+      componentHadoEnabled = false;
+      componentHadoDamage = 0;
       attackDamageInput.value = '0';
       selectionNotice = '';
       rerender();
@@ -731,6 +792,8 @@ export function createClientModule(): SystemClientModule {
         return;
       }
       let attackDamage = 0;
+      let hadoEnabled = false;
+      let hadoDamage = 0;
       if (rollType === 'attack') {
         const attackDamageCheck = readAttackDamageModifier();
         if (!attackDamageCheck.ok) {
@@ -740,6 +803,16 @@ export function createClientModule(): SystemClientModule {
         }
         attackDamage = attackDamageCheck.value;
         componentAttackDamageModifier = attackDamage;
+        hadoEnabled = hadoCheckbox.checked;
+        if (hadoEnabled) {
+          const hadoCheck = readHadoDamage();
+          if (!hadoCheck.ok) {
+            error.textContent = hadoCheck.error;
+            error.hidden = false;
+            return;
+          }
+          hadoDamage = hadoCheck.value;
+        }
       }
       const sheetId = currentSheet.id;
       componentRollModifier = modifier.value;
@@ -755,6 +828,10 @@ export function createClientModule(): SystemClientModule {
         tokenId: resolveOpenSheetToken(sheetId)?.id,
       };
       if (rollType === 'attack') command.attackDamageModifier = attackDamage;
+      if (rollType === 'attack') {
+        command.hadoEnabled = hadoEnabled;
+        if (hadoEnabled) command.hadoDamage = hadoDamage;
+      }
       void services().command('dice:bleach', command).then((ok) => {
         if (closed) return;
         submitting = false;
@@ -976,6 +1053,110 @@ export function createClientModule(): SystemClientModule {
     }
 
     return card;
+  }
+
+  function renderDragonScalesEffect(
+    data: BleachWtmV4SheetData,
+    options: SystemSheetRenderOptions,
+  ): HTMLElement {
+    const row = el('div', 'bleach-wtm-revancha-effect');
+    const label = el('div', 'bleach-wtm-revancha-label');
+    label.append(el('strong', 'bleach-wtm-revancha-title', 'Чешуйки дракона'), el('span', 'bleach-wtm-revancha-note', 'Ручной счётчик'));
+    row.append(label);
+    row.append(el('span', 'bleach-wtm-revancha-ratio', String(data.resources.dragonScales)));
+    if (!options.canEdit) return row;
+
+    const commit = (value: number): void => {
+      void sendSheetCommand('sheet:bleach:resource:set', { dragonScales: Math.max(0, value) });
+    };
+    const controls = el('div', 'bleach-wtm-revancha-controls');
+    const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
+    dec.addEventListener('click', () => commit(data.resources.dragonScales - 1));
+    const direct = el('input', 'bleach-wtm-revancha-input');
+    direct.type = 'number';
+    direct.min = '0';
+    direct.value = String(data.resources.dragonScales);
+    direct.setAttribute('aria-label', 'Чешуйки дракона: текущее значение');
+    direct.addEventListener('change', () => {
+      const parsed = Number.parseInt(direct.value, 10);
+      commit(Number.isSafeInteger(parsed) ? parsed : data.resources.dragonScales);
+    });
+    const inc = el('button', 'secondary bleach-wtm-revancha-step-btn', '+');
+    inc.addEventListener('click', () => commit(data.resources.dragonScales + 1));
+    controls.append(dec, direct, inc);
+    row.append(controls);
+    return row;
+  }
+
+  function renderAwakeningsEffect(
+    data: BleachWtmV4SheetData,
+    options: SystemSheetRenderOptions,
+  ): HTMLElement {
+    const group = el('div', 'bleach-wtm-awakenings');
+    group.append(el('strong', 'bleach-wtm-revancha-title', 'Пробуждение'));
+    const items = [
+      {
+        mechanicId: BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation,
+        field: 'firstTransformation',
+        label: 'Первая трансформация',
+        active: data.resources.firstTransformation,
+      },
+      {
+        mechanicId: BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation,
+        field: 'secondTransformation',
+        label: 'Вторая трансформация',
+        active: data.resources.secondTransformation,
+      },
+    ] as const;
+    for (const item of items) {
+      if (!bleachWtmHasMechanic(data.abilities, item.mechanicId)) continue;
+      const label = el('label', 'bleach-wtm-awakening-toggle');
+      const input = el('input');
+      input.type = 'checkbox';
+      input.checked = item.active;
+      input.disabled = !options.canEdit;
+      input.setAttribute('aria-label', item.label);
+      input.addEventListener('change', () => {
+        void sendSheetCommand('sheet:bleach:resource:set', { [item.field]: input.checked });
+      });
+      label.append(input, el('span', '', item.label));
+      group.append(label);
+    }
+    return group;
+  }
+
+  function renderComboEffect(
+    data: BleachWtmV4SheetData,
+    options: SystemSheetRenderOptions,
+  ): HTMLElement {
+    const row = el('div', 'bleach-wtm-revancha-effect');
+    const label = el('div', 'bleach-wtm-revancha-label');
+    label.append(el('strong', 'bleach-wtm-revancha-title', 'КОМБО'), el('span', 'bleach-wtm-revancha-note', 'Ручной счётчик'));
+    row.append(label);
+    row.append(el('span', 'bleach-wtm-revancha-ratio', `${data.resources.combo} / 4`));
+    if (!options.canEdit) return row;
+
+    const commit = (value: number): void => {
+      void sendSheetCommand('sheet:bleach:resource:set', { combo: Math.max(0, Math.min(4, value)) });
+    };
+    const controls = el('div', 'bleach-wtm-revancha-controls');
+    const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
+    dec.addEventListener('click', () => commit(data.resources.combo - 1));
+    const direct = el('input', 'bleach-wtm-revancha-input');
+    direct.type = 'number';
+    direct.min = '0';
+    direct.max = '4';
+    direct.value = String(data.resources.combo);
+    direct.setAttribute('aria-label', 'Комбо: текущее значение');
+    direct.addEventListener('change', () => {
+      const parsed = Number.parseInt(direct.value, 10);
+      commit(Number.isSafeInteger(parsed) ? parsed : data.resources.combo);
+    });
+    const inc = el('button', 'secondary bleach-wtm-revancha-step-btn', '+');
+    inc.addEventListener('click', () => commit(data.resources.combo + 1));
+    controls.append(dec, direct, inc);
+    row.append(controls);
+    return row;
   }
 
   function renderRevanchaEffect(
@@ -1215,7 +1396,11 @@ export function createClientModule(): SystemClientModule {
     }
 
     const hasRevancha = bleachWtmHasRevancha(data);
-    if (!data.effects.length && !hasRevancha) {
+    const hasCombo = bleachWtmHasCombo(data);
+    const hasDragonScales = bleachWtmHasDragonScales(data);
+    const hasAwakenings = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
+      || bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation);
+    if (!data.effects.length && !hasRevancha && !hasCombo && !hasDragonScales && !hasAwakenings) {
       bar.append(el('p', 'bleach-wtm-effects-empty', 'Нет активных эффектов'));
       return bar;
     }
@@ -1223,6 +1408,15 @@ export function createClientModule(): SystemClientModule {
     const list = el('div', 'bleach-wtm-effects-list');
     if (hasRevancha) {
       list.append(renderRevanchaEffect(data, calculateBleachWtmDerived(data), options));
+    }
+    if (hasCombo) {
+      list.append(renderComboEffect(data, options));
+    }
+    if (hasDragonScales) {
+      list.append(renderDragonScalesEffect(data, options));
+    }
+    if (hasAwakenings) {
+      list.append(renderAwakeningsEffect(data, options));
     }
     for (const effect of data.effects) {
       const chip = el('div', 'bleach-wtm-effect-chip');

@@ -129,8 +129,8 @@ test('каталог: ровно 26 тестовых записей, по две
         section.personal ? [1, 5] : [null, null],
       );
     }
-    // The four code-backed mechanics are merged, not stored as seeds.
-    assert.equal(catalogFor(store, gm).entries.filter((entry) => entry.mechanicId).length, 4);
+    // Code-backed mechanics are merged, not stored as seeds.
+    assert.equal(catalogFor(store, gm).entries.filter((entry) => entry.mechanicId).length, 10);
   }));
 
 test('каталог: удалённая запись не возвращается после повторного сидирования', () =>
@@ -149,7 +149,7 @@ test('каталог: игрок не получает NPC-раздел, вед�
     assert.ok(playerCatalog.entries.every((entry) => entry.scope === 'player'));
     assert.ok(!playerCatalog.entries.some((entry) => entry.section.startsWith('npc_')));
     assert.ok(!playerCatalog.entries.some((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.hollowHierro));
-    assert.equal(playerCatalog.entries.filter((entry) => entry.mechanicId).length, 3);
+    assert.equal(playerCatalog.entries.filter((entry) => entry.mechanicId).length, 9);
 
     const gmCatalog = catalogFor(store, gm);
     assert.ok(gmCatalog.entries.some((entry) => entry.scope === 'npc'));
@@ -375,6 +375,176 @@ test('механика: удаление способности обрезает
     });
     current = dataOf(store, sheetId);
     assert.equal(current.resources.revancha, 0);
+  }));
+
+test('механика: Занпакто Ичиго добавляет ровно +2 к урону оружия, не к блоку', () => {
+  const data = createDefaultBleachWtmV4SheetData();
+  data.attributes.strength = 3;
+  data.modifiers.strength = 1;
+  data.weaponDamageModifier = 2;
+  data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ichigoZanpakuto)];
+  const derived = calculateBleachWtmDerived(data);
+  assert.equal(derived.weaponDamageBonus, 2);
+  assert.equal(derived.weaponDamage, 8);
+  assert.equal(derived.blockWeaponDamage, 8);
+  assert.equal(derived.blockDiceBonus, 0);
+});
+
+test('механика: Хадо заменяет базовый урон атаки и сохраняется в snapshot', () =>
+  withStore('hado', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Хадо');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.attributes = { ...data.attributes, strength: 2 };
+    data.modifiers = { ...data.modifiers, strength: 0 };
+    data.weaponDamageModifier = 1;
+    data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.hado)];
+    storeData(store, sheetId, data);
+
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: player,
+      command: {
+        type: 'dice:bleach',
+        sheetId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+        hadoEnabled: true,
+        hadoDamage: 6,
+      },
+      activeSystem,
+      randomInt: (min: number) => min,
+    });
+    assert.equal(attack.bleachAttack?.weaponDamage, 6);
+    assert.equal(attack.bleachAttack?.hadoEnabled, true);
+    assert.equal(attack.bleachAttack?.hadoDamage, 6);
+
+    const ordinary = bleachV4.createRoll!({
+      ...{ store, identity: player, activeSystem, randomInt: (min: number) => min },
+      command: {
+        type: 'dice:bleach',
+        sheetId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+      },
+    });
+    assert.equal(ordinary.bleachAttack?.weaponDamage, 3);
+  }));
+
+test('механика: Принцесса-дракон и независимые трансформации Орихимэ', () =>
+  withStore('inoue-transformations', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Орихимэ');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.reiryokuLevel = 0;
+    data.attributes.intelligence = 0;
+    data.abilities = [
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess, 0),
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation, 1),
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation, 2),
+    ];
+    storeData(store, sheetId, data);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, dragonScales: 12 });
+    assert.equal(dataOf(store, sheetId).resources.dragonScales, 12);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, firstTransformation: true });
+    let current = dataOf(store, sheetId);
+    assert.equal(current.resources.firstTransformation, true);
+    assert.equal(calculateBleachWtmDerived(current).maxReiatsu, 10);
+    assert.equal(current.resources.reiatsu, 10);
+    assert.equal(calculateBleachWtmDerived(current).weaponDamageBonus >= 1, true);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, secondTransformation: true });
+    current = dataOf(store, sheetId);
+    assert.equal(current.resources.firstTransformation, true);
+    assert.equal(current.resources.secondTransformation, true);
+    assert.equal(calculateBleachWtmDerived(current).maxReiatsu, 15);
+    assert.equal(current.resources.reiatsu, 15);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, firstTransformation: false });
+    current = dataOf(store, sheetId);
+    assert.equal(current.resources.firstTransformation, false);
+    assert.equal(current.resources.secondTransformation, true);
+    assert.equal(calculateBleachWtmDerived(current).maxReiatsu, 10);
+    assert.equal(calculateBleachWtmDerived(current).weaponDamageBonus, 0);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, secondTransformation: false });
+    current = dataOf(store, sheetId);
+    assert.equal(calculateBleachWtmDerived(current).maxReiatsu, 5);
+    assert.equal(current.resources.reiatsu, 5);
+
+    const placedAsset = 'inoue-art';
+    store.createAsset({ id: placedAsset, sha256: placedAsset, mimeType: 'image/png', originalName: 'inoue.png', size: 64, width: 32, height: 32 });
+    store.updateSheet(sheetId, { portraitAssetId: placedAsset, tokenAssetId: placedAsset });
+    await executeTokenCommand(store, player, { type: 'sheet:token:place', sheetId, x: 10, y: 10, size: 64 });
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, dragonScales: 6, firstTransformation: true, secondTransformation: true });
+    await executeInitiativeCommand(store, gm, { type: 'initiative:generate' });
+    current = dataOf(store, sheetId);
+    assert.equal(current.resources.dragonScales, 0);
+    assert.equal(current.resources.firstTransformation, false);
+    assert.equal(current.resources.secondTransformation, false);
+
+    current.resources.firstTransformation = true;
+    current.resources.secondTransformation = true;
+    current.resources.dragonScales = 5;
+    current.abilities = [];
+    storeData(store, sheetId, current);
+    current = dataOf(store, sheetId);
+    assert.equal(current.resources.dragonScales, 0);
+    assert.equal(current.resources.firstTransformation, false);
+    assert.equal(current.resources.secondTransformation, false);
+  }));
+
+test('механика: Комбо ограничено 0–4, сбрасывается в начале боя и удаляется вместе со способностью', () =>
+  withStore('combo', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Ичиго');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter)];
+    data.resources.combo = 3;
+    storeData(store, sheetId, data);
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:resource:set',
+      sheetId,
+      combo: 7,
+    }));
+    assert.equal(dataOf(store, sheetId).resources.combo, 3);
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:resource:set',
+      sheetId,
+      combo: -1,
+    }));
+    assert.equal(dataOf(store, sheetId).resources.combo, 3);
+
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, combo: 4 });
+    assert.equal(dataOf(store, sheetId).resources.combo, 4);
+
+    const placedAsset = 'combo-art';
+    store.createAsset({ id: placedAsset, sha256: placedAsset, mimeType: 'image/png', originalName: 'combo.png', size: 64, width: 32, height: 32 });
+    store.updateSheet(sheetId, { portraitAssetId: placedAsset, tokenAssetId: placedAsset });
+    await executeTokenCommand(store, player, { type: 'sheet:token:place', sheetId, x: 10, y: 10, size: 64 });
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, combo: 4 });
+    await executeInitiativeCommand(store, gm, { type: 'initiative:generate' });
+    assert.equal(dataOf(store, sheetId).resources.combo, 0);
+
+    const afterRemoval = dataOf(store, sheetId);
+    afterRemoval.resources.combo = 3;
+    afterRemoval.abilities = [];
+    storeData(store, sheetId, afterRemoval);
+    await executeSheetCommand(store, player, { type: 'sheet:bleach:resource:set', sheetId, combo: 2 }).catch(() => undefined);
+    assert.equal(dataOf(store, sheetId).resources.combo, 0);
   }));
 
 test('механика: Трансформированная рука добавляет бонусы к урону и блоку', () => {
