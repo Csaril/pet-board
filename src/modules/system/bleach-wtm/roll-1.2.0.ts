@@ -40,7 +40,7 @@ export interface BleachComponentValidation {
  */
 export function validateBleachRollSelection(
   selection: readonly BleachStatRef[],
-  data: BleachWtmV3SheetData,
+  data: Pick<BleachWtmV3SheetData, 'reiryokuLevel' | 'attributes' | 'skills'>,
 ): BleachComponentValidation {
   if (selection.length === 0) {
     return { ok: false, error: 'Выберите два показателя: атрибут и навык или два разных атрибута.', components: [], baseDiceCount: 0, label: '' };
@@ -312,15 +312,14 @@ export function calculateBleachRoll(
   };
 }
 
-/**
- * Dodge only avoids damage when the attack has at least this margin over the
- * dodge successes.
- */
-export const BLEACH_DODGE_DAMAGE_THRESHOLD = 1;
-
 /** Block pool: defender weapon damage + Block skill + 1. */
-export function bleachBlockBaseDiceCount(defender: { weaponDamage: number; block: number }): number {
-  return defender.weaponDamage + defender.block + 1;
+export function bleachBlockBaseDiceCount(defender: {
+  weaponDamage: number;
+  block: number;
+  /** Additive block-only bonus from abilities; weapon damage is already counted above. */
+  blockDiceBonus?: number;
+}): number {
+  return defender.weaponDamage + defender.block + 1 + (defender.blockDiceBonus ?? 0);
 }
 
 /** Dodge pool: Agility + Hoho. The removed Dodge skill is not involved. */
@@ -336,19 +335,72 @@ export function resolveBleachBlockDamage(
   return Math.max(1, attackSuccesses + attackWeaponDamage - blockSuccesses);
 }
 
+/** Result of a dodge comparison, including the card explanation. */
+export interface BleachDodgeResolution {
+  /** Attack successes minus the defender's Speed. */
+  margin: number;
+  dodged: boolean;
+  damage: number;
+  /** Card text: `A − S = margin; D > margin` (or `≤` on a failed dodge). */
+  condition: string;
+  result: string;
+}
+
+/**
+ * Dodge avoids the hit when the defender's dodge successes are strictly
+ * greater than `attack successes - defender Speed`. A failed dodge takes
+ * `attack successes + weapon damage - defender Speed` (never below zero);
+ * dodge successes themselves do not reduce the damage.
+ */
+export function describeBleachDodgeResult(
+  attackSuccesses: number,
+  attackWeaponDamage: number,
+  dodgeSuccesses: number,
+  defenderSpeed: number,
+): BleachDodgeResolution {
+  const margin = attackSuccesses - defenderSpeed;
+  const dodged = dodgeSuccesses > margin;
+  return {
+    margin,
+    dodged,
+    damage: dodged ? 0 : Math.max(0, attackSuccesses + attackWeaponDamage - defenderSpeed),
+    condition: `${attackSuccesses} − ${defenderSpeed} = ${margin}; ${dodgeSuccesses} ${dodged ? '>' : '≤'} ${margin}`,
+    result: dodged ? 'успешное уклонение' : 'уклонение не удалось',
+  };
+}
+
 export function resolveBleachDodgeDamage(
   attackSuccesses: number,
   attackWeaponDamage: number,
   dodgeSuccesses: number,
-  threshold = BLEACH_DODGE_DAMAGE_THRESHOLD,
+  defenderSpeed: number,
 ): { dodged: boolean; damage: number } {
-  if (attackSuccesses - dodgeSuccesses < threshold) return { dodged: true, damage: 0 };
-  return { dodged: false, damage: attackSuccesses + attackWeaponDamage - dodgeSuccesses };
+  const resolution = describeBleachDodgeResult(attackSuccesses, attackWeaponDamage, dodgeSuccesses, defenderSpeed);
+  return { dodged: resolution.dodged, damage: resolution.damage };
 }
 
-/** Accepting a hit never rolls and applies no defender successes. */
-export function resolveBleachAcceptDamage(attackSuccesses: number, attackWeaponDamage: number): number {
-  return Math.max(0, attackSuccesses + attackWeaponDamage);
+export interface BleachAcceptResolution {
+  damage: number;
+  /** Card text: `A + W − S = damage`. */
+  formula: string;
+}
+
+export function describeBleachAcceptResult(
+  attackSuccesses: number,
+  attackWeaponDamage: number,
+  defenderSpeed: number,
+): BleachAcceptResolution {
+  const damage = Math.max(0, attackSuccesses + attackWeaponDamage - defenderSpeed);
+  return { damage, formula: `${attackSuccesses} + ${attackWeaponDamage} − ${defenderSpeed} = ${damage}` };
+}
+
+/** Accepting a hit never rolls; only the defender's Speed reduces the damage. */
+export function resolveBleachAcceptDamage(
+  attackSuccesses: number,
+  attackWeaponDamage: number,
+  defenderSpeed: number,
+): number {
+  return describeBleachAcceptResult(attackSuccesses, attackWeaponDamage, defenderSpeed).damage;
 }
 
 export interface BleachReactionDiceResult {

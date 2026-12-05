@@ -1,4 +1,5 @@
 import type { NechronicaCatalog } from './nechronica-catalog.js';
+import type { BleachCatalog } from './bleach-catalog.js';
 
 export type LayerAudience = 'gm-only' | 'all-players';
 export type BoardBackground = 'black' | 'gray';
@@ -269,11 +270,18 @@ export interface BoardSnapshot {
   sheets: CharacterSheet[];
   system: RoomSystemState;
   diceRolls: DiceRollEntry[];
+  /** Room-wide initiative order, already filtered for the requesting identity. */
+  initiative: RoomInitiative;
   /**
    * Room-level Nechronica catalog, already filtered for the requesting identity.
    * Players never receive NPC or hidden presets. Other systems leave it absent.
    */
   catalog?: NechronicaCatalog;
+  /**
+   * Room-level Bleach-WTM catalog, already filtered for the requesting identity.
+   * The NPC scope is removed on the server before serialization.
+   */
+  bleachCatalog?: BleachCatalog;
 }
 
 export interface BoardSceneSnapshot {
@@ -283,6 +291,35 @@ export interface BoardSceneSnapshot {
   boardTokens: BoardToken[];
   stickers: BoardSticker[];
   noteMarkers: NoteMarker[];
+}
+
+export type InitiativeParticipantKind = 'player' | 'npc';
+
+/**
+ * One board placement in the shared initiative order. The Speed and appearance
+ * are frozen when the GM generates the list, so later sheet edits never
+ * reorder it. `placementId` points at the concrete `board_tokens` row.
+ */
+export interface InitiativeEntry {
+  id: string;
+  placementId: string;
+  /** Library token entity id, or null for a directly placed player sheet. */
+  tokenId: string | null;
+  sheetId: string;
+  name: string;
+  assetId: string | null;
+  speed: number;
+  kind: InitiativeParticipantKind;
+  /** Ordinal shown only when several entries share the same snapshot name. */
+  instanceLabel: number | null;
+}
+
+export interface RoomInitiative {
+  /** 0 means the initiative has not been generated (or was cleared). */
+  round: number;
+  entries: InitiativeEntry[];
+  generatedAt: string | null;
+  updatedAt: string | null;
 }
 
 export type SheetReferenceType = 'ability' | 'body' | 'fetter' | 'memory';
@@ -415,9 +452,14 @@ export interface BleachReactionSnapshot {
   speed: number | null;
   attackSuccesses: number;
   attackWeaponDamage: number;
+  /** Damage before finalizeIncomingDamage effects such as Hierro. */
+  rawIncomingDamage?: number;
+  /** Final damage after every registered incoming-damage effect. */
   incomingDamage: number;
-  /** Dodge only: attack successes must exceed dodge successes by this margin. */
-  damageThreshold: number | null;
+  /** Revancha charges gained by this reaction; zero for non-Revancha defenders. */
+  revanchaGained?: number;
+  /** Damage removed by Hierro. */
+  hierroReduced?: number;
   createdAt: string;
   cancelledAt: string | null;
   cancelledByUserId: string | null;

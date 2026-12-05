@@ -2,11 +2,13 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
 import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
+import { projectBleachSheetForViewer } from './bleach-visibility.js';
 import { ensureNechronicaCatalogSchema, getNechronicaCatalogFor, isNechronicaCatalogAssetReadable } from './nechronica-catalog.js';
+import { ensureBleachCatalogSchema, getBleachCatalogFor, isBleachCatalogAssetReadable } from './bleach-catalog.js';
 
 export type Role = 'gm' | 'player';
 export interface Identity { participantId: string; name: string; role: Role }
@@ -264,6 +266,21 @@ function toBoardToken(row: BoardTokenJoinedRow): BoardToken {
   };
 }
 
+function isInitiativeEntry(value: unknown): value is InitiativeEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.id === 'string'
+    && typeof entry.placementId === 'string'
+    && (entry.tokenId === null || typeof entry.tokenId === 'string')
+    && typeof entry.sheetId === 'string'
+    && typeof entry.name === 'string'
+    && (entry.assetId === null || typeof entry.assetId === 'string')
+    && typeof entry.speed === 'number'
+    && Number.isFinite(entry.speed)
+    && (entry.kind === 'player' || entry.kind === 'npc')
+    && (entry.instanceLabel === null || (typeof entry.instanceLabel === 'number' && Number.isSafeInteger(entry.instanceLabel)));
+}
+
 export class RoomStore {
   readonly db: Database.Database;
   /** Directory that owns this store's database, assets and backups. */
@@ -511,6 +528,17 @@ export class RoomStore {
       );
       CREATE INDEX IF NOT EXISTS character_abilities_sheet_order ON character_abilities(sheet_id, order_index);
       CREATE INDEX IF NOT EXISTS character_abilities_asset ON character_abilities(asset_id);
+      CREATE TABLE IF NOT EXISTS room_initiative (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        round INTEGER NOT NULL DEFAULT 0,
+        entries_json TEXT NOT NULL DEFAULT '[]',
+        generated_at TEXT,
+        updated_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS room_initiative_requests (
+        request_id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
     `);
     this.migrateParticipantsAndSessions();
     this.migrateBoardTokenUniqueness();
@@ -729,9 +757,11 @@ export class RoomStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS dice_rolls_reaction_attack ON dice_rolls(reaction_attack_id)');
     this.migrateFontFamilyConstraints();
     this.db.prepare('INSERT OR IGNORE INTO room (id, name) VALUES (1, ?)').run(roomName);
+    this.db.prepare("INSERT OR IGNORE INTO room_initiative (id, round, entries_json) VALUES (1, 0, '[]')").run();
     this.migrateRoomSystem();
     this.createRoomSystemTriggers();
     ensureNechronicaCatalogSchema(this.db);
+    ensureBleachCatalogSchema(this.db);
     this.ensureActiveSceneSupported();
     for (const scene of ['board', 'battle'] as const) {
       const layerCount = (this.db.prepare('SELECT COUNT(*) AS count FROM board_layers WHERE scene = ?').get(scene) as { count: number }).count;
@@ -1219,6 +1249,7 @@ export class RoomStore {
       UNION ALL SELECT 'catalog-preset',
         (SELECT COUNT(*) FROM nechronica_catalog_abilities WHERE image_asset_id = @id)
         + (SELECT COUNT(*) FROM nechronica_catalog_body_presets WHERE image_asset_id = @id)
+        + (SELECT COUNT(*) FROM bleach_catalog_entries WHERE image_asset_id = @id)
     `).all({ id: assetId }) as Array<{ kind: BoardAssetUsageKind; count: number }>;
     const systemSheets = this.db.prepare("SELECT system_data_json FROM character_sheets WHERE system_data_json IS NOT NULL AND instr(system_data_json, @id) > 0")
       .all({ id: assetId }) as Array<{ system_data_json: string }>;
@@ -1442,6 +1473,7 @@ export class RoomStore {
     if (this.isAssetUsedBySheet(assetId, identity)) return true;
     if (identity.role === 'player' && this.isAssetUsedByVisibleTokenSheet(assetId)) return true;
     if (isNechronicaCatalogAssetReadable(this.db, assetId, identity)) return true;
+    if (isBleachCatalogAssetReadable(this.db, assetId, identity)) return true;
     const noteIds = this.db.prepare('SELECT note_id FROM note_assets WHERE asset_id = ?').all(assetId) as Array<{ note_id: string }>;
     const markerNoteIds = this.db.prepare("SELECT id AS note_id FROM notes WHERE marker_asset_id = ? AND marker_type = 'image'").all(assetId) as Array<{ note_id: string }>;
     return [...noteIds, ...markerNoteIds].some(({ note_id }) => this.canReadNote(note_id, identity));
@@ -1584,6 +1616,90 @@ export class RoomStore {
     const row = this.db.prepare(`${this.boardTokenQuery()} WHERE token.sheet_id = ?`).get(sheetId) as BoardTokenJoinedRow | undefined;
     return row ? toBoardToken(row) : undefined;
   }
+  /** Unique sheets referenced by the current placements on one board scene. */
+  getPlacedSheetIds(scene: BoardScene = this.activeScene): string[] {
+    return (this.db.prepare(`SELECT DISTINCT COALESCE(token.sheet_id, source.sheet_id) AS sheet_id
+      FROM board_tokens AS token
+      JOIN board_layers AS layer ON layer.id = token.layer_id
+      LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
+      WHERE layer.scene = ? AND COALESCE(token.sheet_id, source.sheet_id) IS NOT NULL`).all(scene) as Array<{ sheet_id: string }>)
+      .map((row) => row.sheet_id);
+  }
+  getInitiative(): RoomInitiative {
+    const row = this.db.prepare('SELECT round, entries_json, generated_at, updated_at FROM room_initiative WHERE id = 1')
+      .get() as { round: number; entries_json: string; generated_at: string | null; updated_at: string | null } | undefined;
+    let entries: InitiativeEntry[] = [];
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.entries_json) as unknown;
+        if (Array.isArray(parsed)) entries = parsed.filter(isInitiativeEntry);
+      } catch {
+        entries = [];
+      }
+    }
+    return {
+      round: row && Number.isSafeInteger(row.round) && row.round > 0 ? row.round : 0,
+      entries,
+      generatedAt: row?.generated_at ?? null,
+      updatedAt: row?.updated_at ?? null,
+    };
+  }
+  /** Replaces the list and starts a new round-1 encounter. */
+  setInitiative(entries: readonly InitiativeEntry[]): RoomInitiative {
+    const now = new Date().toISOString();
+    this.db.prepare('UPDATE room_initiative SET round = 1, entries_json = ?, generated_at = ?, updated_at = ? WHERE id = 1')
+      .run(JSON.stringify(entries), now, now);
+    return this.getInitiative();
+  }
+  clearInitiative(): RoomInitiative {
+    const now = new Date().toISOString();
+    this.db.prepare("UPDATE room_initiative SET round = 0, entries_json = '[]', generated_at = NULL, updated_at = ? WHERE id = 1")
+      .run(now);
+    return this.getInitiative();
+  }
+  /** Stores a GM reorder without touching any Speed snapshot or sheet. */
+  reorderInitiative(entryIds: readonly string[]): RoomInitiative {
+    const current = this.getInitiative();
+    if (entryIds.length !== current.entries.length) throw new Error('Некорректный порядок инициативы.');
+    const byId = new Map(current.entries.map((entry) => [entry.id, entry]));
+    if (new Set(entryIds).size !== entryIds.length || entryIds.some((id) => !byId.has(id))) {
+      throw new Error('Некорректный порядок инициативы.');
+    }
+    const entries = entryIds.map((id) => byId.get(id)!);
+    this.db.prepare('UPDATE room_initiative SET entries_json = ?, updated_at = ? WHERE id = 1')
+      .run(JSON.stringify(entries), new Date().toISOString());
+    return this.getInitiative();
+  }
+  /**
+   * Advances the round and lets the owning system restore resources in the same
+   * transaction. A repeated request id is acknowledged without applying again.
+   */
+  advanceInitiativeRound(
+    requestId: string | undefined,
+    restore: (sheetIds: readonly string[]) => number,
+  ): { initiative: RoomInitiative; restoredSheetIds: string[]; restoredCount: number; applied: boolean } {
+    return this.db.transaction(() => {
+      const current = this.getInitiative();
+      if (requestId && this.db.prepare('SELECT 1 FROM room_initiative_requests WHERE request_id = ?').get(requestId)) {
+        return { initiative: current, restoredSheetIds: [], restoredCount: 0, applied: false };
+      }
+      if (current.round <= 0 || current.entries.length === 0) {
+        throw new Error('Инициатива не сгенерирована.');
+      }
+      const sheetIds = this.getPlacedSheetIds();
+      const restoredCount = restore(sheetIds);
+      this.db.prepare('UPDATE room_initiative SET round = round + 1, updated_at = ? WHERE id = 1').run(new Date().toISOString());
+      if (requestId) this.db.prepare('INSERT OR IGNORE INTO room_initiative_requests (request_id) VALUES (?)').run(requestId);
+      return { initiative: this.getInitiative(), restoredSheetIds: sheetIds, restoredCount, applied: true };
+    })();
+  }
+  /** Players only receive initiative entries whose sheets the room already exposes to them. */
+  private initiativeForViewer(identity: Identity): RoomInitiative {
+    const initiative = this.getInitiative();
+    if (identity.role === 'gm') return initiative;
+    const visibleSheetIds = new Set(this.getSheetsFor(identity).map((sheet) => sheet.id));
+    return { ...initiative, entries: initiative.entries.filter((entry) => visibleSheetIds.has(entry.sheetId)) };
+  }
   createBoardToken(token: BoardTokenInput): void {
     const orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_tokens WHERE layer_id = ?').get(token.layerId) as { next: number }).next;
     this.db.prepare(`INSERT INTO board_tokens (id, token_id, sheet_id, layer_id, x, y, width, height, order_index)
@@ -1712,7 +1828,10 @@ export class RoomStore {
           WHERE id IN (${tokenIds.map(() => '?').join(', ')}) AND system_id = ? AND system_version = ?
           ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(...tokenIds, active.id, active.version) as SheetRow[]
       : [];
-    return [...assignedRows, ...tokenRows].map((row) => projectSheetForViewer(this.hydrateSheet(row), identity.role));
+    return [...assignedRows, ...tokenRows].map((row) => projectBleachSheetForViewer(
+      projectSheetForViewer(this.hydrateSheet(row), identity.role),
+      identity.role,
+    ));
   }
   getSheet(id: string): CharacterSheet | undefined {
     const row = this.db.prepare('SELECT * FROM character_sheets WHERE id = ?').get(id) as SheetRow | undefined;
@@ -1745,10 +1864,10 @@ export class RoomStore {
     if (!active || sheet.systemId !== active.id || sheet.systemVersion !== active.version) return undefined;
     if (identity.role === 'gm') return sheet;
     if (sheet.kind === 'character' && sheet.assignedPlayerId) {
-      return projectSheetForViewer(sheet, identity.role);
+      return projectBleachSheetForViewer(projectSheetForViewer(sheet, identity.role), identity.role);
     }
     if (sheet.kind === 'token' && this.playerVisibleTokenSheetIds().includes(sheet.id)) {
-      return projectSheetForViewer(sheet, identity.role);
+      return projectBleachSheetForViewer(projectSheetForViewer(sheet, identity.role), identity.role);
     }
     return undefined;
   }
@@ -2026,9 +2145,11 @@ export class RoomStore {
       ...scene,
       system: { ...this.roomSystem, capabilities: { battleMap: battleSupported, tokens: this.supportsTokens } },
       diceRolls: this.getDiceRolls(),
+      initiative: this.initiativeForViewer(identity),
       sheets: this.getSheetsFor(identity),
       personalNotes: this.listPersonalNotes(identity),
       catalog: getNechronicaCatalogFor(this, identity),
+      bleachCatalog: getBleachCatalogFor(this, identity),
     };
     if (role === 'gm') {
       const tokens = this.getTokens();

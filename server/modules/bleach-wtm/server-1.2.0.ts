@@ -5,11 +5,13 @@ import type {
   BleachReactionSnapshot,
   CharacterSheet,
   DiceRollEntry,
+  InitiativeEntry,
   SheetReferenceSnapshot,
 } from '../../../src/shared/board.js';
 import { BoardCommandError, SYSTEM_MISMATCH } from '../../board.js';
 import type { Identity, RoomStore } from '../../store.js';
 import type {
+  SystemInitiativeCommandContext,
   SystemRollContext,
   SystemRoomMigrationContext,
   SystemRoomMigrationReport,
@@ -22,7 +24,7 @@ import type {
   SystemTokenSheetDefaults,
 } from '../../system-contract.js';
 import {
-  BLEACH_WTM_LATEST_VERSION,
+  BLEACH_WTM_V1_2_VERSION,
   BLEACH_WTM_SYSTEM_ID,
   BLEACH_WTM_V3_SHEET_SCHEMA_VERSION,
 } from '../../../src/modules/system/bleach-wtm/module.js';
@@ -47,7 +49,6 @@ import { bleachWtmSelectedAssetId, type BleachWtmImage } from '../../../src/modu
 import {
   BLEACH_DICE_MODIFIER_LIMIT,
   BLEACH_DICE_SIDES,
-  BLEACH_DODGE_DAMAGE_THRESHOLD,
   BLEACH_MAX_DICE_COUNT,
   bleachBlockBaseDiceCount,
   bleachDodgeBaseDiceCount,
@@ -106,7 +107,7 @@ function accessibleAssetId(value: unknown, store: RoomStore, identity: Identity,
 }
 
 function requireBleachV3Sheet(sheet: { systemId: string; systemVersion: string }): void {
-  if (sheet.systemId !== BLEACH_WTM_SYSTEM_ID || sheet.systemVersion !== BLEACH_WTM_LATEST_VERSION) {
+  if (sheet.systemId !== BLEACH_WTM_SYSTEM_ID || sheet.systemVersion !== BLEACH_WTM_V1_2_VERSION) {
     throw new BoardCommandError('Действие доступно только для листов Bleach-WTM 1.2.0.', { code: SYSTEM_MISMATCH, statusCode: 409 });
   }
 }
@@ -176,7 +177,11 @@ function resolveSheetTokenId(store: RoomStore, sheetId: string, requested: unkno
 }
 
 function saveData(store: RoomStore, sheetId: string, data: BleachWtmV3SheetData): void {
-  store.updateSheet(sheetId, { systemData: data });
+  // A viewer projection is never persisted: the database always keeps the
+  // full GM-owned sheet.
+  const persisted = { ...data };
+  delete persisted.viewer;
+  store.updateSheet(sheetId, { systemData: persisted });
 }
 
 function findAbility(data: BleachWtmV3SheetData, idValue: unknown): BleachWtmAbility {
@@ -198,6 +203,136 @@ function findEffect(data: BleachWtmV3SheetData, idValue: unknown): BleachWtmSpec
   const effect = data.effects.find((entry) => entry.id === id);
   if (!effect) throw new BoardCommandError('Эффект не найден.');
   return effect;
+}
+
+/**
+ * Builds the initiative list from current placements on the active scene.
+ * Speed is frozen here; later sheet edits never reorder the generated list.
+ */
+function buildInitiativeEntries(store: RoomStore): InitiativeEntry[] {
+  const entries: InitiativeEntry[] = [];
+  for (const token of store.getBoardTokens(store.activeScene)) {
+    if (!token.sheetId) continue;
+    const sheet = store.getSheet(token.sheetId);
+    if (!sheet || sheet.systemId !== BLEACH_WTM_SYSTEM_ID || sheet.systemVersion !== BLEACH_WTM_V1_2_VERSION) continue;
+    let speed: number;
+    try {
+      speed = calculateBleachWtmDerived(readSheetData(sheet)).speed;
+    } catch {
+      continue;
+    }
+    entries.push({
+      id: randomUUID(),
+      placementId: token.id,
+      tokenId: token.tokenId,
+      sheetId: sheet.id,
+      name: token.name || sheet.characterName || 'Без имени',
+      assetId: token.assetId,
+      speed,
+      kind: sheet.assignedPlayerId ? 'player' : 'npc',
+      instanceLabel: null,
+    });
+  }
+
+  // Same-name copies remain separate entries but get a compact ordinal so the
+  // GM can tell them apart.
+  const sameName = new Map<string, number>();
+  for (const entry of entries) sameName.set(entry.name, (sameName.get(entry.name) ?? 0) + 1);
+  const ordinals = new Map<string, number>();
+  for (const entry of entries) {
+    if ((sameName.get(entry.name) ?? 0) < 2) continue;
+    const next = (ordinals.get(entry.name) ?? 0) + 1;
+    ordinals.set(entry.name, next);
+    entry.instanceLabel = next;
+  }
+
+  // JavaScript sort is stable: equal Speed inside one category keeps the
+  // board placement order. Players win ties against NPCs.
+  return entries.sort((left, right) => {
+    if (left.speed !== right.speed) return right.speed - left.speed;
+    if (left.kind === right.kind) return 0;
+    return left.kind === 'player' ? -1 : 1;
+  });
+}
+
+/** Adds exactly one current Reiatsu to every unique sheet placed on the scene. */
+function restoreRoundReiatsu(store: RoomStore, sheetIds: readonly string[]): number {
+  let restored = 0;
+  for (const sheetId of sheetIds) {
+    const sheet = store.getSheet(sheetId);
+    if (!sheet || sheet.systemId !== BLEACH_WTM_SYSTEM_ID || sheet.systemVersion !== BLEACH_WTM_V1_2_VERSION) continue;
+    let data: BleachWtmV3SheetData;
+    try {
+      data = readSheetData(sheet);
+    } catch {
+      continue;
+    }
+    const max = calculateBleachWtmDerived(data).maxReiatsu;
+    const next = Math.min(data.resources.reiatsu + 1, max);
+    if (next === data.resources.reiatsu) continue;
+    data.resources.reiatsu = next;
+    store.updateSheetSystemData(sheetId, data);
+    restored += 1;
+  }
+  return restored;
+}
+
+function executeInitiativeCommand(context: SystemInitiativeCommandContext): unknown {
+  const { store, identity, command } = context;
+  if (identity.role !== 'gm') {
+    throw new BoardCommandError('Управлять инициативой может только ведущий.', { statusCode: 403 });
+  }
+
+  switch (command.type) {
+    case 'initiative:generate': {
+      assertKeys(command, [], 'Команда генерации инициативы');
+      const initiative = store.setInitiative(buildInitiativeEntries(store));
+      context.result = initiative;
+      return initiative;
+    }
+    case 'initiative:clear': {
+      assertKeys(command, [], 'Команда очистки инициативы');
+      const initiative = store.clearInitiative();
+      context.result = initiative;
+      return initiative;
+    }
+    case 'initiative:reorder': {
+      assertKeys(command, ['order'], 'Команда порядка инициативы');
+      const order = command.order;
+      if (!Array.isArray(order) || order.length > 500 || order.some((id) => typeof id !== 'string' || !id || id.length > 64)) {
+        throw new BoardCommandError('Некорректный порядок инициативы.');
+      }
+      let initiative;
+      try {
+        initiative = store.reorderInitiative(order as string[]);
+      } catch {
+        throw new BoardCommandError('Некорректный порядок инициативы.');
+      }
+      context.result = initiative;
+      return initiative;
+    }
+    case 'initiative:end-round': {
+      assertKeys(command, [], 'Команда завершения раунда');
+      const requestId = typeof command.requestId === 'string' && command.requestId ? command.requestId.slice(0, 64) : undefined;
+      let outcome;
+      try {
+        outcome = store.advanceInitiativeRound(requestId, (sheetIds) => restoreRoundReiatsu(store, sheetIds));
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Инициатива не сгенерирована.') {
+          throw new BoardCommandError(error.message);
+        }
+        throw new BoardCommandError('Не удалось завершить раунд.');
+      }
+      context.result = {
+        round: outcome.initiative.round,
+        applied: outcome.applied,
+        restored: outcome.restoredCount,
+      };
+      return context.result;
+    }
+    default:
+      throw new BoardCommandError('Неизвестная команда инициативы.');
+  }
 }
 
 function executeSheetCommand(context: SystemSheetCommandContext): boolean {
@@ -378,7 +513,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         createdAt: new Date().toISOString(),
         kind: 'sheet-reference',
         systemId: BLEACH_WTM_SYSTEM_ID,
-        systemVersion: BLEACH_WTM_LATEST_VERSION,
+        systemVersion: BLEACH_WTM_V1_2_VERSION,
         dice: [],
         keptDice: [],
         discardedDie: null,
@@ -527,7 +662,7 @@ function createReaction(context: SystemSheetCommandContext): void {
   if (!attack || !attack.bleachAttack) {
     throw new BoardCommandError('Атака не найдена или больше недоступна.');
   }
-  if (attack.systemId !== BLEACH_WTM_SYSTEM_ID || attack.systemVersion !== BLEACH_WTM_LATEST_VERSION) {
+  if (attack.systemId !== BLEACH_WTM_SYSTEM_ID || attack.systemVersion !== BLEACH_WTM_V1_2_VERSION) {
     throw new BoardCommandError('Атака относится к другой версии Bleach-WTM.', { code: SYSTEM_MISMATCH, statusCode: 409 });
   }
 
@@ -547,7 +682,6 @@ function createReaction(context: SystemSheetCommandContext): void {
   let baseDiceCount = 0;
   let rolled: ReturnType<typeof rollBleachReactionDice> | null = null;
   let incomingDamage = 0;
-  let damageThreshold: number | null = null;
   if (kind === 'block') {
     baseDiceCount = bleachBlockBaseDiceCount({ weaponDamage: derived.weaponDamage, block: data.skills.block });
     rolled = rollBleachReactionDice(baseDiceCount, diceModifier, data.reiryokuLevel, randomInt);
@@ -559,11 +693,11 @@ function createReaction(context: SystemSheetCommandContext): void {
       attack.bleachAttack.successes,
       attack.bleachAttack.weaponDamage,
       rolled.successes,
+      derived.speed,
     );
     incomingDamage = resolved.damage;
-    damageThreshold = BLEACH_DODGE_DAMAGE_THRESHOLD;
   } else {
-    incomingDamage = resolveBleachAcceptDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage);
+    incomingDamage = resolveBleachAcceptDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, derived.speed);
   }
 
   const createdAt = new Date().toISOString();
@@ -598,7 +732,6 @@ function createReaction(context: SystemSheetCommandContext): void {
     attackSuccesses: attack.bleachAttack.successes,
     attackWeaponDamage: attack.bleachAttack.weaponDamage,
     incomingDamage,
-    damageThreshold,
     createdAt,
     cancelledAt: null,
     cancelledByUserId: null,
@@ -615,7 +748,7 @@ function createReaction(context: SystemSheetCommandContext): void {
     createdAt,
     kind: 'bleach',
     systemId: BLEACH_WTM_SYSTEM_ID,
-    systemVersion: BLEACH_WTM_LATEST_VERSION,
+    systemVersion: BLEACH_WTM_V1_2_VERSION,
     dice: rolled?.dice.map((die) => die.natural) ?? [],
     keptDice: rolled?.dice.map((die) => die.final) ?? [],
     discardedDie: null,
@@ -685,7 +818,7 @@ function parseSelection(raw: unknown): BleachStatRef[] {
 
 function createRoll(context: SystemRollContext): DiceRollEntry {
   const { store, identity, command, activeSystem, randomInt } = context;
-  if (activeSystem.id !== BLEACH_WTM_SYSTEM_ID || activeSystem.version !== BLEACH_WTM_LATEST_VERSION) {
+  if (activeSystem.id !== BLEACH_WTM_SYSTEM_ID || activeSystem.version !== BLEACH_WTM_V1_2_VERSION) {
     throw new BoardCommandError('Бросок Bleach-WTM доступен только в комнате Bleach-WTM 1.2.0.', { code: SYSTEM_MISMATCH, statusCode: 409 });
   }
   if (command.type !== 'dice:bleach') {
@@ -872,7 +1005,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
 
 function migrateRoomSheets(context: SystemRoomMigrationContext): SystemRoomMigrationReport {
   const { store, target } = context;
-  if (target.id !== BLEACH_WTM_SYSTEM_ID || target.version !== BLEACH_WTM_LATEST_VERSION) {
+  if (target.id !== BLEACH_WTM_SYSTEM_ID || target.version !== BLEACH_WTM_V1_2_VERSION) {
     throw new BoardCommandError('Модуль Bleach-WTM 1.2.0 не может мигрировать другую системную пару.', { code: SYSTEM_MISMATCH, statusCode: 409 });
   }
   const report = store.migrateRoomSystemAndSheets({
@@ -943,7 +1076,7 @@ function verifyRoomSheets(context: SystemRoomVerificationContext): string[] {
 
 export const systemServerModule: SystemServerModule = {
   id: BLEACH_WTM_SYSTEM_ID,
-  version: BLEACH_WTM_LATEST_VERSION,
+  version: BLEACH_WTM_V1_2_VERSION,
   advancedSheet: true,
 
   sheetDefaults(): SystemSheetDefaults {
@@ -1004,6 +1137,7 @@ export const systemServerModule: SystemServerModule = {
   },
 
   executeSheetCommand,
+  executeInitiativeCommand,
   migrateRoomSheets,
   verifyRoomSheets,
 

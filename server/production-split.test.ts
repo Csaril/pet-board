@@ -15,13 +15,15 @@ test('production build splits client and server system code', { skip: distReady 
   const nechronicaAdvancedChunk = [...sources].find(([, source]) => source.includes('Узы и безумие'));
   const bleachChunk = [...sources].find(([, source]) => source.includes('Структура листа Bleach-WTM будет добавлена на следующем этапе'));
   const bleachV2Chunk = [...sources].find(([file, source]) => file.startsWith('client-1.1.0.') && source.includes('Модификатор Силы'));
-  const bleachV3Chunk = [...sources].find(([, source]) => source.includes('Защитная реакция') && source.includes('Тип броска'));
+  const bleachV3Chunk = [...sources].find(([file, source]) => file !== bleachV2Chunk?.[0] && source.includes('Защитная реакция') && source.includes('Тип броска') && !source.includes('Revancha'));
+  const bleachV4Chunk = [...sources].find(([, source]) => source.includes('Revancha') && source.includes('Игромех'));
   assert.ok(pbtaChunk, 'the PbtA client implementation must live in its own chunk');
   assert.ok(nechronicaChunk, 'the Nechronica client implementation must live in its own chunk');
   assert.ok(nechronicaAdvancedChunk, 'the Nechronica 1.3.0 sheet must live in its own chunk');
   assert.ok(bleachChunk, 'the Bleach-WTM 1.0.0 client implementation must live in its own chunk');
   assert.ok(bleachV2Chunk, 'the Bleach-WTM 1.1.0 client implementation must live in its own chunk');
   assert.ok(bleachV3Chunk, 'the Bleach-WTM 1.2.0 client implementation must live in its own chunk');
+  assert.ok(bleachV4Chunk, 'the Bleach-WTM 1.3.0 client implementation must live in its own chunk');
   assert.notEqual(pbtaChunk[0], nechronicaChunk[0], 'PbtA and Nechronica must not share a chunk');
   assert.notEqual(bleachChunk[0], pbtaChunk[0], 'Bleach-WTM must not share the PbtA chunk');
   assert.notEqual(bleachChunk[0], nechronicaChunk[0], 'Bleach-WTM must not share the Nechronica chunk');
@@ -30,6 +32,10 @@ test('production build splits client and server system code', { skip: distReady 
   assert.notEqual(bleachV3Chunk[0], bleachChunk[0], 'Bleach-WTM 1.0.0 and 1.2.0 must not share a chunk');
   assert.notEqual(bleachV3Chunk[0], bleachV2Chunk[0], 'Bleach-WTM 1.1.0 and 1.2.0 must not share a chunk');
   assert.notEqual(bleachV3Chunk[0], nechronicaChunk[0], 'Bleach-WTM 1.2.0 must not share the Nechronica chunk');
+  assert.notEqual(bleachV4Chunk[0], bleachChunk[0], 'Bleach-WTM 1.0.0 and 1.3.0 must not share a chunk');
+  assert.notEqual(bleachV4Chunk[0], bleachV2Chunk[0], 'Bleach-WTM 1.1.0 and 1.3.0 must not share a chunk');
+  assert.notEqual(bleachV4Chunk[0], bleachV3Chunk[0], 'Bleach-WTM 1.2.0 and 1.3.0 must not share a chunk');
+  assert.notEqual(bleachV4Chunk[0], nechronicaChunk[0], 'Bleach-WTM 1.3.0 must not share the Nechronica chunk');
 
   // The entry shell must not statically carry either system implementation.
   const entry = readFileSync('dist/index.html', 'utf8');
@@ -52,6 +58,7 @@ test('production build splits client and server system code', { skip: distReady 
   assert.ok(existsSync('dist-server/server/modules/bleach-wtm/server.js'));
   assert.ok(existsSync('dist-server/server/modules/bleach-wtm/server-1.1.0.js'));
   assert.ok(existsSync('dist-server/server/modules/bleach-wtm/server-1.2.0.js'));
+  assert.ok(existsSync('dist-server/server/modules/bleach-wtm/server-1.3.0.js'));
   assert.equal(existsSync('dist-server/src/modules/system/pbta-2d6/client.js'), false, 'server build must not emit client chunks');
 
   const registry = readFileSync('dist-server/server/system-registry.js', 'utf8');
@@ -64,6 +71,7 @@ test('production build splits client and server system code', { skip: distReady 
   assert.match(registry, /bleach-wtm@1\.0\.0/);
   assert.match(registry, /bleach-wtm@1\.1\.0/);
   assert.match(registry, /bleach-wtm@1\.2\.0/);
+  assert.match(registry, /bleach-wtm@1\.3\.0/);
 
   const entryServer = readFileSync('dist-server/server/index.js', 'utf8');
   assert.doesNotMatch(entryServer, /calculatePbtARoll/);

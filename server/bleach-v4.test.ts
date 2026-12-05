@@ -1,0 +1,681 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  BLEACH_CATALOG_SECTION_DEFINITIONS,
+  type BleachCatalog,
+  type BleachCatalogEntry,
+} from '../src/shared/bleach-catalog.js';
+import {
+  BLEACH_WTM_MECHANIC_IDS,
+  bleachWtmFinalizeIncomingDamage,
+  bleachWtmOnEncounterStart,
+  type BleachWtmMechanicId,
+} from '../src/modules/system/bleach-wtm/mechanics.js';
+import {
+  calculateBleachWtmDerived,
+  clampBleachWtmResources,
+  createDefaultBleachWtmV4SheetData,
+  migrateBleachWtmToV4,
+  parseBleachWtmV4SheetData,
+  type BleachWtmAbility,
+  type BleachWtmV4SheetData,
+} from '../src/modules/system/bleach-wtm/schema-1.3.0.js';
+import {
+  createDefaultBleachWtmV3SheetData,
+  type BleachWtmV3SheetData,
+} from '../src/modules/system/bleach-wtm/schema-1.2.0.js';
+import { executeBleachCatalogCommand, ensureBleachCatalogSeeded, getBleachCatalogFor } from './bleach-catalog.js';
+import { executeInitiativeCommand } from './initiative.js';
+import { systemServerModule as bleachV4 } from './modules/bleach-wtm/server-1.3.0.js';
+import { executeSheetCommand } from './sheets.js';
+import { RoomStore, type Identity } from './store.js';
+import type { SystemSheetCommandContext } from './system-contract.js';
+import { executeTokenCommand } from './tokens.js';
+
+const gm: Identity = { participantId: 'gm-bleach-v4', name: 'Keeper', role: 'gm' };
+const player: Identity = { participantId: 'player-bleach-v4', name: 'Ari', role: 'player' };
+const activeSystem = { id: 'bleach-wtm', version: '1.3.0' };
+const SEED_DESCRIPTION = 'Тестовая запись каталога. Не влияет на игровые правила';
+
+function withStore(label: string, run: (store: RoomStore) => void | Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), `tabletop-bleach-v4-${label}-`));
+  return (async () => {
+    const store = new RoomStore(dir, 'Bleach-WTM');
+    try {
+      store.initializeSystem('bleach-wtm', '1.3.0');
+      await run(store);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  })();
+}
+
+async function createCharacter(store: RoomStore, identity: Identity, name: string): Promise<string> {
+  await executeSheetCommand(store, identity, { type: 'sheet:create', characterName: name });
+  const sheet = store.getSheetsFor(identity).find((entry) => entry.characterName === name);
+  assert.ok(sheet, 'лист персонажа должен быть создан');
+  return sheet.id;
+}
+
+async function createToken(store: RoomStore, name: string, assetId = 'npc-art'): Promise<{ tokenId: string; sheetId: string }> {
+  store.createAsset({ id: assetId, sha256: `sha-${assetId}`, mimeType: 'image/png', originalName: `${assetId}.png`, size: 64, width: 32, height: 32 });
+  return await executeTokenCommand(store, gm, { type: 'token:create', name, assetId }) as { tokenId: string; sheetId: string };
+}
+
+function catalogFor(store: RoomStore, identity: Identity): BleachCatalog {
+  const catalog = getBleachCatalogFor(store, identity);
+  assert.ok(catalog, 'каталог Bleach-WTM должен быть доступен в комнате 1.3.0');
+  return catalog;
+}
+
+function findEntry(store: RoomStore, identity: Identity, id: string): BleachCatalogEntry {
+  const entry = catalogFor(store, identity).entries.find((item) => item.id === id);
+  assert.ok(entry, `запись каталога ${id} должна существовать`);
+  return entry;
+}
+
+function dataOf(store: RoomStore, sheetId: string): BleachWtmV4SheetData {
+  const sheet = store.getSheet(sheetId);
+  assert.ok(sheet, 'лист должен существовать');
+  return parseBleachWtmV4SheetData(sheet.systemData);
+}
+
+function storeData(store: RoomStore, sheetId: string, data: BleachWtmV4SheetData): void {
+  store.updateSheet(sheetId, { systemData: data });
+}
+
+function mechanicAbility(mechanicId: BleachWtmMechanicId, index = 0): BleachWtmAbility {
+  return {
+    id: `mechanic-ability-${index}`,
+    name: 'Игромех',
+    description: '',
+    imageAssetId: null,
+    catalogPresetId: `bleach-mechanic:${mechanicId}`,
+    tier: null,
+    orderIndex: index,
+    mechanicId,
+  };
+}
+
+function place(store: RoomStore, placementId: string, sheetId: string): void {
+  const layer = store.getLayers('board').find((entry) => entry.audience === 'all-players' && entry.visible);
+  assert.ok(layer, 'слой игроков должен существовать');
+  store.createBoardToken({ id: placementId, tokenId: null, sheetId, layerId: layer.id, x: 0, y: 0, width: 64, height: 64 });
+}
+
+function seededEntries(store: RoomStore): BleachCatalogEntry[] {
+  return catalogFor(store, gm).entries.filter((entry) => entry.mechanicId === null);
+}
+
+/* ---------- Catalog ---------- */
+
+test('каталог: ровно 26 тестовых записей, по две в каждом терминальном списке', () =>
+  withStore('seed', async (store) => {
+    const entries = seededEntries(store);
+    assert.equal(entries.length, 26);
+    for (const section of BLEACH_CATALOG_SECTION_DEFINITIONS) {
+      const rows = entries.filter((entry) => entry.section === section.id);
+      assert.equal(rows.length, 2, `раздел ${section.id} должен содержать две записи`);
+      assert.deepEqual(
+        rows.map((entry) => entry.description),
+        [SEED_DESCRIPTION, SEED_DESCRIPTION],
+      );
+      assert.deepEqual(
+        rows.map((entry) => entry.tier),
+        section.personal ? [1, 5] : [null, null],
+      );
+    }
+    // The four code-backed mechanics are merged, not stored as seeds.
+    assert.equal(catalogFor(store, gm).entries.filter((entry) => entry.mechanicId).length, 4);
+  }));
+
+test('каталог: удалённая запись не возвращается после повторного сидирования', () =>
+  withStore('seed-once', async (store) => {
+    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: 'bcat-personal_ichigo-1' });
+    ensureBleachCatalogSeeded(store.db);
+    const entries = seededEntries(store);
+    assert.equal(entries.length, 25);
+    assert.ok(!entries.some((entry) => entry.id === 'bcat-personal_ichigo-1'));
+  }));
+
+test('каталог: игрок не получает NPC-раздел, ведущий получает оба', () =>
+  withStore('scope', async (store) => {
+    const playerCatalog = catalogFor(store, player);
+    assert.ok(playerCatalog.entries.length > 0);
+    assert.ok(playerCatalog.entries.every((entry) => entry.scope === 'player'));
+    assert.ok(!playerCatalog.entries.some((entry) => entry.section.startsWith('npc_')));
+    assert.ok(!playerCatalog.entries.some((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.hollowHierro));
+    assert.equal(playerCatalog.entries.filter((entry) => entry.mechanicId).length, 3);
+
+    const gmCatalog = catalogFor(store, gm);
+    assert.ok(gmCatalog.entries.some((entry) => entry.scope === 'npc'));
+    assert.ok(gmCatalog.entries.some((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.hollowHierro));
+  }));
+
+test('каталог: CRUD, перенос между разделами и drag-and-drop порядок', () =>
+  withStore('crud', async (store) => {
+    const created = executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:create',
+      section: 'techniques',
+      tier: null,
+      item: { name: 'Новый приём', description: 'Описание', imageAssetId: null },
+    }) as { id: string };
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:update',
+      id: created.id,
+      changes: { section: 'personal_chad', tier: 3, name: 'Перенесённый приём' },
+    });
+    const moved = findEntry(store, gm, created.id);
+    assert.equal(moved.section, 'personal_chad');
+    assert.equal(moved.scope, 'player');
+    assert.equal(moved.tier, 3);
+    assert.equal(moved.name, 'Перенесённый приём');
+
+    // Drop the moved row before the first seeded Chad entry.
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:move',
+      id: created.id,
+      beforeId: 'bcat-personal_chad-1',
+    });
+    const chadRows = catalogFor(store, gm).entries
+      .filter((entry) => entry.section === 'personal_chad' && entry.mechanicId === null)
+      .map((entry) => entry.id);
+    assert.deepEqual(chadRows, [created.id, 'bcat-personal_chad-1', 'bcat-personal_chad-2']);
+
+    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: created.id });
+    assert.ok(!catalogFor(store, gm).entries.some((entry) => entry.id === created.id));
+  }));
+
+test('каталог: игрок читает изображения только из доступных ему разделов', () =>
+  withStore('assets', async (store) => {
+    store.createAsset({ id: 'player-catalog-art', sha256: 'sha-player-art', mimeType: 'image/png', originalName: 'a.png', size: 8, width: 4, height: 4 });
+    store.createAsset({ id: 'npc-catalog-art', sha256: 'sha-npc-art', mimeType: 'image/png', originalName: 'b.png', size: 8, width: 4, height: 4 });
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:create',
+      section: 'techniques',
+      tier: null,
+      item: { name: 'С картинкой', description: '', imageAssetId: 'player-catalog-art' },
+    });
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:create',
+      section: 'npc_hollow',
+      tier: null,
+      item: { name: 'Скрытая картинка', description: '', imageAssetId: 'npc-catalog-art' },
+    });
+
+    assert.equal(store.canReadAsset('player-catalog-art', player), true);
+    assert.equal(store.canReadAsset('npc-catalog-art', player), false);
+    assert.equal(store.canReadAsset('npc-catalog-art', gm), true);
+  }));
+
+/* ---------- Sheet copies ---------- */
+
+test('лист: копия каталога независима от записи в обе стороны', () =>
+  withStore('copy', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Чад');
+    const added = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:catalog:add',
+      sheetId,
+      entries: [
+        { presetId: 'bleach-mechanic:chad_mighty_physique' },
+        { presetId: 'bcat-personal_chad-1' },
+      ],
+    }) as { added: number; skipped: number };
+    assert.deepEqual(added, { added: 2, skipped: 0 });
+
+    const data = dataOf(store, sheetId);
+    assert.equal(data.abilities.length, 2);
+    const mechanic = data.abilities.find((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.chadMightyPhysique);
+    assert.ok(mechanic);
+    assert.equal(mechanic.id === 'bleach-mechanic:chad_mighty_physique', false, 'копия получает новый ID');
+    assert.equal(mechanic.catalogPresetId, 'bleach-mechanic:chad_mighty_physique');
+    assert.equal(mechanic.name, 'Могучее телосложение');
+    assert.equal(mechanic.tier, 1);
+
+    const ordinary = data.abilities.find((entry) => entry.catalogPresetId === 'bcat-personal_chad-1');
+    assert.ok(ordinary);
+    assert.notEqual(ordinary.id, 'bcat-personal_chad-1');
+    assert.equal(ordinary.mechanicId, null);
+    assert.equal(ordinary.tier, 1);
+    assert.equal(ordinary.name, 'Тестовая запись «Чад» 1');
+    assert.equal(ordinary.description, SEED_DESCRIPTION);
+
+    // Catalog edits never reach an existing copy.
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:update',
+      id: 'bcat-personal_chad-1',
+      changes: { name: 'Изменено в каталоге', description: 'Новое описание' },
+    });
+    const afterCatalogEdit = dataOf(store, sheetId)
+      .abilities.find((entry) => entry.catalogPresetId === 'bcat-personal_chad-1');
+    assert.equal(afterCatalogEdit?.name, 'Тестовая запись «Чад» 1');
+    assert.equal(afterCatalogEdit?.description, SEED_DESCRIPTION);
+
+    // Sheet edits never reach the catalog either.
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:ability:update',
+      sheetId,
+      id: ordinary.id,
+      changes: { name: 'Переименовано в листе' },
+    });
+    assert.equal(findEntry(store, gm, 'bcat-personal_chad-1').name, 'Изменено в каталоге');
+
+    // Deleting the preset keeps the independent copy and its binding id.
+    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: 'bcat-personal_chad-1' });
+    const surviving = dataOf(store, sheetId).abilities.find((entry) => entry.catalogPresetId === 'bcat-personal_chad-1');
+    assert.ok(surviving);
+    assert.equal(surviving.name, 'Переименовано в листе');
+
+    // Mechanic binding is immutable through the sheet command.
+    await assert.rejects(
+      executeSheetCommand(store, player, {
+        type: 'sheet:bleach:ability:update',
+        sheetId,
+        id: mechanic.id,
+        changes: { mechanicId: null },
+      }),
+      /недопустимые поля/,
+    );
+  }));
+
+test('лист: права на добавление проверяются на сервере', () =>
+  withStore('rights', async (store) => {
+    const ownSheet = await createCharacter(store, player, 'Свой');
+    const gmSheet = await createCharacter(store, gm, 'Чужой');
+    const token = await createToken(store, 'Hollow');
+
+    await assert.rejects(
+      executeSheetCommand(store, player, {
+        type: 'sheet:bleach:catalog:add',
+        sheetId: ownSheet,
+        entries: [{ presetId: 'bleach-mechanic:hollow_hierro' }],
+      }),
+      /недоступен игрокам/,
+    );
+    await assert.rejects(
+      executeSheetCommand(store, player, {
+        type: 'sheet:bleach:catalog:add',
+        sheetId: gmSheet,
+        entries: [{ presetId: 'bcat-techniques-1' }],
+      }),
+      /назначенный вам лист/,
+    );
+    await assert.rejects(
+      executeSheetCommand(store, gm, {
+        type: 'sheet:bleach:catalog:add',
+        sheetId: gmSheet,
+        entries: [{ presetId: 'bleach-mechanic:hollow_hierro' }],
+      }),
+      /только в лист NPC-токена/,
+    );
+
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:catalog:add',
+      sheetId: token.sheetId,
+      entries: [{ presetId: 'bleach-mechanic:hollow_hierro' }],
+    });
+    const tokenData = dataOf(store, token.sheetId);
+    assert.equal(tokenData.abilities[0]?.mechanicId, BLEACH_WTM_MECHANIC_IDS.hollowHierro);
+  }));
+
+/* ---------- Mechanics ---------- */
+
+test('механика: Могучее телосложение даёт +5 максимума без авто-лечения и обрезается при снижении', () => {
+  const data = createDefaultBleachWtmV4SheetData();
+  data.attributes = { ...data.attributes, stamina: 2 };
+  const base = calculateBleachWtmDerived(data);
+  data.resources.hp = base.maxHp - 3;
+  const before = data.resources.hp;
+
+  data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadMightyPhysique)];
+  const boosted = calculateBleachWtmDerived(data);
+  assert.equal(boosted.maxHp, base.maxHp + 5);
+  assert.equal(boosted.abilityHpBonus, 5);
+  assert.equal(data.resources.hp, before, 'увеличение максимума не лечит');
+
+  data.resources.hp = boosted.maxHp;
+  data.abilities = [];
+  clampBleachWtmResources(data);
+  assert.equal(calculateBleachWtmDerived(data).maxHp, base.maxHp);
+  assert.equal(data.resources.hp, base.maxHp);
+});
+
+test('механика: удаление способности обрезает HP и сбрасывает Revancha', () =>
+  withStore('delete-clamp', async (store) => {
+    const sheetId = await createCharacter(store, gm, 'Удаление механики');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.attributes = { ...data.attributes, stamina: 2, wits: 4 };
+    data.abilities = [
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadMightyPhysique, 0),
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadRevancha, 1),
+    ];
+    const boosted = calculateBleachWtmDerived(data);
+    data.resources.hp = boosted.maxHp;
+    data.resources.revancha = 5;
+    storeData(store, sheetId, data);
+
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability:delete',
+      sheetId,
+      id: data.abilities[0]!.id,
+    });
+    let current = dataOf(store, sheetId);
+    assert.equal(calculateBleachWtmDerived(current).maxHp, boosted.maxHp - 5);
+    assert.equal(current.resources.hp, boosted.maxHp - 5);
+
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability:delete',
+      sheetId,
+      id: data.abilities[1]!.id,
+    });
+    current = dataOf(store, sheetId);
+    assert.equal(current.resources.revancha, 0);
+  }));
+
+test('механика: Трансформированная рука добавляет бонусы к урону и блоку', () => {
+  const data = createDefaultBleachWtmV4SheetData();
+  data.attributes = { ...data.attributes, strength: 5 };
+  data.weaponDamageModifier = 2;
+
+  const base = calculateBleachWtmDerived(data);
+  assert.equal(base.weaponDamageBonus, 0);
+  assert.equal(base.blockDiceBonus, 0);
+  assert.equal(base.weaponDamage, 7);
+  assert.equal(base.blockWeaponDamage, 7);
+  assert.equal(base.weaponProfileName, null);
+
+  data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadTransformedArm)];
+  const transformed = calculateBleachWtmDerived(data);
+  assert.equal(transformed.effectiveStrength, 5);
+  assert.equal(transformed.weaponDamageBase, 5);
+  assert.equal(transformed.weaponDamageBonus, 1);
+  assert.equal(transformed.blockDiceBonus, 1);
+  assert.equal(transformed.weaponDamage, 8);
+  assert.equal(transformed.blockWeaponDamage, 8);
+  assert.equal(transformed.weaponProfileName, 'Трансформированная правая рука');
+});
+
+test('механика: Иерро уменьшает уже итоговый урон и может свести блок к нулю', () => {
+  const hierro = [{ mechanicId: BLEACH_WTM_MECHANIC_IDS.hollowHierro }];
+  assert.deepEqual(bleachWtmFinalizeIncomingDamage(hierro, 5), { damage: 4, reduced: 1 });
+  assert.deepEqual(bleachWtmFinalizeIncomingDamage(hierro, 1), { damage: 0, reduced: 1 });
+  assert.deepEqual(bleachWtmFinalizeIncomingDamage([], 5), { damage: 5, reduced: 0 });
+});
+
+test('механика: Revancha ограничена максимумом Реяцу и сбрасывается в начале встречи', () => {
+  const data = createDefaultBleachWtmV4SheetData();
+  data.attributes = { ...data.attributes, wits: 4 };
+  data.reiryokuLevel = 0;
+  data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadRevancha)];
+  const maxReiatsu = calculateBleachWtmDerived(data).maxReiatsu;
+  data.resources.revancha = maxReiatsu + 100;
+  clampBleachWtmResources(data);
+  assert.equal(data.resources.revancha, maxReiatsu);
+
+  data.abilities = [];
+  clampBleachWtmResources(data);
+  assert.equal(data.resources.revancha, 0);
+  assert.equal(bleachWtmOnEncounterStart([{ mechanicId: BLEACH_WTM_MECHANIC_IDS.chadRevancha }]), 0);
+});
+
+test('реакция: блок Чада поглощает урон до Иерро и не дублируется по requestId', () =>
+  withStore('reaction', async (store) => {
+    const attackerId = await createCharacter(store, player, 'Атакующий');
+    const attackerData = createDefaultBleachWtmV4SheetData();
+    attackerData.skills = { ...attackerData.skills, melee: 1 };
+    storeData(store, attackerId, attackerData);
+
+    const defenderId = await createCharacter(store, gm, 'Защитник');
+    const defenderData = createDefaultBleachWtmV4SheetData();
+    defenderData.attributes = { ...defenderData.attributes, wits: 10, resolve: 10 };
+    defenderData.skills = { ...defenderData.skills, block: 60 };
+    defenderData.abilities = [
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadRevancha, 0),
+      mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadTransformedArm, 1),
+    ];
+    defenderData.resources.revancha = 0;
+    storeData(store, defenderId, defenderData);
+    const defenderSheet = store.getSheet(defenderId);
+    assert.ok(defenderSheet);
+
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: player,
+      command: {
+        type: 'dice:bleach',
+        sheetId: attackerId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+      },
+      activeSystem,
+      randomInt: (min: number) => min,
+    });
+    store.saveDiceRoll(attack);
+
+    const context: SystemSheetCommandContext = {
+      store,
+      identity: gm,
+      command: {
+        type: 'sheet:bleach:reaction:create',
+        sheetId: defenderId,
+        attackId: attack.id,
+        kind: 'block',
+        diceModifier: 0,
+        requestId: 'v4-block-1',
+      },
+      sheet: defenderSheet,
+    };
+    bleachV4.executeSheetCommand!(context);
+    const reactionId = (context.result as { reactionId: string }).reactionId;
+    const reaction = store.getDiceRoll(reactionId)!.bleachReaction!;
+    const derived = calculateBleachWtmDerived(parseBleachWtmV4SheetData(defenderSheet.systemData));
+    assert.equal(reaction.weaponDamage, derived.blockWeaponDamage);
+    assert.equal(reaction.rawIncomingDamage, 1);
+    assert.equal(reaction.incomingDamage, 1);
+    assert.equal(reaction.revanchaGained, 1);
+    assert.equal(reaction.hierroReduced, 0);
+    assert.equal(dataOf(store, defenderId).resources.revancha, 1);
+
+    // The same requestId returns the existing reaction without a second charge.
+    const repeated: SystemSheetCommandContext = {
+      ...context,
+      command: { ...context.command },
+    };
+    bleachV4.executeSheetCommand!(repeated);
+    assert.equal((repeated.result as { reactionId: string }).reactionId, reactionId);
+    assert.equal(dataOf(store, defenderId).resources.revancha, 1);
+  }));
+
+test('реакция: Иерро NPC сводит минимальный блок 1 к 0', () =>
+  withStore('hierro', async (store) => {
+    const attackerId = await createCharacter(store, player, 'Атакующий');
+    const attackerData = createDefaultBleachWtmV4SheetData();
+    attackerData.skills = { ...attackerData.skills, melee: 1 };
+    storeData(store, attackerId, attackerData);
+
+    const token = await createToken(store, 'Hollow');
+    const defenderData = createDefaultBleachWtmV4SheetData();
+    defenderData.skills = { ...defenderData.skills, block: 60 };
+    defenderData.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.hollowHierro)];
+    storeData(store, token.sheetId, defenderData);
+    const defenderSheet = store.getSheet(token.sheetId);
+    assert.ok(defenderSheet);
+
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: player,
+      command: {
+        type: 'dice:bleach',
+        sheetId: attackerId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+      },
+      activeSystem,
+      randomInt: (min: number) => min,
+    });
+    store.saveDiceRoll(attack);
+
+    const context: SystemSheetCommandContext = {
+      store,
+      identity: gm,
+      command: {
+        type: 'sheet:bleach:reaction:create',
+        sheetId: token.sheetId,
+        attackId: attack.id,
+        kind: 'block',
+        diceModifier: 0,
+        requestId: 'v4-hierro-1',
+      },
+      sheet: defenderSheet,
+    };
+    bleachV4.executeSheetCommand!(context);
+    const reactionId = (context.result as { reactionId: string }).reactionId;
+    const reaction = store.getDiceRoll(reactionId)!.bleachReaction!;
+    assert.equal(reaction.rawIncomingDamage, 1);
+    assert.equal(reaction.incomingDamage, 0);
+    assert.equal(reaction.hierroReduced, 1);
+    assert.equal(reaction.revanchaGained, 0);
+  }));
+
+/* ---------- Encounter reset ---------- */
+
+test('Revancha: сбрасывается только генерацией инициативы, один раз на лист', () =>
+  withStore('encounter', async (store) => {
+    const data = createDefaultBleachWtmV4SheetData();
+    data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadRevancha)];
+    data.resources.revancha = 5;
+    const sheetId = 'chad-encounter';
+    store.createSheet({
+      id: sheetId,
+      creatorId: player.participantId,
+      creatorName: player.name,
+      assignedPlayerId: player.participantId,
+      assignedPlayerName: player.name,
+      systemId: 'bleach-wtm',
+      systemVersion: '1.3.0',
+      schemaVersion: 4,
+      characterName: 'Чад',
+      portraitAssetId: null,
+      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+      fate: 0,
+      systemData: data,
+    });
+    const unplacedId = 'chad-unplaced';
+    const unplaced = { ...data, resources: { ...data.resources, revancha: 4 } };
+    store.createSheet({
+      id: unplacedId,
+      creatorId: player.participantId,
+      creatorName: player.name,
+      assignedPlayerId: player.participantId,
+      assignedPlayerName: player.name,
+      systemId: 'bleach-wtm',
+      systemVersion: '1.3.0',
+      schemaVersion: 4,
+      characterName: 'Неразмещённый',
+      portraitAssetId: null,
+      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+      fate: 0,
+      systemData: unplaced,
+    });
+    place(store, 'place-chad-1', sheetId);
+    place(store, 'place-chad-2', sheetId);
+
+    await executeInitiativeCommand(store, gm, { type: 'initiative:generate' });
+    assert.equal(dataOf(store, sheetId).resources.revancha, 0);
+    assert.equal(dataOf(store, unplacedId).resources.revancha, 4, 'неразмещённый лист не трогается');
+
+    // Panel reads, reorder and round end must not reset the counter.
+    const three = dataOf(store, sheetId);
+    three.resources.revancha = 3;
+    storeData(store, sheetId, three);
+    const order = store.getInitiative().entries.map((entry) => entry.id).reverse();
+    await executeInitiativeCommand(store, gm, { type: 'initiative:reorder', order });
+    assert.equal(dataOf(store, sheetId).resources.revancha, 3);
+    store.snapshot(gm);
+    assert.equal(dataOf(store, sheetId).resources.revancha, 3);
+    await executeInitiativeCommand(store, gm, { type: 'initiative:end-round' });
+    assert.equal(dataOf(store, sheetId).resources.revancha, 3);
+  }));
+
+/* ---------- Migration and visibility ---------- */
+
+test('миграция: схема 3 сохраняет способности, изображения, эффекты и ресурсы', () => {
+  const v3: BleachWtmV3SheetData = createDefaultBleachWtmV3SheetData();
+  v3.reiryokuLevel = 2;
+  v3.abilities = [{ id: 'legacy-ability', name: 'Старый приём', description: 'Описание', imageAssetId: null }];
+  v3.effects = [{ id: 'legacy-effect', name: 'Эффект', description: 'Текст', source: 'Источник' }];
+  v3.experienceExpenses = [{ id: 'legacy-expense', name: 'Опыт', description: '', amount: 4 }];
+  v3.images = [{ id: 'legacy-image', assetId: 'legacy-art' }];
+  v3.resources = { hp: 12, reiatsu: 9 };
+
+  const v4 = migrateBleachWtmToV4(v3, null, null);
+  assert.equal(v4.schemaVersion, 4);
+  assert.deepEqual(v4.images, v3.images);
+  assert.equal(v4.abilities[0]?.id, 'legacy-ability');
+  assert.equal(v4.abilities[0]?.name, 'Старый приём');
+  assert.equal(v4.abilities[0]?.catalogPresetId, null);
+  assert.equal(v4.abilities[0]?.tier, null);
+  assert.equal(v4.abilities[0]?.mechanicId, null);
+  assert.equal(v4.effects[0]?.name, 'Эффект');
+  assert.equal(v4.experienceExpenses[0]?.amount, 4);
+  assert.equal(v4.resources.hp, 12);
+  assert.equal(v4.resources.reiatsu, 9);
+  assert.equal(v4.resources.revancha, 0);
+
+  // Unknown mechanic ids and invalid tiers are dropped on parse.
+  const parsed = parseBleachWtmV4SheetData({
+    ...v4,
+    abilities: [
+      { ...v4.abilities[0], mechanicId: BLEACH_WTM_MECHANIC_IDS.chadRevancha, tier: 4 },
+      { ...v4.abilities[0], id: 'bad-ability', mechanicId: 'not_registered', tier: 9 },
+    ],
+  });
+  assert.equal(parsed.abilities[0]?.mechanicId, BLEACH_WTM_MECHANIC_IDS.chadRevancha);
+  assert.equal(parsed.abilities[0]?.tier, 4);
+  assert.equal(parsed.abilities[1]?.mechanicId, null);
+  assert.equal(parsed.abilities[1]?.tier, null);
+});
+
+test('видимость: игрок получает ограниченную проекцию NPC-листа схемы 4', () =>
+  withStore('visibility', async (store) => {
+    const token = await createToken(store, 'Hollow');
+    const full = createDefaultBleachWtmV4SheetData();
+    full.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.hollowHierro)];
+    full.effects = [{ id: 'secret-effect', name: 'Скрыто', description: 'Текст', source: 'NPC' }];
+    full.resources.revancha = 7;
+    storeData(store, token.sheetId, full);
+    place(store, 'place-hollow', token.sheetId);
+
+    const gmSheet = store.getSheetFor(token.sheetId, gm);
+    assert.ok(gmSheet);
+    assert.equal(parseBleachWtmV4SheetData(gmSheet.systemData).abilities.length, 1);
+
+    const playerSheet = store.getSheetFor(token.sheetId, player);
+    assert.ok(playerSheet);
+    const projected = parseBleachWtmV4SheetData(playerSheet.systemData);
+    assert.equal(projected.viewer?.restricted, true);
+    assert.deepEqual(projected.abilities, []);
+    assert.deepEqual(projected.effects, []);
+    assert.deepEqual(projected.images, []);
+    assert.equal(projected.resources.revancha, 0);
+    assert.equal(projected.viewer?.maxHp, calculateBleachWtmDerived(full).maxHp);
+
+    assert.ok(!catalogFor(store, player).entries.some((entry) => entry.scope === 'npc'));
+  }));

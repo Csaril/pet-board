@@ -57,6 +57,7 @@ import '../styles/global.css';
             <div class="topbar-group-actions">
               <button id="dice-tools-toggle" class="tool-button" type="button" aria-controls="dice-tools-panel" aria-expanded="false">Броски</button>
               <button id="dice-history-toggle" class="tool-button" type="button" aria-controls="dice-history-panel" aria-expanded="false">История <span id="dice-new-count" class="dice-new-count" hidden></span></button>
+              <button id="initiative-toggle" class="tool-button" type="button" aria-controls="initiative-panel" aria-expanded="false" hidden>Инициатива</button>
             </div>
           </section>
           <section class="topbar-group gm-only" data-topbar-group="battle" data-manual-visibility="true" aria-label="Боевая карта" hidden>
@@ -173,6 +174,20 @@ import '../styles/global.css';
           <aside id="dice-history-panel" class="floating-dice-panel dice-history-panel" aria-label="История бросков" hidden>
             <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Общая лента</p><h2>История бросков</h2></div><button id="dice-history-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть историю бросков на место">⌖</button><button id="dice-history-close" class="icon-button" type="button" aria-label="Закрыть историю бросков">×</button></div>
             <ul id="dice-history" class="dice-history" aria-live="polite"></ul>
+          </aside>
+          <aside id="initiative-panel" class="floating-dice-panel initiative-panel" aria-label="Инициатива" hidden>
+            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Боевой порядок</p><h2>Инициатива</h2></div><button id="initiative-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель инициативы на место">⌖</button><button id="initiative-close" class="icon-button" type="button" aria-label="Закрыть инициативу">×</button></div>
+            <div class="initiative-body">
+              <div class="initiative-round-row"><span class="initiative-round-label">Раунд</span><strong id="initiative-round" class="initiative-round">Не начат</strong></div>
+              <ol id="initiative-list" class="initiative-list"></ol>
+              <p id="initiative-empty" class="initiative-empty">Инициатива ещё не сгенерирована.</p>
+              <div id="initiative-gm-actions" class="initiative-actions gm-only" hidden>
+                <button id="initiative-generate" class="secondary" type="button">Сгенерировать инициативу</button>
+                <button id="initiative-clear" class="secondary" type="button">Очистить инициативу</button>
+                <button id="initiative-end-round" class="secondary" type="button">Конец раунда</button>
+              </div>
+              <p id="initiative-message" class="message" role="status" aria-live="polite"></p>
+            </div>
           </aside>
         </section>
 

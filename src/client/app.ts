@@ -63,6 +63,16 @@ const noteImageUploadStatus = select<HTMLUListElement>('#note-image-upload-statu
 const notePlacementHint = select<HTMLElement>('#note-place-hint');
 const diceToolsPanel = select<HTMLElement>('#dice-tools-panel');
 const diceHistoryPanel = select<HTMLElement>('#dice-history-panel');
+const initiativePanel = select<HTMLElement>('#initiative-panel');
+const initiativeToggle = select<HTMLButtonElement>('#initiative-toggle');
+const initiativeRound = select<HTMLElement>('#initiative-round');
+const initiativeList = select<HTMLOListElement>('#initiative-list');
+const initiativeEmpty = select<HTMLElement>('#initiative-empty');
+const initiativeGmActions = select<HTMLElement>('#initiative-gm-actions');
+const initiativeMessage = select<HTMLElement>('#initiative-message');
+const initiativeGenerate = select<HTMLButtonElement>('#initiative-generate');
+const initiativeClear = select<HTMLButtonElement>('#initiative-clear');
+const initiativeEndRound = select<HTMLButtonElement>('#initiative-end-round');
 const diceHistory = select<HTMLUListElement>('#dice-history');
 const diceNewCount = select<HTMLElement>('#dice-new-count');
 const layersPanel = select<HTMLElement>('#layers-panel');
@@ -222,6 +232,9 @@ let knownDiceRollIds: Set<string> | undefined;
 let unseenDiceRolls = 0;
 let uiPreferencesParticipantId: string | undefined;
 let floatingPanelZ = 10;
+let initiativeBusy = false;
+let initiativeDraggedId: string | undefined;
+let initiativeMessageTimer: number | undefined;
 let pendingNoteUploads = 0;
 let cropMode = false;
 let viewingBattle = false;
@@ -634,6 +647,7 @@ function currentSystemRoomView(): SystemRoomView {
       });
     })(),
     catalog: roomState?.catalog,
+    bleachCatalog: roomState?.bleachCatalog,
   };
 }
 
@@ -1480,11 +1494,11 @@ function confirmCrop() {
 
 interface PanelPreference { version: 1; open: boolean; x: number | null; y: number | null }
 
-function uiStorageKey(participantId: string, panel: 'dice-tools' | 'dice-history' | 'layers' | 'theme'): string {
+function uiStorageKey(participantId: string, panel: 'dice-tools' | 'dice-history' | 'initiative' | 'layers' | 'theme'): string {
   return `tabletop:ui:v1:${roomStorageScope()}:${participantId}:${panel}`;
 }
 
-function readPanelPreference(participantId: string, panel: 'dice-tools' | 'dice-history'): PanelPreference | undefined {
+function readPanelPreference(participantId: string, panel: 'dice-tools' | 'dice-history' | 'initiative'): PanelPreference | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(uiStorageKey(participantId, panel)) || 'null') as Partial<PanelPreference> | null;
     if (!value || value.version !== 1 || typeof value.open !== 'boolean') return undefined;
@@ -1520,7 +1534,7 @@ function clampFloatingPanel(panel: HTMLElement): void {
   panel.style.bottom = 'auto';
 }
 
-function saveFloatingPanel(panel: HTMLElement, participantId: string, key: 'dice-tools' | 'dice-history'): void {
+function saveFloatingPanel(panel: HTMLElement, participantId: string, key: 'dice-tools' | 'dice-history' | 'initiative'): void {
   const rect = panel.getBoundingClientRect();
   const storedX = Number.parseFloat(panel.style.left);
   const storedY = Number.parseFloat(panel.style.top);
@@ -1532,9 +1546,15 @@ function saveFloatingPanel(panel: HTMLElement, participantId: string, key: 'dice
   try { localStorage.setItem(uiStorageKey(participantId, key), JSON.stringify(preference)); } catch { /* Local UI preferences are optional. */ }
 }
 
-function setFloatingPanelOpen(panel: HTMLElement, key: 'dice-tools' | 'dice-history', open: boolean, persist = true): void {
+function floatingPanelToggleId(key: 'dice-tools' | 'dice-history' | 'initiative'): string {
+  if (key === 'dice-tools') return '#dice-tools-toggle';
+  if (key === 'dice-history') return '#dice-history-toggle';
+  return '#initiative-toggle';
+}
+
+function setFloatingPanelOpen(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative', open: boolean, persist = true): void {
   panel.hidden = !open;
-  select<HTMLButtonElement>(key === 'dice-tools' ? '#dice-tools-toggle' : '#dice-history-toggle').setAttribute('aria-expanded', String(open));
+  select<HTMLButtonElement>(floatingPanelToggleId(key)).setAttribute('aria-expanded', String(open));
   if (open) {
     panel.style.zIndex = String(++floatingPanelZ);
     clampFloatingPanel(panel);
@@ -1543,7 +1563,7 @@ function setFloatingPanelOpen(panel: HTMLElement, key: 'dice-tools' | 'dice-hist
   if (key === 'dice-history' && open) { unseenDiceRolls = 0; updateDiceBadge(); }
 }
 
-function resetFloatingPanelPosition(panel: HTMLElement, key: 'dice-tools' | 'dice-history', side: 'left' | 'right'): void {
+function resetFloatingPanelPosition(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative', side: 'left' | 'right'): void {
   const rect = measureFloatingPanel(panel);
   const width = rect.width || Math.min(350, Math.max(0, window.innerWidth - 24));
   const height = rect.height || Math.min(420, Math.max(0, window.innerHeight - 24));
@@ -1554,7 +1574,7 @@ function resetFloatingPanelPosition(panel: HTMLElement, key: 'dice-tools' | 'dic
   if (identity?.participantId) saveFloatingPanel(panel, identity.participantId, key);
 }
 
-function restoreFloatingPanel(panel: HTMLElement, key: 'dice-tools' | 'dice-history', side: 'left' | 'right', participantId: string): void {
+function restoreFloatingPanel(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative', side: 'left' | 'right', participantId: string, defaultTop?: number): void {
   const preference = readPanelPreference(participantId, key);
   const oldVisibility = panel.style.visibility;
   panel.hidden = false;
@@ -1563,14 +1583,14 @@ function restoreFloatingPanel(panel: HTMLElement, key: 'dice-tools' | 'dice-hist
   const width = rect.width || Math.min(350, Math.max(0, window.innerWidth - 24));
   const height = rect.height || Math.min(420, Math.max(0, window.innerHeight - 24));
   const x = preference?.x ?? (side === 'left' ? 16 : window.innerWidth - width - 16);
-  const y = preference?.y ?? window.innerHeight - height - 16;
+  const y = preference?.y ?? (defaultTop ?? (window.innerHeight - height - 16));
   panel.style.left = `${x}px`;
   panel.style.top = `${y}px`;
   panel.style.right = 'auto';
   panel.style.bottom = 'auto';
   panel.style.visibility = oldVisibility;
   panel.hidden = !preference?.open;
-  select<HTMLButtonElement>(key === 'dice-tools' ? '#dice-tools-toggle' : '#dice-history-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+  select<HTMLButtonElement>(floatingPanelToggleId(key)).setAttribute('aria-expanded', String(!panel.hidden));
   clampFloatingPanel(panel);
 }
 
@@ -1721,6 +1741,7 @@ function setupParticipantUi(participantId: string): void {
   unseenDiceRolls = 0;
   restoreFloatingPanel(diceToolsPanel, 'dice-tools', 'left', participantId);
   restoreFloatingPanel(diceHistoryPanel, 'dice-history', 'right', participantId);
+  restoreFloatingPanel(initiativePanel, 'initiative', 'right', participantId, 84);
   restoreSheetPanelPreference(participantId);
   updateDiceBadge();
   if (identity?.role === 'gm') {
@@ -1733,7 +1754,7 @@ function setupParticipantUi(participantId: string): void {
   }
 }
 
-function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'sheet' | 'sheet-roll'): void {
+function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll'): void {
   const bringToFront = () => {
     // The compact token sheet is a fixed sidebar, not a floating window.
     if (panel.classList.contains('is-compact-sheet')) return;
@@ -1826,6 +1847,7 @@ function updateBoard(state: RoomMessage) {
   renderLayers();
   renderAssets();
   renderDicePanel();
+  renderInitiativePanel();
   renderSheetsCatalog();
   renderTokensLibrary();
   if (openSheetId) renderSheetPanel();
@@ -1851,6 +1873,167 @@ function updateBoard(state: RoomMessage) {
   }
   if (!notesPanel.hidden) renderNotesPanel();
   drawObjects();
+}
+
+function initiativeAvailable(): boolean {
+  return Boolean(identity && roomState?.system.fixed && roomState.system.id === 'bleach-wtm' && roomState.system.version);
+}
+
+function showInitiativeMessage(message: string, error = false): void {
+  initiativeMessage.textContent = message;
+  initiativeMessage.classList.toggle('error', error);
+  if (initiativeMessageTimer !== undefined) window.clearTimeout(initiativeMessageTimer);
+  initiativeMessageTimer = message
+    ? window.setTimeout(() => {
+      initiativeMessage.textContent = '';
+      initiativeMessage.classList.remove('error');
+      initiativeMessageTimer = undefined;
+    }, 4500)
+    : undefined;
+}
+
+async function runInitiativeCommand(type: string, data: Record<string, unknown> = {}): Promise<void> {
+  if (!initiativeAvailable() || initiativeBusy) return;
+  initiativeBusy = true;
+  renderInitiativePanel();
+  try {
+    const result = await sendCommandWithResult(type, data);
+    if (type === 'initiative:generate') {
+      const count = result && typeof result === 'object' && Array.isArray((result as { entries?: unknown }).entries)
+        ? (result as { entries: unknown[] }).entries.length : 0;
+      showInitiativeMessage(`Инициатива сгенерирована · участников: ${count}.`);
+    } else if (type === 'initiative:clear') {
+      showInitiativeMessage('Инициатива очищена.');
+    } else if (type === 'initiative:end-round') {
+      const outcome = result as { round?: number; applied?: boolean; restored?: number } | undefined;
+      showInitiativeMessage(outcome?.applied === false
+        ? 'Этот раунд уже был завершён.'
+        : `Раунд ${outcome?.round ?? ''}. Реяцу восстановлена: ${outcome?.restored ?? 0}.`);
+    }
+  } catch (error) {
+    showInitiativeMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true);
+  } finally {
+    initiativeBusy = false;
+    renderInitiativePanel();
+  }
+}
+
+function moveInitiativeEntry(order: readonly string[], from: number, to: number): void {
+  if (from === to || from < 0 || from >= order.length || to < 0 || to >= order.length) return;
+  const next = [...order];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  void runInitiativeCommand('initiative:reorder', { order: next });
+}
+
+function renderInitiativePanel(): void {
+  const initiative = roomState?.initiative;
+  const entries = initiative?.entries ?? [];
+  const round = initiative?.round ?? 0;
+  const gm = identity?.role === 'gm';
+  const available = initiativeAvailable();
+  initiativeToggle.hidden = !available;
+  if (!available) {
+    if (!initiativePanel.hidden) setFloatingPanelOpen(initiativePanel, 'initiative', false);
+    return;
+  }
+
+  initiativeRound.textContent = round > 0 ? String(round) : 'Не начат';
+  initiativeRound.classList.toggle('is-empty', round <= 0);
+  initiativeEmpty.hidden = entries.length > 0;
+  initiativeGmActions.hidden = !gm;
+
+  const order = entries.map((entry) => entry.id);
+  initiativeList.replaceChildren();
+  entries.forEach((entry, index) => {
+    const row = document.createElement('li');
+    row.className = 'initiative-entry';
+    row.dataset.entryId = entry.id;
+    row.classList.toggle('is-player', entry.kind === 'player');
+    row.classList.toggle('is-npc', entry.kind === 'npc');
+
+    const position = document.createElement('span');
+    position.className = 'initiative-position';
+    position.textContent = String(index + 1);
+
+    const portrait = makeSheetPortrait(entry.assetId, entry.name, 'initiative-portrait', assetUrl);
+
+    const copy = document.createElement('div');
+    copy.className = 'initiative-copy';
+    const name = document.createElement('strong');
+    name.className = 'initiative-name';
+    name.textContent = entry.instanceLabel === null ? entry.name : `${entry.name} · ${entry.instanceLabel}`;
+    const kind = document.createElement('span');
+    kind.className = 'initiative-kind';
+    kind.textContent = entry.kind === 'player' ? 'Игрок' : 'NPC';
+    copy.append(name, kind);
+
+    const speed = document.createElement('span');
+    speed.className = 'initiative-speed';
+    speed.textContent = String(entry.speed);
+    speed.title = 'Скорость на момент генерации';
+
+    row.append(position, portrait, copy, speed);
+
+    if (gm) {
+      row.draggable = true;
+      row.addEventListener('dragstart', (event) => {
+        initiativeDraggedId = entry.id;
+        row.classList.add('is-dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', entry.id);
+        }
+      });
+      row.addEventListener('dragend', () => {
+        initiativeDraggedId = undefined;
+        row.classList.remove('is-dragging');
+        initiativeList.querySelectorAll('.is-drop-target').forEach((element) => element.classList.remove('is-drop-target'));
+      });
+      row.addEventListener('dragover', (event) => {
+        if (!initiativeDraggedId || initiativeDraggedId === entry.id) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        row.classList.add('is-drop-target');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('is-drop-target'));
+      row.addEventListener('drop', (event) => {
+        event.preventDefault();
+        row.classList.remove('is-drop-target');
+        const sourceId = initiativeDraggedId;
+        initiativeDraggedId = undefined;
+        if (!sourceId || sourceId === entry.id) return;
+        moveInitiativeEntry(order, order.indexOf(sourceId), order.indexOf(entry.id));
+      });
+
+      const move = document.createElement('div');
+      move.className = 'initiative-move';
+      const up = document.createElement('button');
+      up.type = 'button';
+      up.className = 'icon-button';
+      up.textContent = '↑';
+      up.title = 'Выше';
+      up.setAttribute('aria-label', `Переместить ${entry.name} выше`);
+      up.disabled = initiativeBusy || index === 0;
+      up.addEventListener('click', () => moveInitiativeEntry(order, index, index - 1));
+      const down = document.createElement('button');
+      down.type = 'button';
+      down.className = 'icon-button';
+      down.textContent = '↓';
+      down.title = 'Ниже';
+      down.setAttribute('aria-label', `Переместить ${entry.name} ниже`);
+      down.disabled = initiativeBusy || index === entries.length - 1;
+      down.addEventListener('click', () => moveInitiativeEntry(order, index, index + 1));
+      move.append(up, down);
+      row.append(move);
+    }
+
+    initiativeList.append(row);
+  });
+
+  initiativeGenerate.disabled = initiativeBusy;
+  initiativeClear.disabled = initiativeBusy || entries.length === 0;
+  initiativeEndRound.disabled = initiativeBusy || entries.length === 0 || round <= 0;
 }
 
 function updateDiceBadge() {
@@ -2032,7 +2215,18 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
   const memoryId = reference?.type === 'memory' ? reference.itemId : null;
   const abilitySheetId = reference?.type === 'ability' && reference.sheetId && reference.itemId ? reference.sheetId : null;
   const abilityItemId = reference?.type === 'ability' && reference.sheetId && reference.itemId ? reference.itemId : null;
-  const hasDeepLink = Boolean((memorySheetId && memoryId) || (abilitySheetId && abilityItemId));
+  // A published NPC ability is a standalone card. Its deep link must not open
+  // the rest of the GM-owned NPC sheet for a player.
+  const referencedSheet = abilitySheetId ? roomState?.sheets.find((entry) => entry.id === abilitySheetId) : undefined;
+  const hiddenNpcAbility = Boolean(
+    referencedSheet
+    && referencedSheet.systemId === 'bleach-wtm'
+    && referencedSheet.kind === 'token'
+    && identity?.role !== 'gm',
+  );
+  const hasDeepLink = Boolean(
+    !hiddenNpcAbility && ((memorySheetId && memoryId) || (abilitySheetId && abilityItemId)),
+  );
   const name = document.createElement(hasDeepLink ? 'a' : 'strong');
   name.className = 'dice-entry-reference-name';
   name.textContent = reference?.name || 'Без названия';
@@ -2096,7 +2290,7 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
       card.append(toggle);
     }
     card.append(description);
-    if (abilitySheetId && abilityItemId) {
+    if (abilitySheetId && abilityItemId && !hiddenNpcAbility) {
       const actions = document.createElement('div');
       actions.className = 'dice-entry-reference-actions';
       const open = document.createElement('button');
@@ -2397,7 +2591,7 @@ function updateSheetsCatalogButton(): void {
   const button = select<HTMLButtonElement>('#sheets-catalog');
   const available = identity?.role === 'gm'
     && roomState?.system.fixed === true
-    && roomState.system.id === 'nechronica'
+    && (roomState.system.id === 'nechronica' || roomState.system.id === 'bleach-wtm')
     && Boolean(systemHost.instance?.openCatalog);
   button.hidden = !available;
 }
@@ -2650,6 +2844,10 @@ function openSheetFocusLink(sheetId: string, collection: 'memories' | 'abilities
   const sheet = roomState?.sheets.find((entry) => entry.id === sheetId);
   if (!sheet) {
     showCanvasMessage('Лист персонажа недоступен или у вас нет прав на просмотр.', true);
+    return;
+  }
+  if (sheet.systemId === 'bleach-wtm' && sheet.kind === 'token' && identity?.role !== 'gm') {
+    showCanvasMessage('Доступна только опубликованная карточка способности.', true);
     return;
   }
   pendingSheetFocus = { sheetId, collection, id: itemId };
@@ -3700,6 +3898,12 @@ select<HTMLButtonElement>('#dice-tools-close').addEventListener('click', () => s
 select<HTMLButtonElement>('#dice-history-close').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', false));
 select<HTMLButtonElement>('#dice-tools-reset').addEventListener('click', () => resetFloatingPanelPosition(diceToolsPanel, 'dice-tools', 'left'));
 select<HTMLButtonElement>('#dice-history-reset').addEventListener('click', () => resetFloatingPanelPosition(diceHistoryPanel, 'dice-history', 'right'));
+select<HTMLButtonElement>('#initiative-toggle').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', initiativePanel.hidden));
+select<HTMLButtonElement>('#initiative-close').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', false));
+select<HTMLButtonElement>('#initiative-reset').addEventListener('click', () => resetFloatingPanelPosition(initiativePanel, 'initiative', 'right'));
+select<HTMLButtonElement>('#initiative-generate').addEventListener('click', () => { void runInitiativeCommand('initiative:generate'); });
+select<HTMLButtonElement>('#initiative-clear').addEventListener('click', () => { void runInitiativeCommand('initiative:clear'); });
+select<HTMLButtonElement>('#initiative-end-round').addEventListener('click', () => { void runInitiativeCommand('initiative:end-round'); });
 select<HTMLButtonElement>('#sheets-toggle').addEventListener('click', () => {
   sheetsPanel.hidden = !sheetsPanel.hidden;
   select<HTMLButtonElement>('#sheets-toggle').setAttribute('aria-expanded', String(!sheetsPanel.hidden));
@@ -3772,6 +3976,7 @@ sheetEditToggle.addEventListener('click', () => {
 });
 makeFloatingPanelDraggable(diceToolsPanel, 'dice-tools');
 makeFloatingPanelDraggable(diceHistoryPanel, 'dice-history');
+makeFloatingPanelDraggable(initiativePanel, 'initiative');
 makeFloatingPanelDraggable(sheetPanel, 'sheet');
 makeFloatingPanelDraggable(sheetRollPanel, 'sheet-roll');
 window.addEventListener('hashchange', () => {

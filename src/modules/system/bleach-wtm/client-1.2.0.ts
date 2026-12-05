@@ -28,11 +28,12 @@ import {
 } from './schema-1.2.0.js';
 import {
   BLEACH_DICE_MODIFIER_LIMIT,
-  BLEACH_DODGE_DAMAGE_THRESHOLD,
   BLEACH_MAX_DICE_COUNT,
   bleachBlockBaseDiceCount,
   bleachDodgeBaseDiceCount,
   computeBleachDiceCount,
+  describeBleachAcceptResult,
+  describeBleachDodgeResult,
   toggleBleachStatSelection,
   validateBleachRollSelection,
   type BleachStatRef,
@@ -1008,10 +1009,14 @@ export function createClientModule(): SystemClientModule {
     speedCard.append(
       el('span', 'bleach-wtm-stat-label', 'Скорость'),
       el('strong', 'bleach-wtm-stat-value', String(derived.speed)),
-      el('span', 'bleach-wtm-stat-hint', data.modifiers.speed !== 0
-        ? `Ловкость ${data.attributes.agility} ${data.modifiers.speed > 0 ? '+' : '−'} ${Math.abs(data.modifiers.speed)}`
-        : `Ловкость (${data.attributes.agility})`),
     );
+    // A restricted NPC projection does not carry attributes, so it must not
+    // explain Speed through zeroed Agility.
+    if (!data.viewer?.restricted) {
+      speedCard.append(el('span', 'bleach-wtm-stat-hint', data.modifiers.speed !== 0
+        ? `Ловкость ${data.attributes.agility} ${data.modifiers.speed > 0 ? '+' : '−'} ${Math.abs(data.modifiers.speed)}`
+        : `Ловкость (${data.attributes.agility})`));
+    }
 
     const sideStats = el('div', 'bleach-wtm-core-stats');
     sideStats.append(reiryokuCard, speedCard);
@@ -1912,9 +1917,13 @@ export function createClientModule(): SystemClientModule {
       ? `Кубики: урон ${derived.weaponDamage} + Блок ${defender.data.skills.block} + 1 = ${baseDice}d10`
       : `Кубики: Ловкость ${defender.data.attributes.agility} + Хохо ${defender.data.skills.hoho} = ${baseDice}d10`;
     const damageFormula = el('span', 'bleach-reaction-formula is-result');
-    damageFormula.textContent = kind === 'block'
-      ? `Урон: ${snapshot.successes} + ${snapshot.weaponDamage} − успехи блока, минимум 1.`
-      : `Урон: ${snapshot.successes} + ${snapshot.weaponDamage} − успехи уклонения при разнице не меньше ${BLEACH_DODGE_DAMAGE_THRESHOLD}.`;
+    if (kind === 'block') {
+      damageFormula.textContent = `Урон: ${snapshot.successes} + ${snapshot.weaponDamage} − успехи блока, минимум 1.`;
+    } else {
+      const margin = snapshot.successes - derived.speed;
+      const failedDamage = Math.max(0, snapshot.successes + snapshot.weaponDamage - derived.speed);
+      damageFormula.textContent = `Уклонение: успехи > ${snapshot.successes} − ${derived.speed} = ${margin} — урон 0. Иначе: ${snapshot.successes} + ${snapshot.weaponDamage} − ${derived.speed} = ${failedDamage}.`;
+    }
     formulas.append(rollFormula, damageFormula);
     popover.append(formulas);
 
@@ -2088,23 +2097,53 @@ export function createClientModule(): SystemClientModule {
         details.append(el('span', '', `Применён минимум урона: 1 (расчёт ${rawDamage}).`));
       }
     } else if (reaction.kind === 'dodge') {
-      const threshold = reaction.damageThreshold ?? BLEACH_DODGE_DAMAGE_THRESHOLD;
-      const difference = reaction.attackSuccesses - reaction.successes;
-      const dodged = difference < threshold;
-      details.append(
-        el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
-        el('span', '', `Скорость защищающегося: ${reaction.speed ?? '—'}`),
-        el('span', '', `Уклонение: ${reaction.successes} успехов`),
-        el('span', '', `Условие: ${reaction.attackSuccesses} − ${reaction.successes} = ${difference}; попадание при разнице ≥ ${threshold}`),
-        el('span', '', `Результат: ${dodged ? 'успешное уклонение' : 'попадание'}`),
-        el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
-      );
+      const speed = reaction.speed;
+      if (speed === null) {
+        details.append(
+          el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
+          el('span', '', `Скорость защищающегося: —`),
+          el('span', '', `Уклонение: ${reaction.successes} успехов`),
+          el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
+        );
+      } else {
+        const resolution = describeBleachDodgeResult(
+          reaction.attackSuccesses,
+          reaction.attackWeaponDamage,
+          reaction.successes,
+          speed,
+        );
+        details.append(
+          el('span', '', `Атака: ${reaction.attackSuccesses} успехов`),
+          el('span', '', `Скорость: ${speed}`),
+          el('span', '', `Уклонение: ${reaction.successes} успехов`),
+          el('span', '', resolution.condition),
+          el('span', '', `Результат: ${resolution.result}`),
+          el('strong', 'bleach-reaction-damage', `Входящий урон: ${resolution.damage}`),
+        );
+      }
     } else {
-      details.append(
-        el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'),
-        el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
-        el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
-      );
+      const speed = reaction.speed;
+      if (speed === null) {
+        details.append(
+          el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'),
+          el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
+          el('span', '', 'Скорость защищающегося: —'),
+          el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
+        );
+      } else {
+        const resolution = describeBleachAcceptResult(
+          reaction.attackSuccesses,
+          reaction.attackWeaponDamage,
+          speed,
+        );
+        details.append(
+          el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'),
+          el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
+          el('span', '', `Скорость: ${speed}`),
+          el('span', '', resolution.formula),
+          el('strong', 'bleach-reaction-damage', `Входящий урон: ${resolution.damage}`),
+        );
+      }
     }
 
     if (reaction.status === 'cancelled' && reaction.cancelledByName) {
@@ -2191,8 +2230,20 @@ export function createClientModule(): SystemClientModule {
       return;
     }
 
-    const root = el('div', 'bleach-wtm-sheet');
+    const restricted = data.viewer?.restricted === true;
+    const root = el('div', `bleach-wtm-sheet${restricted ? ' is-restricted-npc' : ''}`);
     const stickyTop = el('div', 'bleach-wtm-sticky-top');
+    if (restricted) {
+      // Players only get the public combat panel of an NPC token. There are
+      // no tabs, effects, gallery or editing controls to render.
+      removeHeaderGalleryButton();
+      activeTabBody = undefined;
+      activeTabBodyTab = undefined;
+      stickyTop.append(renderTrackers(data, { ...options, editing: false, canEdit: false }));
+      root.append(stickyTop);
+      appendSheetNode(root);
+      return;
+    }
     stickyTop.append(
       renderTrackers(data, options),
       renderEffectsBar(data, options),

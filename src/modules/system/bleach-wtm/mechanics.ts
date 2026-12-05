@@ -1,0 +1,204 @@
+import type { BleachCatalogEntry, BleachCatalogScope, BleachCatalogSectionId, BleachCatalogTier } from '../../../shared/bleach-catalog.js';
+
+/**
+ * Stable identifiers for every code-backed Bleach-WTM mechanic.
+ *
+ * Mechanics are resolved exclusively by these ids. Displayed names,
+ * descriptions and images can be edited on a sheet copy without changing the
+ * active effect.
+ */
+export const BLEACH_WTM_MECHANIC_IDS = {
+  chadMightyPhysique: 'chad_mighty_physique',
+  chadRevancha: 'chad_revancha',
+  chadTransformedArm: 'chad_transformed_arm',
+  hollowHierro: 'hollow_hierro',
+} as const;
+
+export type BleachWtmMechanicId = (typeof BLEACH_WTM_MECHANIC_IDS)[keyof typeof BLEACH_WTM_MECHANIC_IDS];
+
+export interface BleachWtmMechanicDefinition {
+  id: BleachWtmMechanicId;
+  name: string;
+  description: string;
+  scope: BleachCatalogScope;
+  section: BleachCatalogSectionId;
+  tier: BleachCatalogTier | null;
+  orderIndex: number;
+}
+
+export const BLEACH_WTM_MECHANIC_CATALOG_ENTRY_PREFIX = 'bleach-mechanic:';
+
+export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefinition[] = [
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.chadMightyPhysique,
+    name: 'Могучее телосложение',
+    description: 'Садо всегда был невероятно развит физически, так что он имеет +5 к здоровью.',
+    scope: 'player',
+    section: 'personal_chad',
+    tier: 1,
+    orderIndex: 100,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.chadRevancha,
+    name: 'Revancha',
+    description: 'Реванш, постепенно заполняемый источник энергии для способностей Чада, используемый вместе с Реяцу. Максимальное количество зарядов Revancha всегда равно вашему максимальному значению Реяцу. В начале боя у вас всегда 0 Revancha.',
+    scope: 'player',
+    section: 'personal_chad',
+    tier: 1,
+    orderIndex: 101,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.chadTransformedArm,
+    name: 'Трансформированная рука',
+    description: 'Правая рука Чада покрывается похожей на жидкость Реяцу, которая затем затвердевает, создавая защитную оболочку и средство для атаки. Правая рука позволяет Чаду блокировать урон, поглощая как кинетическую энергию, так и Реяцу идущую следом, а затем выпускать её. Правая рука Чада считается оружием с уроном 1, однако для блока её урон считается на 1 выше. Когда Чад блокирует, весь заблокированный им урон превращается в заряды Revancha.',
+    scope: 'player',
+    section: 'personal_chad',
+    tier: 1,
+    orderIndex: 102,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.hollowHierro,
+    name: 'Иерро',
+    description: 'Арранкарам свойственна невероятная прочность, отчего весь получаемый ими урон понижается на 1.',
+    scope: 'npc',
+    section: 'npc_hollow',
+    tier: null,
+    orderIndex: 100,
+  },
+] as const;
+
+const MECHANIC_IDS = new Set<string>(BLEACH_WTM_MECHANIC_DEFINITIONS.map((definition) => definition.id));
+
+export function isBleachWtmMechanicId(value: unknown): value is BleachWtmMechanicId {
+  return typeof value === 'string' && MECHANIC_IDS.has(value);
+}
+
+export function bleachWtmMechanicDefinition(id: unknown): BleachWtmMechanicDefinition | undefined {
+  return BLEACH_WTM_MECHANIC_DEFINITIONS.find((definition) => definition.id === id);
+}
+
+/** Structural shape shared by sheet abilities and catalog entries. */
+interface MechanicCarrier {
+  mechanicId?: string | null;
+}
+
+export function bleachWtmHasMechanic(
+  carriers: readonly MechanicCarrier[],
+  id: BleachWtmMechanicId,
+): boolean {
+  return carriers.some((carrier) => carrier.mechanicId === id);
+}
+
+export function bleachWtmActiveMechanicIds(carriers: readonly MechanicCarrier[]): BleachWtmMechanicId[] {
+  const result: BleachWtmMechanicId[] = [];
+  const seen = new Set<string>();
+  for (const carrier of carriers) {
+    if (!isBleachWtmMechanicId(carrier.mechanicId) || seen.has(carrier.mechanicId)) continue;
+    seen.add(carrier.mechanicId);
+    result.push(carrier.mechanicId);
+  }
+  return result;
+}
+
+export function bleachWtmMechanicCatalogEntryId(id: BleachWtmMechanicId): string {
+  return `${BLEACH_WTM_MECHANIC_CATALOG_ENTRY_PREFIX}${id}`;
+}
+
+export function bleachWtmMechanicIdFromCatalogEntryId(value: string): BleachWtmMechanicId | null {
+  if (!value.startsWith(BLEACH_WTM_MECHANIC_CATALOG_ENTRY_PREFIX)) return null;
+  const id = value.slice(BLEACH_WTM_MECHANIC_CATALOG_ENTRY_PREFIX.length);
+  return isBleachWtmMechanicId(id) ? id : null;
+}
+
+/** Catalog rows for registered mechanics; these are never stored as presets. */
+export function bleachWtmMechanicCatalogEntries(): BleachCatalogEntry[] {
+  return BLEACH_WTM_MECHANIC_DEFINITIONS.map((definition) => ({
+    id: bleachWtmMechanicCatalogEntryId(definition.id),
+    scope: definition.scope,
+    tab: definition.scope === 'player' ? 'personal' : 'races',
+    section: definition.section,
+    tier: definition.tier,
+    orderIndex: definition.orderIndex,
+    name: definition.name,
+    description: definition.description,
+    imageAssetId: null,
+    mechanicId: definition.id,
+  }));
+}
+
+/* ---------- Effect registry ---------- */
+
+/**
+ * Explicit mechanic event surface. Every event receives the currently active
+ * mechanic ids and returns only the delta of that event, so callers keep the
+ * base formula, the manual situational modifiers and the ability effects as
+ * three independent sources.
+ */
+export const BLEACH_WTM_MECHANIC_EVENTS = [
+  'deriveStats',
+  'prepareAttack',
+  'prepareBlock',
+  'finalizeIncomingDamage',
+  'onBlockDamageAbsorbed',
+  'onEncounterStart',
+] as const;
+
+export type BleachWtmMechanicEvent = (typeof BLEACH_WTM_MECHANIC_EVENTS)[number];
+
+export interface BleachWtmDamageResult {
+  damage: number;
+  reduced: number;
+}
+
+/** deriveStats: flat maximum-health bonus. Never changes current HP. */
+export function bleachWtmDeriveStatEffects(carriers: readonly MechanicCarrier[]): { hpBonus: number } {
+  return {
+    hpBonus: bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadMightyPhysique) ? 5 : 0,
+  };
+}
+
+/**
+ * prepareAttack: additive weapon-damage bonus. The transformed arm adds +1 to
+ * the ordinary Strength-based weapon formula; it never replaces that formula.
+ */
+export function bleachWtmPrepareAttack(carriers: readonly MechanicCarrier[]): number {
+  return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadTransformedArm) ? 1 : 0;
+}
+
+/**
+ * prepareBlock: additive block-dice bonus. This is a separate source from the
+ * weapon-damage bonus above and applies only while preparing a block.
+ */
+export function bleachWtmPrepareBlock(carriers: readonly MechanicCarrier[]): number {
+  return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadTransformedArm) ? 1 : 0;
+}
+
+/** finalizeIncomingDamage: Hierro reduces already-final damage by exactly 1. */
+export function bleachWtmFinalizeIncomingDamage(
+  carriers: readonly MechanicCarrier[],
+  damage: number,
+): BleachWtmDamageResult {
+  if (!bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.hollowHierro)) {
+    return { damage, reduced: 0 };
+  }
+  const next = Math.max(0, damage - 1);
+  return { damage: next, reduced: damage - next };
+}
+
+/**
+ * onBlockDamageAbsorbed: with Revancha present, the pre-reduction blocked
+ * damage becomes charges. The caller clamps the total to max Reiatsu.
+ */
+export function bleachWtmBlockDamageAbsorbed(
+  carriers: readonly MechanicCarrier[],
+  blockedDamage: number,
+): number {
+  if (!bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadRevancha)) return 0;
+  return Math.max(0, blockedDamage);
+}
+
+/** onEncounterStart: a new encounter always starts with zero Revancha. */
+export function bleachWtmOnEncounterStart(carriers: readonly MechanicCarrier[]): number {
+  return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadRevancha) ? 0 : 0;
+}
+

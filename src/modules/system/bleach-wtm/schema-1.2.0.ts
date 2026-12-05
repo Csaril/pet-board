@@ -121,6 +121,19 @@ export interface BleachWtmSpecialEffect {
   source: string;
 }
 
+/**
+ * Read-only public projection of a GM-owned token sheet. When present, only
+ * the allowed combat values are visible and the maximums are frozen here so
+ * zeroed attributes cannot change what the viewer sees. Attributes, skills,
+ * abilities, effects and notes never leave the server for such a sheet.
+ */
+export interface BleachWtmViewerStats {
+  restricted: true;
+  maxHp: number;
+  maxReiatsu: number;
+  speed: number;
+}
+
 export interface BleachWtmV3SheetData {
   schemaVersion: typeof BLEACH_WTM_V3_SHEET_SCHEMA_VERSION;
   images: BleachWtmImage[];
@@ -134,6 +147,8 @@ export interface BleachWtmV3SheetData {
   experienceExpenses: BleachWtmExperienceExpense[];
   abilities: BleachWtmAbility[];
   effects: BleachWtmSpecialEffect[];
+  /** Present only in the server-side player projection of an NPC token. */
+  viewer?: BleachWtmViewerStats;
 }
 
 export interface BleachWtmDerivedStats {
@@ -226,9 +241,14 @@ export function calculateBleachWtmDerived(data: BleachWtmV3SheetData): BleachWtm
     data.attributes.wits,
     data.attributes.resolve,
   );
-  const maxHp = Math.max(0, 10 + (data.reiryokuLevel + data.attributes.stamina) * 2 + data.modifiers.hp);
-  const maxReiatsu = 5 + (data.reiryokuLevel + highestMentalAttribute) * 2 + data.modifiers.reiatsu;
-  const speed = data.attributes.agility + data.modifiers.speed;
+  const viewer = data.viewer?.restricted ? data.viewer : undefined;
+  const maxHp = viewer
+    ? viewer.maxHp
+    : Math.max(0, 10 + (data.reiryokuLevel + data.attributes.stamina) * 2 + data.modifiers.hp);
+  const maxReiatsu = viewer
+    ? viewer.maxReiatsu
+    : 5 + (data.reiryokuLevel + highestMentalAttribute) * 2 + data.modifiers.reiatsu;
+  const speed = viewer ? viewer.speed : data.attributes.agility + data.modifiers.speed;
   const effectiveStrength = data.attributes.strength + data.modifiers.strength;
   const weaponDamage = effectiveStrength + data.weaponDamageModifier;
   const hpDamage = Math.max(0, maxHp - data.resources.hp);
@@ -378,6 +398,17 @@ function parseEffects(raw: unknown): BleachWtmSpecialEffect[] {
   return list;
 }
 
+/** A viewer projection is accepted only when explicitly marked as restricted. */
+function parseViewer(raw: unknown): BleachWtmViewerStats | undefined {
+  if (!isRecord(raw) || raw.restricted !== true) return undefined;
+  return {
+    restricted: true,
+    maxHp: clampInt(raw.maxHp, 0, 0, 1_000_000),
+    maxReiatsu: clampInt(raw.maxReiatsu, 0, 0, 1_000_000),
+    speed: clampInt(raw.speed, 0, 0, 1_000_000),
+  };
+}
+
 /**
  * Parses a Bleach-WTM 1.2.0 (schemaVersion 3) sheet payload strictly.
  */
@@ -392,6 +423,7 @@ export function parseBleachWtmV3SheetData(value: unknown): BleachWtmV3SheetData 
   if (version !== BLEACH_WTM_V3_SHEET_SCHEMA_VERSION) {
     throw new BleachWtmSheetSchemaError(BLEACH_WTM_V3_SHEET_SCHEMA_VERSION, version);
   }
+  const viewer = parseViewer(value.viewer);
   const base: BleachWtmV3SheetData = {
     schemaVersion: BLEACH_WTM_V3_SHEET_SCHEMA_VERSION,
     images: parseImages(value.images),
@@ -405,6 +437,7 @@ export function parseBleachWtmV3SheetData(value: unknown): BleachWtmV3SheetData 
     experienceExpenses: parseExpenses(value.experienceExpenses),
     abilities: parseAbilities(value.abilities),
     effects: parseEffects(value.effects),
+    ...(viewer ? { viewer } : {}),
   };
   const derived = calculateBleachWtmDerived(base);
   const rawResources = isRecord(value.resources) ? value.resources : undefined;

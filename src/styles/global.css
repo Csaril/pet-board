@@ -411,6 +411,34 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .dice-entry-historical { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: var(--surface-secondary); color: var(--text-tertiary); font-size: 9px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
 .dice-entry button { justify-self: end; height: 25px; margin: 2px 0 0; padding: 0 8px; font-size: 10px; }
 .dice-history-empty { padding: 12px; color: var(--text-secondary); text-align: center; font-size: 11px; }
+.initiative-panel { width: min(340px, calc(100vw - 24px)); }
+.initiative-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
+.initiative-round-row { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-secondary); }
+.initiative-round-label { color: var(--text-label); font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.initiative-round { color: var(--accent-text); font-size: 16px; font-variant-numeric: tabular-nums; font-weight: 700; }
+.initiative-round.is-empty { color: var(--text-tertiary); font-size: 12px; font-weight: 600; }
+.initiative-list { display: grid; flex: 1 1 auto; gap: 4px; min-height: 0; margin: 0; padding: 7px 9px; overflow-y: auto; list-style: none; }
+.initiative-entry { display: grid; grid-template-columns: 17px 34px minmax(0, 1fr) auto auto; align-items: center; gap: 7px; padding: 5px 6px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); }
+.initiative-entry.is-player { border-left: 3px solid var(--accent-border); }
+.initiative-entry.is-npc { border-left: 3px solid var(--border); }
+.initiative-entry.is-dragging { opacity: .45; }
+.initiative-entry.is-drop-target { border-color: var(--accent-border); background: var(--hover-bg); }
+.initiative-position { color: var(--text-tertiary); font-size: 10px; font-variant-numeric: tabular-nums; text-align: right; }
+.initiative-portrait { width: 34px; height: 34px; object-fit: cover; border: 1px solid var(--border); border-radius: 50%; background: var(--surface-secondary); }
+.initiative-portrait.sheet-portrait-fallback { display: grid; place-items: center; color: var(--text-secondary); font-size: 13px; font-weight: 700; }
+.initiative-copy { display: grid; min-width: 0; gap: 1px; }
+.initiative-name { overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.initiative-kind { color: var(--text-secondary); font-size: 9px; }
+.initiative-speed { min-width: 30px; padding: 2px 7px; border-radius: 6px; background: var(--surface-secondary); color: var(--text-primary); font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 700; text-align: center; }
+.initiative-move { display: flex; flex-direction: column; gap: 1px; }
+.initiative-move .icon-button { width: 21px; height: 17px; padding: 0; border-radius: 4px; font-size: 10px; line-height: 1; }
+.initiative-move .icon-button:disabled { color: var(--disabled-text); cursor: default; }
+.initiative-empty { margin: 0; padding: 16px 12px; color: var(--text-secondary); font-size: 11px; text-align: center; }
+.initiative-actions { display: grid; flex: 0 0 auto; gap: 6px; padding: 9px 11px; border-top: 1px solid var(--border-subtle); }
+.initiative-actions button { height: 30px; margin: 0; font-size: 11px; }
+.initiative-panel .message { min-height: 0; margin: 0; padding: 0 11px 9px; font-size: 11px; }
+.initiative-panel .message:not(.error) { color: var(--text-secondary); }
+.initiative-panel .message:empty { display: none; }
 .sheets-panel { width: min(390px, 92vw); }
 .sheets-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .sheet-catalog-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0 1px; list-style: none; }
@@ -2399,3 +2427,498 @@ button.bleach-reaction-form-submit {
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-modifiers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-tabs { justify-content: flex-start; gap: 4px; }
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-tab { padding: 0 8px; font-size: 10px; }
+
+/* ---------- Compact Bleach-WTM mini-sheet ---------- */
+/* Scoped to the compact Bleach panel: full sheets, PbtA and Nechronica keep
+   their existing layout. */
+.floating-sheet-panel.is-compact-sheet.bleach-theme .sheet-panel-heading { padding: 7px 10px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .sheet-panel-identity { gap: 8px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .sheet-portrait-wrap,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .sheet-dialog-portrait {
+  width: 56px;
+  height: 72px;
+  flex-basis: 56px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .sheet-panel-body { padding: 0 10px 10px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-sticky-top { gap: 4px; padding: 5px 0 0; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tab-body { padding: 5px 2px 10px 0; }
+
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-trackers {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-core-stats {
+  grid-column: 1 / -1;
+  gap: 5px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-card {
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: 7px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-top { gap: 4px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-label,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-label { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-ratio { font-size: 14px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-restore {
+  width: 19px;
+  height: 19px;
+  flex-basis: 19px;
+  font-size: 11px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-sub { font-size: 9px; line-height: 1.2; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-controls { gap: 3px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-btn {
+  width: 22px;
+  height: 22px;
+  flex-basis: 22px;
+  font-size: 12px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-resource-input {
+  height: 22px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-row { gap: 3px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-caption { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-preset {
+  height: 18px;
+  padding: 0 5px;
+  font-size: 9px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-custom {
+  width: 38px;
+  height: 18px;
+  font-size: 9px;
+}
+
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-card {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 6px;
+  row-gap: 1px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-card .bleach-wtm-stat-label { grid-column: 1; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-card .bleach-wtm-stat-value,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-card .bleach-wtm-stat-input {
+  grid-column: 2;
+  justify-self: end;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-card .bleach-wtm-stat-hint { grid-column: 1 / -1; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-value { font-size: 16px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-input {
+  height: 22px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-hint { font-size: 9px; line-height: 1.2; }
+
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-bar {
+  gap: 3px;
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-bar:has(.bleach-wtm-effects-empty) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-bar:has(.bleach-wtm-effects-empty) .bleach-wtm-effects-head {
+  flex: 0 0 auto;
+  gap: 5px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-title { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-bar:has(.bleach-wtm-effects-empty) .bleach-wtm-effects-title { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-add {
+  height: 19px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-empty { margin: 0; font-size: 9px; line-height: 1.2; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-list { gap: 3px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-effect {
+  gap: 2px 5px;
+  padding: 3px 5px;
+  border-radius: 5px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-title,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-note,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-step-caption { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-ratio { font-size: 12px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-step-btn {
+  width: 20px;
+  height: 20px;
+  flex-basis: 20px;
+  font-size: 11px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-input {
+  width: 40px;
+  height: 20px;
+  font-size: 11px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effect-chip {
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effect-source,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effect-desc { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effect-del {
+  width: 17px;
+  height: 17px;
+  font-size: 10px;
+}
+
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tabs {
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tab {
+  flex: 0 1 auto;
+  height: 25px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-techniques,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stats-tab,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-abilities-tab,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-notes-tab { gap: 7px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-panel-card,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-reserved-area,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-editor-card {
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-panel-card h3,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-reserved-area h3,
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stats-section h3 { font-size: 11px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stats-section { gap: 5px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-abilities-list { gap: 5px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-card {
+  gap: 5px;
+  padding: 7px;
+  border-radius: 8px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-head { gap: 5px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-thumb {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-name { font-size: 12px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-actions button {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-desc {
+  max-height: 4.1em;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-desc.is-expanded {
+  max-height: none;
+  overflow: visible;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-expand-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+
+@media (max-width: 340px) {
+  .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-trackers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-core-stats {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---------- Bleach-WTM 1.3.0 catalog, badges and Revancha ---------- */
+/* Revancha is an ability-provided resource inside «Особые эффекты», not one
+   of the core HP/Reiatsu cards. The row stays compact and wraps only when the
+   available width is genuinely too narrow. */
+.bleach-wtm-revancha-effect {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, #b25a2a 46%, var(--border));
+  border-radius: 7px;
+  background: color-mix(in srgb, #b25a2a 8%, var(--content-surface));
+}
+.bleach-wtm-revancha-label {
+  min-width: 0;
+  flex: 1 1 130px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+.bleach-wtm-revancha-title {
+  color: #a34f22;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .05em;
+}
+.bleach-wtm-revancha-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bleach-wtm-revancha-ratio {
+  flex: 0 0 auto;
+  color: #8f4318;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bleach-wtm-revancha-ratio.is-negative { color: var(--danger-text); }
+.bleach-wtm-revancha-controls { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
+.bleach-wtm-revancha-step-btn {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.bleach-wtm-revancha-input {
+  width: 48px;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.bleach-wtm-revancha-step { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.bleach-wtm-revancha-step-caption { color: var(--text-secondary); font-size: 9px; }
+@media (max-width: 560px) {
+  .bleach-wtm-revancha-label { flex-basis: 100%; }
+  .bleach-wtm-revancha-ratio { margin-left: auto; }
+  .bleach-wtm-revancha-step { flex-basis: 100%; }
+}
+
+.bleach-wtm-ability-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.bleach-wtm-ability-tier,
+.bleach-wtm-mechanic-badge,
+.bleach-catalog-tier,
+.bleach-catalog-mechanic-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.bleach-wtm-mechanic-badge,
+.bleach-catalog-mechanic-badge {
+  border-color: color-mix(in srgb, #7a4fbf 55%, var(--border));
+  background: color-mix(in srgb, #7a4fbf 12%, var(--surface));
+  color: #6b3fae;
+}
+
+.bleach-catalog-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, calc(100vw - 36px));
+  max-width: none;
+  max-height: min(90vh, 920px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: 0 22px 70px var(--shadow-float);
+}
+.bleach-catalog-dialog::backdrop { background: var(--overlay); }
+.bleach-catalog-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.bleach-catalog-title { display: grid; gap: 3px; }
+.bleach-catalog-title strong { font-size: 18px; }
+.bleach-catalog-subtitle { color: var(--text-secondary); font-size: 11px; }
+.bleach-catalog-content { min-height: 0; overflow-y: auto; padding: 12px 18px 16px; }
+.bleach-catalog-scope-bar,
+.bleach-catalog-tab-bar { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.bleach-catalog-scope-bar button,
+.bleach-catalog-tab-bar button {
+  width: auto;
+  height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 11px;
+}
+.bleach-catalog-scope-bar button.is-active,
+.bleach-catalog-tab-bar button.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.bleach-catalog-scope-label { align-self: center; color: var(--text-secondary); font-size: 11px; }
+.bleach-catalog-group-title {
+  margin: 6px 0 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-label);
+  font-size: 13px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-catalog-section { margin-bottom: 16px; }
+.bleach-catalog-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.bleach-catalog-section-head h3 { margin: 0; font-size: 15px; }
+.bleach-catalog-section-head button { width: auto; height: 28px; margin: 0; padding: 0 10px; font-size: 10px; }
+.bleach-catalog-tier-group { margin-bottom: 8px; }
+.bleach-catalog-tier-group h4 {
+  margin: 0 0 5px;
+  color: var(--text-label);
+  font-size: 10px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.bleach-catalog-entry {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 7px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+}
+.bleach-catalog-entry.is-editing { border-color: var(--accent-border); }
+.bleach-catalog-entry.is-drop-target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus-ring-strong); }
+.bleach-catalog-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; min-width: 0; }
+.bleach-catalog-thumb {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.bleach-catalog-thumb.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 16px; font-weight: 700; }
+.bleach-catalog-entry-title { min-width: 0; flex: 1 1 140px; }
+.bleach-catalog-entry-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.bleach-catalog-entry-name { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.bleach-catalog-entry-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.bleach-catalog-entry-actions button { width: auto; height: 26px; margin: 0; padding: 0 8px; font-size: 10px; }
+.bleach-catalog-entry-desc {
+  margin: 0;
+  max-height: 4.4em;
+  overflow-y: auto;
+  color: var(--text-body);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bleach-catalog-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border: 1px solid var(--danger);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+  font-size: 11px;
+}
+.bleach-catalog-confirm button { width: auto; height: 26px; margin: 0; padding: 0 9px; font-size: 10px; }
+.bleach-catalog-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  max-width: 760px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-secondary);
+}
+.bleach-catalog-form h3,
+.bleach-catalog-form > .bleach-catalog-field:has(textarea),
+.bleach-catalog-image-control,
+.bleach-catalog-form-actions { grid-column: 1 / -1; }
+.bleach-catalog-form h3 { margin: 0; font-size: 15px; }
+.bleach-catalog-field { display: grid; gap: 4px; min-width: 0; }
+.bleach-catalog-field-label { color: var(--text-label); font-size: 11px; }
+.bleach-catalog-field input,
+.bleach-catalog-field select,
+.bleach-catalog-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+}
+.bleach-catalog-field input,
+.bleach-catalog-field select { height: 33px; }
+.bleach-catalog-field textarea { min-height: 90px; padding: 8px 9px; line-height: 1.5; resize: vertical; }
+.bleach-catalog-image-control { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.bleach-catalog-image-control button { width: auto; height: 29px; margin: 0; padding: 0 10px; font-size: 10px; }
+.bleach-catalog-form-thumb {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.bleach-catalog-form-thumb.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 16px; font-weight: 700; }
+.bleach-catalog-form-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.bleach-catalog-form-actions button { width: auto; height: 31px; margin: 0; padding: 0 12px; font-size: 11px; }
+.bleach-catalog-notice { min-height: 16px; padding: 0 18px 12px; color: var(--text-secondary); font-size: 11px; }
+.bleach-catalog-notice.is-error { color: var(--danger-text); }
+
+.bleach-reaction-revancha { color: #8f4318; font-weight: 600; }
+.bleach-reaction-hierro { color: var(--text-secondary); }
+
+@media (max-width: 700px) {
+  .bleach-catalog-dialog { width: calc(100vw - 16px); max-height: 94vh; }
+  .bleach-catalog-form { grid-template-columns: 1fr; }
+}

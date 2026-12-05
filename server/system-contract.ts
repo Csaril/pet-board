@@ -56,6 +56,15 @@ export interface SystemRollContext {
   randomInt: (min: number, max: number) => number;
 }
 
+/** Room-level command handled by a system (initiative generation and rounds). */
+export interface SystemInitiativeCommandContext {
+  store: RoomStore;
+  identity: Identity;
+  command: Record<string, unknown> & { type?: string };
+  /** Optional value returned to the client as the acknowledged command result. */
+  result?: unknown;
+}
+
 /** Exact target pair plus the sheet schema version registered for that pair. */
 export interface SystemRoomTarget extends ActiveSystemPair {
   schemaVersion: number;
@@ -126,6 +135,11 @@ export interface SystemServerModule {
   applySheetChanges?(sheet: CharacterSheet, changes: Record<string, unknown>): SystemSheetChanges;
   /** Handles fate/counter/ability commands. Returns false when not handled. */
   executeSheetCommand?(context: SystemSheetCommandContext): boolean;
+  /**
+   * Handles room-level initiative commands. The core routes `initiative:*`
+   * here after resolving the pinned system version.
+   */
+  executeInitiativeCommand?(context: SystemInitiativeCommandContext): unknown;
   /** True for roll command types this module owns (`dice:pbta`, `dice:reroll`). */
   handlesRollCommand?(type: string): boolean;
   /** Validates, computes and attributes a system roll to the current room. */

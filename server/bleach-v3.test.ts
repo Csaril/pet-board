@@ -18,10 +18,11 @@ import {
 } from '../src/modules/system/bleach-wtm/schema-1.2.0.js';
 import { createDefaultBleachWtmV2SheetData } from '../src/modules/system/bleach-wtm/schema-1.1.0.js';
 import {
-  BLEACH_DODGE_DAMAGE_THRESHOLD,
   bleachBlockBaseDiceCount,
   bleachDodgeBaseDiceCount,
   countBleachDieSuccesses,
+  describeBleachAcceptResult,
+  describeBleachDodgeResult,
   distributeReiryoku,
   resolveBleachAcceptDamage,
   resolveBleachBlockDamage,
@@ -245,18 +246,42 @@ test('кубики блока: урон оружия защищающегося 
   assert.equal(resolveBleachBlockDamage(4, 5, 20), 1, 'входящий урон не может быть меньше 1');
 });
 
-test('кубики уклонения: Ловкость + Хохо, урон только при разнице не меньше порога', () => {
+test('кубики уклонения: Ловкость + Хохо, сравнение с атакой за вычетом Скорости', () => {
   assert.equal(bleachDodgeBaseDiceCount({ agility: 3, hoho: 2 }), 5);
-  assert.equal(BLEACH_DODGE_DAMAGE_THRESHOLD, 1);
-  assert.deepEqual(resolveBleachDodgeDamage(4, 5, 2), { dodged: false, damage: 7 });
-  assert.deepEqual(resolveBleachDodgeDamage(4, 5, 3), { dodged: false, damage: 6 });
-  assert.deepEqual(resolveBleachDodgeDamage(4, 5, 4), { dodged: true, damage: 0 });
-  assert.deepEqual(resolveBleachDodgeDamage(4, 5, 5), { dodged: true, damage: 0 });
+  // A = 5, W = 5, S = 3: порог сравнения A − S = 2.
+  assert.deepEqual(resolveBleachDodgeDamage(5, 5, 5, 3), { dodged: true, damage: 0 });
+  assert.deepEqual(resolveBleachDodgeDamage(5, 5, 3, 3), { dodged: true, damage: 0 });
+  assert.deepEqual(resolveBleachDodgeDamage(5, 5, 2, 3), { dodged: false, damage: 7 });
+  assert.deepEqual(resolveBleachDodgeDamage(5, 5, 1, 3), { dodged: false, damage: 7 });
+  // Неуспешное уклонение с нулевым итогом не опускается ниже нуля.
+  assert.deepEqual(resolveBleachDodgeDamage(0, 0, 0, 0), { dodged: false, damage: 0 });
 });
 
-test('Принять не бросает кубики и не опускает урон ниже нуля', () => {
-  assert.equal(resolveBleachAcceptDamage(4, 5), 9);
-  assert.equal(resolveBleachAcceptDamage(0, 0), 0);
+test('Принять не бросает кубики, вычитает Скорость и не опускает урон ниже нуля', () => {
+  assert.equal(resolveBleachAcceptDamage(5, 5, 3), 7);
+  assert.equal(resolveBleachAcceptDamage(0, 0, 3), 0);
+  assert.equal(resolveBleachAcceptDamage(1, 1, 10), 0);
+});
+
+test('карточки защитных реакций показывают формулу и результат', () => {
+  const dodged = describeBleachDodgeResult(5, 5, 5, 3);
+  assert.equal(dodged.condition, '5 − 3 = 2; 5 > 2');
+  assert.equal(dodged.result, 'успешное уклонение');
+  assert.equal(dodged.damage, 0);
+
+  const hit = describeBleachDodgeResult(5, 5, 1, 3);
+  assert.equal(hit.condition, '5 − 3 = 2; 1 ≤ 2');
+  assert.equal(hit.result, 'уклонение не удалось');
+  assert.equal(hit.damage, 7);
+
+  const equal = describeBleachDodgeResult(5, 5, 2, 3);
+  assert.equal(equal.condition, '5 − 3 = 2; 2 ≤ 2');
+  assert.equal(equal.result, 'уклонение не удалось');
+  assert.equal(equal.damage, 7);
+
+  const accept = describeBleachAcceptResult(5, 5, 3);
+  assert.equal(accept.formula, '5 + 5 − 3 = 7');
+  assert.equal(accept.damage, 7);
 });
 
 /* ---------- Рейреку в защитных реакциях ---------- */
@@ -460,14 +485,14 @@ test('реакции: формула, независимые записи, ид�
     });
     const dodge = store.getDiceRoll(dodgeResult.reactionId)!;
     const dodgeSuccesses = dodge.bleachReaction!.successes;
-    const dodgeDamage = 4 - dodgeSuccesses >= BLEACH_DODGE_DAMAGE_THRESHOLD
-      ? 4 + 7 - dodgeSuccesses
-      : 0;
+    const dodgeDamage = dodgeSuccesses > 4 - 3
+      ? 0
+      : Math.max(0, 4 + 7 - 3);
     assert.equal(dodge.bleachReaction?.kind, 'dodge');
     assert.equal(dodge.bleachReaction?.baseDiceCount, 5);
     assert.equal(dodge.bleachReaction?.diceCount, 5);
     assert.equal(dodge.bleachReaction?.attackWeaponDamage, 7);
-    assert.equal(dodge.bleachReaction?.damageThreshold, 1);
+    assert.equal(dodge.bleachReaction?.speed, 3);
     assert.equal(dodge.bleachReaction?.incomingDamage, dodgeDamage);
 
     // Принять: без броска, без Реяцу, урон 4 + 7.
@@ -481,7 +506,7 @@ test('реакции: формула, независимые записи, ид�
     assert.equal(accept.bleachReaction?.diceCount, 0);
     assert.deepEqual(accept.bleachReaction?.dice, []);
     assert.equal(accept.bleachReaction?.successes, 0);
-    assert.equal(accept.bleachReaction?.incomingDamage, 11);
+    assert.equal(accept.bleachReaction?.incomingDamage, 8);
     assert.equal(reactionCount(), afterBlock + 2);
 
     // Чужой игрок не может отменить реакцию.

@@ -13,8 +13,10 @@ import {
   BLEACH_WTM_SYSTEM_NAME,
   BLEACH_WTM_SYSTEM_VERSION,
   BLEACH_WTM_V1_1_VERSION,
+  BLEACH_WTM_V1_2_VERSION,
   BLEACH_WTM_V2_SHEET_SCHEMA_VERSION,
   BLEACH_WTM_V3_SHEET_SCHEMA_VERSION,
+  BLEACH_WTM_V4_SHEET_SCHEMA_VERSION,
 } from './system/bleach-wtm/module.js';
 
 export interface SystemCapabilities {
@@ -87,6 +89,13 @@ export const systemMetadata: readonly SystemMetadata[] = [
   {
     id: BLEACH_WTM_SYSTEM_ID,
     version: BLEACH_WTM_LATEST_VERSION,
+    name: BLEACH_WTM_SYSTEM_NAME,
+    sheetSchemaVersion: BLEACH_WTM_V4_SHEET_SCHEMA_VERSION,
+    capabilities: { battleMap: true, tokens: true },
+  },
+  {
+    id: BLEACH_WTM_SYSTEM_ID,
+    version: BLEACH_WTM_V1_2_VERSION,
     name: BLEACH_WTM_SYSTEM_NAME,
     sheetSchemaVersion: BLEACH_WTM_V3_SHEET_SCHEMA_VERSION,
     capabilities: { battleMap: true, tokens: true },

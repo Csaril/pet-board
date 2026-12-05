@@ -1,6 +1,6 @@
 # Многокомнатная архитектура Tabletop Board
 
-Статус документа: **этапы 1–15 реализованы**. Сервер обслуживает несколько независимых
+Статус документа: **этапы 1–16 реализованы**. Сервер обслуживает несколько независимых
 комнат: есть `catalog.sqlite`, `server-secret`, CLI управления, `RoomManager` с
 ленивым открытием и LRU, комнатные cookie и полная изоляция HTTP/WebSocket.
 Реализованы также manifest v2, backup/restore по комнате, копия каталога, полная
@@ -12,12 +12,14 @@
 динамическим `import()` по точной паре `systemId@systemVersion` при входе в
 комнату. Начальный чанк не содержит реализаций систем; production-сборка даёт
 отдельные чанки PbtA, Nechronica и Bleach-WTM, а сервер — отдельные файлы модулей.
-Модуль `bleach-wtm@1.1.0` использует общие листы, токены и боевую карту, хранит
+Модуль `bleach-wtm@1.3.0` использует общие листы, токены и боевую карту, хранит
 галерею изображений и одно активное изображение для листа и токена, а также
 содержит полноценный лист с четырьмя вкладками, формулами ресурсов, способностями,
-заметками и серверными бросками d10 с распределением Рейреку. Опубликованная
-`bleach-wtm@1.0.0` остаётся нативной; старые комнаты переводятся только командой
-`rooms:migrate-system`.
+заметками, комнатным каталогом пресетов, защитными реакциями, инициативой и
+серверными бросками d10 с распределением Рейреку. Четыре «Игромеха» (Могучее
+телосложение, Revancha, Трансформированная рука, Иерро) выполняются на сервере по
+стабильным `mechanicId`. Замороженные `bleach-wtm@1.0.0`/`1.1.0`/`1.2.0` остаются
+нативными; старые комнаты переводятся только командой `rooms:migrate-system`.
 
 Документ фиксирует фактическое состояние, аудит загрузки системных модулей,
 сравнение вариантов хранения и поэтапный план перехода. Раздел 2 сохраняет
@@ -405,8 +407,10 @@ interface SystemClientFactory {
   `nechronica@1.1.0 → () => import('./system/nechronica/client-1.1.0.js')`,
   `nechronica@1.2.0 → () => import('./system/nechronica/client-1.2.0.js')`,
   `nechronica@1.3.0 → () => import('./system/nechronica/client-1.3.0.js')`,
-  `bleach-wtm@1.0.0 → () => import('./system/bleach-wtm/client.js')` и
-  `bleach-wtm@1.1.0 → () => import('./system/bleach-wtm/client-1.1.0.js')`.
+  `bleach-wtm@1.0.0 → () => import('./system/bleach-wtm/client.js')`,
+  `bleach-wtm@1.1.0 → () => import('./system/bleach-wtm/client-1.1.0.js')`,
+  `bleach-wtm@1.2.0 → () => import('./system/bleach-wtm/client-1.2.0.js')` и
+  `bleach-wtm@1.3.0 → () => import('./system/bleach-wtm/client-1.3.0.js')`.
 - Кэшируется **Promise кода**, а не экземпляр UI. Фабрика создаёт новый
   `SystemClientModule` на комнату; состояние комнаты никогда не живёт в
   module-level переменных.
@@ -452,8 +456,10 @@ interface SystemServerModule {
   `nechronica@1.1.0 → () => import('./modules/nechronica/server-1.1.0.js')`,
   `nechronica@1.2.0 → () => import('./modules/nechronica/server-1.2.0.js')`,
   `nechronica@1.3.0 → () => import('./modules/nechronica/server-1.3.0.js')`,
-  `bleach-wtm@1.0.0 → () => import('./modules/bleach-wtm/server.js')` и
-  `bleach-wtm@1.1.0 → () => import('./modules/bleach-wtm/server-1.1.0.js')`.
+  `bleach-wtm@1.0.0 → () => import('./modules/bleach-wtm/server.js')`,
+  `bleach-wtm@1.1.0 → () => import('./modules/bleach-wtm/server-1.1.0.js')`,
+  `bleach-wtm@1.2.0 → () => import('./modules/bleach-wtm/server-1.2.0.js')` и
+  `bleach-wtm@1.3.0 → () => import('./modules/bleach-wtm/server-1.3.0.js')`.
 - Promise загрузки кэшируется на процесс. Несколько комнат одной системы
   переиспользуют код, но получают независимый `RoomStore`/контекст; глобального
   «текущего store» нет.
@@ -614,20 +620,33 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   `src/modules/system/nechronica/client.ts`,
   `src/modules/system/nechronica/client-1.1.0.ts`,
   `src/modules/system/nechronica/client-1.2.0.ts`,
-  `src/modules/system/nechronica/client-1.3.0.ts`, `src/client/sheet-dom.ts`,
+  `src/modules/system/nechronica/client-1.3.0.ts`,
+  `src/modules/system/bleach-wtm/client.ts`,
+  `src/modules/system/bleach-wtm/client-1.1.0.ts`,
+  `src/modules/system/bleach-wtm/client-1.2.0.ts`,
+  `src/modules/system/bleach-wtm/client-1.3.0.ts`,
+  `src/modules/system/bleach-wtm/catalog-ui.ts`, `src/client/sheet-dom.ts`,
   `src/client/app.ts`, `src/pages/index.astro`.
 - Серверные реализации: `server/modules/pbta-2d6/server.ts`,
   `server/modules/nechronica/server.ts`,
   `server/modules/nechronica/server-1.1.0.ts`,
   `server/modules/nechronica/server-1.2.0.ts`,
-  `server/modules/nechronica/server-1.3.0.ts`.
+  `server/modules/nechronica/server-1.3.0.ts`,
+  `server/modules/bleach-wtm/server.ts`,
+  `server/modules/bleach-wtm/server-1.1.0.ts`,
+  `server/modules/bleach-wtm/server-1.2.0.ts`,
+  `server/modules/bleach-wtm/server-1.3.0.ts`, `server/bleach-catalog.ts`,
+  `server/bleach-visibility.ts`, `server/initiative.ts`.
 - Интеграция: `server/store.ts`, `server/room-manager.ts`,
   `server/room-admin.ts`, `server/sheets.ts`, `server/index.ts`,
   `server/system-migrate.ts`, `server/instance-lock.ts`.
-- Общее: `src/shared/dice.ts` (свободные кубики вынесены из PbtA).
+- Общее: `src/shared/dice.ts` (свободные кубики вынесены из PbtA),
+  `src/shared/bleach-catalog.ts` (модель комнатного каталога Bleach-WTM).
 - Тесты: `server/system-loading.test.ts`, `server/production-split.test.ts`,
   `server/nechronica-sheet.test.ts`, `server/nechronica-roll.test.ts`,
-  `server/nechronica-migration.test.ts` и обновлённые
+  `server/nechronica-migration.test.ts`, `server/bleach-v3.test.ts`,
+  `server/bleach-v4.test.ts`, `server/bleach-initiative.test.ts`,
+  `server/bleach-npc-visibility.test.ts` и обновлённые
   `features/nechronica-battle/system/ux/sheets` тесты.
 
 Что сделано:
@@ -1043,6 +1062,59 @@ PbtA не принимает `dice:nechronica`, замороженный 1.1.0 �
   `server/dice.test.ts`, `server/production-split.test.ts` и
   `server/system-loading.test.ts` (кроме известного падения Nechronica
   `document is not defined`). `npm run typecheck` и `npm run build` успешны.
+
+### Этап 16. Bleach-WTM 1.2.0/1.3.0 — реакции, инициатива, каталог и «Игромехи» (выполнено)
+
+- **Версии.** `bleach-wtm@1.2.0` получил схему `3`, `bleach-wtm@1.3.0` — схему
+  `4`; обе пары зарегистрированы отдельно, `1.0.0`/`1.1.0`/`1.2.0` не меняются.
+  Новые комнаты создаются на 1.3.0.
+- **Схема 4.** В `system_data_json` добавлены `resources.revancha` и поля
+  способности `catalogPresetId`, `tier`, `orderIndex`, `mechanicId`, а также
+  необязательная серверная проекция `viewer`. `migrateBleachWtmToV4` аддитивно
+  переводит схемы 1–3, сохраняя способности, изображения, эффекты, расходы и
+  ресурсы; старые способности получают `catalogPresetId/tier/mechanicId: null`,
+  Revancha — 0.
+- **Каталог.** `server/bleach-catalog.ts` создаёт комнатные таблицы
+  `bleach_catalog_entries` и `bleach_catalog_meta`. Первый запуск сидирует 26
+  тестовых записей (по две в каждом из 13 терминальных списков) с
+  детерминированными ID `bcat-<section>-1|2`; `seed_version` гарантирует, что
+  удалённые записи не вернутся. Снимок комнаты получает отдельное поле
+  `bleachCatalog`, а не переиспользует `catalog` Nechronica.
+- **Области и права.** `player` отдаёт вкладки «Личные способности» и «Общие
+  способности» → «Приёмы»/«Кидо»; `npc` — «Расы» и «Обобщённые». Игрок получает
+  только `player`; NPC-строки и их изображения фильтруются до сериализации.
+  `catalog:*` выполняет только ведущий: CRUD, перенос раздела, Tier, изображение,
+  порядок кнопками и drag-and-drop. Серверные «Игромехи» подмешиваются из кода и
+  не хранятся как изменяемые пресеты.
+- **Копии.** `sheet:bleach:catalog:add` создаёт независимые способности с новым
+  ID и сохранённым `catalogPresetId`; название, описание, изображение, Tier и
+  порядок копируются. Последующие правки или удаление пресета не меняют лист, а
+  правки листа не меняют каталог. `mechanicId` неизменяем через команды листа.
+- **«Игромехи».** `mechanics.ts` задаёт стабильные ID `chad_mighty_physique`,
+  `chad_revancha`, `chad_transformed_arm`, `hollow_hierro` и события
+  `deriveStats`, `prepareAttack`, `prepareBlock`, `finalizeIncomingDamage`,
+  `onBlockDamageAbsorbed`, `onEncounterStart`. Базовые формулы, ручные
+  модификаторы и эффекты способностей остаются тремя независимыми источниками.
+- **Revancha и реакции.** Счётчик ограничен текущим максимумом Реяцу, меняется
+  владельцем/ведущим в просмотре и сбрасывается только `initiative:generate`.
+  Блок использует `blockWeaponDamage`; поглощённый урон начисляется до Иерро;
+  повторный `requestId` не начисляет заряды второй раз. Иерро снижает уже
+  итоговый урон на 1 и доступен только NPC. В снимке реакции сохранены
+  `rawIncomingDamage`, `incomingDamage`, `revanchaGained` и `hierroReduced`.
+- **Инициатива.** `server/initiative.ts` маршрутизирует `initiative:*` в точный
+  системный модуль. `initiative:generate` собирает уникальные `sheetId`
+  размещённых токенов, поэтому два размещения одного токена не сбрасывают
+  Revancha дважды; открытие панели, конец раунда и reorder счётчик не трогают.
+- **Видимость NPC.** `server/bleach-visibility.ts` проецирует NPC-листы схем 3/4
+  для игрока: имя, изображение, HP/Реяцу (текущие и максимумы), скорость и
+  уровень Рейреку. Способности, эффекты, галерея, модификаторы и Revancha не
+  покидают сервер; клиент видит `viewer.restricted`.
+- **Проверки.** `server/bleach-v4.test.ts` содержит 17 сценариев каталога,
+  видимости, копий, прав, механик, Revancha, Иерро, реакций, инициативы,
+  миграции и проекции NPC. `server/bleach-v3.test.ts`,
+  `server/bleach-initiative.test.ts` и `server/bleach-npc-visibility.test.ts`
+  покрывают лист 1.2.0, инициативу и ограниченную видимость. `npm run typecheck`
+  и `npm run build` успешны; полный `npm test` не запускался.
 
 ## 6. Перенос старых данных
 

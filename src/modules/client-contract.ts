@@ -1,5 +1,6 @@
 import type { BoardAsset, BoardFontFamily, BoardToken, CharacterSheet, DiceRollEntry, SheetCharacteristicKey } from '../shared/board.js';
 import type { NechronicaCatalog } from '../shared/nechronica-catalog.js';
+import type { BleachCatalog } from '../shared/bleach-catalog.js';
 import type { SheetRollContext } from '../shared/sheet-ui.js';
 
 export type SystemRole = 'gm' | 'player';
@@ -41,6 +42,8 @@ export interface SystemRoomView {
   boardTokens?: readonly BoardToken[];
   /** Filtered Nechronica catalog; absent in rooms of other systems. */
   catalog?: NechronicaCatalog;
+  /** Filtered Bleach-WTM catalog; absent in rooms of other systems. */
+  bleachCatalog?: BleachCatalog;
 }
 
 export type SheetFocusCollection = 'abilities' | 'body' | 'fetters' | 'memories';
