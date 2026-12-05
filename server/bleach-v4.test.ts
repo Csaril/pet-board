@@ -578,11 +578,13 @@ test('механика: Heilig Pfeil списывает Реяцу один ра
         diceModifier: 0,
         rollType: 'attack',
         attackDamageModifier: 0,
+        hadoEnabled: false,
         heiligPfeil: 3,
         requestId: 'heilig-1',
       },
     });
     assert.equal(attack.bleachAttack?.weaponDamage, 5);
+    assert.equal(attack.bleachAttack?.hadoEnabled, false);
     assert.equal(dataOf(store, sheetId).resources.reiatsu, 4);
     store.saveDiceRoll(attack);
 
@@ -669,6 +671,27 @@ test('механика: Трансформированная рука добав
   assert.equal(transformed.weaponDamage, 8);
   assert.equal(transformed.blockWeaponDamage, 8);
   assert.equal(transformed.weaponProfileName, 'Трансформированная правая рука');
+});
+
+test('механика: Первая трансформация даёт +1 к блоку только в активном состоянии', () => {
+  const data = createDefaultBleachWtmV4SheetData();
+  data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)];
+
+  assert.equal(calculateBleachWtmDerived(data).blockDiceBonus, 0);
+
+  data.resources.firstTransformation = true;
+  const transformed = calculateBleachWtmDerived(data);
+  assert.equal(transformed.blockDiceBonus, 1);
+  assert.equal(transformed.weaponDamageBonus, 1);
+  assert.equal(calculateBleachWtmDerived(data).blockDiceBonus, 1);
+
+  data.abilities.push(mechanicAbility(BLEACH_WTM_MECHANIC_IDS.chadTransformedArm));
+  const combined = calculateBleachWtmDerived(data);
+  assert.equal(combined.blockDiceBonus, 2);
+  assert.equal(combined.weaponDamageBonus, 2);
+
+  data.abilities = [];
+  assert.equal(calculateBleachWtmDerived(data).blockDiceBonus, 0);
 });
 
 test('механика: Иерро уменьшает уже итоговый урон и может свести блок к нулю', () => {

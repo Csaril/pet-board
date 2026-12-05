@@ -218,7 +218,9 @@ export function calculateBleachWtmDerived(data: BleachWtmV4SheetData): BleachWtm
   const weaponDamageBonus = bleachWtmPrepareAttack(data.abilities)
     + (data.resources.firstTransformation
       && bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation) ? 1 : 0);
-  const blockDiceBonus = bleachWtmPrepareBlock(data.abilities);
+  const blockDiceBonus = bleachWtmPrepareBlock(data.abilities)
+    + (data.resources.firstTransformation
+      && bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation) ? 1 : 0);
   const weaponDamage = weaponDamageBase + data.weaponDamageModifier + weaponDamageBonus;
   const blockWeaponDamage = weaponDamageBase + data.weaponDamageModifier + weaponDamageBonus;
   const hpDamage = Math.max(0, maxHp - data.resources.hp);

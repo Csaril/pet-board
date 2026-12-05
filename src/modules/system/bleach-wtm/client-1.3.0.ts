@@ -562,6 +562,10 @@ export function createClientModule(): SystemClientModule {
     popover.append(attackDamageField, attackDamagePreview);
 
     const hasHado = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.hado);
+    if (!hasHado) {
+      componentHadoEnabled = false;
+      componentHadoDamage = 0;
+    }
     const hadoCheckbox = el('input');
     hadoCheckbox.type = 'checkbox';
     hadoCheckbox.checked = componentHadoEnabled;
@@ -725,7 +729,7 @@ export function createClientModule(): SystemClientModule {
           }
           componentHeiligPfeil = heilig.value;
         }
-        if (hadoCheckbox.checked) {
+        if (hasHado && hadoCheckbox.checked) {
           const hado = readHadoDamage();
           if (!hado.ok) {
             attackDamagePreview.textContent = hado.error;
@@ -868,7 +872,7 @@ export function createClientModule(): SystemClientModule {
         }
         attackDamage = attackDamageCheck.value;
         componentAttackDamageModifier = attackDamage;
-        hadoEnabled = hadoCheckbox.checked;
+        hadoEnabled = hasHado && hadoCheckbox.checked;
         if (hadoEnabled) {
           const hadoCheck = readHadoDamage();
           if (!hadoCheck.ok) {
