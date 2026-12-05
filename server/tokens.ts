@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { BoardScene, BoardToken, CharacterSheet, SheetCharacteristicKey } from '../src/shared/board.js';
+import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { SYSTEM_MISMATCH } from './board.js';
 import { BoardCommandError } from './errors.js';
 import { activeSystemMetadata } from './sheets.js';
@@ -220,6 +221,23 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
       }
       return { tokenId: token.id, sheetId: token.sheetId };
     }
+    case 'board-token:status:toggle': {
+      const active = activeSystemMetadata(store);
+      if (active.id !== 'bleach-wtm' || active.version !== '1.3.0') {
+        throw new BoardCommandError('Статусы токенов доступны только в Bleach-WTM 1.3.0.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+      }
+      const token = store.getBoardToken(text(command.id, 'ID токена на доске', 64));
+      if (!token) throw new BoardCommandError('Токен на доске не найден.');
+      const status = text(command.status, 'Статус', 32, false) as BleachTokenStatus;
+      if (!(BLEACH_TOKEN_STATUSES as readonly string[]).includes(status)) {
+        throw new BoardCommandError('Неизвестный статус токена.');
+      }
+      const next = token.statuses.includes(status)
+        ? token.statuses.filter((entry) => entry !== status)
+        : [...token.statuses, status];
+      store.updateBoardToken(token.id, { statuses: [...new Set(next)] });
+      return { statuses: next };
+    }
     case 'token:duplicate': {
       gmOnly(identity);
       const source = store.getToken(text(command.id, 'ID токена', 64));
@@ -360,6 +378,7 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
         layerId: layer.id,
         x: position.x, y: position.y,
         width: source.width, height: source.height,
+        statuses: source.statuses,
       });
       return { boardTokenId, tokenId: source.tokenId, sheetId: source.sheetId };
     }

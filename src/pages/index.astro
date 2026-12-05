@@ -158,7 +158,15 @@ import '../styles/global.css';
           <div id="token-tools" class="object-tools token-tools" hidden>
             <span id="token-selection-name" class="selection-name">Токен</span>
             <button id="token-change-image" type="button">Сменить изображение</button>
-            <button id="token-open-sheet" type="button">Открыть лист</button>
+            <div class="token-status-control">
+              <button id="token-status-toggle" type="button" aria-haspopup="menu" aria-expanded="false">Статусы</button>
+              <div id="token-status-menu" class="token-status-menu" role="menu" hidden>
+                <button type="button" role="menuitem" data-token-status="entangled"><span aria-hidden="true">⛓</span> Опутан</button>
+                <button type="button" role="menuitem" data-token-status="stunned"><span aria-hidden="true">✦</span> Ошеломлён</button>
+                <button type="button" role="menuitem" data-token-status="dazed"><span aria-hidden="true">★</span> Оглушён</button>
+                <button type="button" role="menuitem" data-token-status="waiting"><span aria-hidden="true">◆</span> Ожидает</button>
+              </div>
+            </div>
             <button id="token-duplicate" type="button">Дублировать на доске</button>
             <button id="token-remove" class="danger" type="button" hidden>Убрать с доски</button>
           </div>

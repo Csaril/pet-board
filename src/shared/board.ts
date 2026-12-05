@@ -6,6 +6,16 @@ export type BoardBackground = 'black' | 'gray';
 export type BoardFontFamily = 'default' | 'caveat' | 'amatic';
 export type BoardScene = 'board' | 'battle';
 
+export const BLEACH_TOKEN_STATUSES = ['entangled', 'stunned', 'dazed', 'waiting'] as const;
+export type BleachTokenStatus = (typeof BLEACH_TOKEN_STATUSES)[number];
+
+export const BLEACH_TOKEN_STATUS_LABELS: Record<BleachTokenStatus, string> = {
+  entangled: 'Опутан',
+  stunned: 'Ошеломлён',
+  dazed: 'Оглушён',
+  waiting: 'Ожидает',
+};
+
 export interface BoardLayer {
   id: string;
   name: string;
@@ -72,6 +82,7 @@ export interface BoardToken {
   name: string;
   assetId: string | null;
   ownerId: string | null;
+  statuses: BleachTokenStatus[];
 }
 
 export type CharacterSheetKind = 'character' | 'token';

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
 import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
@@ -43,8 +44,9 @@ export interface TokenPatch { name?: string; assetId?: string }
 export interface BoardTokenInput {
   id: string; tokenId: string | null; sheetId: string | null; layerId: string;
   x: number; y: number; width: number; height: number;
+  statuses?: BleachTokenStatus[];
 }
-export interface BoardTokenPatch { x?: number; y?: number; width?: number; height?: number; layerId?: string; orderIndex?: number }
+export interface BoardTokenPatch { x?: number; y?: number; width?: number; height?: number; layerId?: string; orderIndex?: number; statuses?: BleachTokenStatus[] }
 export interface SheetPatch { characterName?: string; portraitAssetId?: string | null; tokenAssetId?: string | null; characteristics?: Record<SheetCharacteristicKey, number>; fate?: number; fontFamily?: BoardFontFamily; systemData?: unknown }
 export interface SheetSystemMigration {
   schemaVersion: number;
@@ -94,6 +96,7 @@ type TokenRow = { id: string; name: string; asset_id: string; sheet_id: string; 
 type BoardTokenRow = {
   id: string; token_id: string | null; sheet_id: string | null; layer_id: string;
   x: number; y: number; width: number; height: number; order_index: number;
+  statuses_json: string;
 };
 type CounterRow = { id: string; sheet_id: string; name: string; value: number; order_index: number };
 type AbilityRow = {
@@ -283,10 +286,21 @@ type BoardTokenJoinedRow = BoardTokenRow & {
   resolved_sheet_id: string | null;
 };
 function toBoardToken(row: BoardTokenJoinedRow): BoardToken {
+  let statuses: BleachTokenStatus[] = [];
+  try {
+    const parsed = JSON.parse(row.statuses_json || '[]') as unknown;
+    if (Array.isArray(parsed)) {
+      statuses = parsed.filter((status): status is BleachTokenStatus =>
+        typeof status === 'string' && (BLEACH_TOKEN_STATUSES as readonly string[]).includes(status));
+    }
+  } catch {
+    statuses = [];
+  }
   return {
     id: row.id, tokenId: row.token_id, sheetId: row.resolved_sheet_id ?? row.sheet_id, layerId: row.layer_id,
     x: row.x, y: row.y, width: row.width, height: row.height, orderIndex: row.order_index,
     name: row.resolved_name ?? '', assetId: row.resolved_asset_id, ownerId: row.resolved_owner_id,
+    statuses,
   };
 }
 
@@ -537,6 +551,7 @@ export class RoomStore {
         width REAL NOT NULL,
         height REAL NOT NULL,
         order_index INTEGER NOT NULL,
+        statuses_json TEXT NOT NULL DEFAULT '[]',
         CHECK (token_id IS NOT NULL OR sheet_id IS NOT NULL)
       );
       CREATE INDEX IF NOT EXISTS board_tokens_layer_order ON board_tokens(layer_id, order_index);
@@ -580,6 +595,7 @@ export class RoomStore {
       );
     `);
     this.migrateParticipantsAndSessions();
+    this.migrateBoardTokenStatuses();
     this.migrateBoardTokenUniqueness();
     this.db.exec('CREATE INDEX IF NOT EXISTS sessions_participant ON sessions(participant_id)');
     const sheetColumns = this.db.pragma('table_info(character_sheets)') as Array<{ name: string }>;
@@ -843,6 +859,13 @@ export class RoomStore {
    * cannot drop them in place; the table is rebuilt while every placement row,
    * including its order, is copied verbatim.
    */
+  private migrateBoardTokenStatuses(): void {
+    const columns = this.db.pragma('table_info(board_tokens)') as Array<{ name: string }>;
+    if (columns.length > 0 && !columns.some((column) => column.name === 'statuses_json')) {
+      this.db.exec("ALTER TABLE board_tokens ADD COLUMN statuses_json TEXT NOT NULL DEFAULT '[]'");
+    }
+  }
+
   private migrateBoardTokenUniqueness(): void {
     const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'board_tokens'").get() as { sql: string } | undefined;
     if (!row || !/token_id\s+TEXT\s+UNIQUE|sheet_id\s+TEXT\s+UNIQUE/i.test(row.sql)) {
@@ -865,10 +888,12 @@ export class RoomStore {
           width REAL NOT NULL,
           height REAL NOT NULL,
           order_index INTEGER NOT NULL,
+          statuses_json TEXT NOT NULL DEFAULT '[]',
           CHECK (token_id IS NOT NULL OR sheet_id IS NOT NULL)
         )`);
-        this.db.exec(`INSERT INTO board_tokens_new (id, token_id, sheet_id, layer_id, x, y, width, height, order_index)
-          SELECT id, token_id, sheet_id, layer_id, x, y, width, height, order_index FROM board_tokens`);
+        this.db.exec(`INSERT INTO board_tokens_new (id, token_id, sheet_id, layer_id, x, y, width, height, order_index, statuses_json)
+          SELECT id, token_id, sheet_id, layer_id, x, y, width, height, order_index, statuses_json
+          FROM board_tokens`);
         this.db.exec('DROP TABLE board_tokens');
         this.db.exec('ALTER TABLE board_tokens_new RENAME TO board_tokens');
         for (const sql of indexes) this.db.exec(sql);
@@ -1805,16 +1830,23 @@ export class RoomStore {
   }
   createBoardToken(token: BoardTokenInput): void {
     const orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_tokens WHERE layer_id = ?').get(token.layerId) as { next: number }).next;
-    this.db.prepare(`INSERT INTO board_tokens (id, token_id, sheet_id, layer_id, x, y, width, height, order_index)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(token.id, token.tokenId, token.sheetId, token.layerId, token.x, token.y, token.width, token.height, orderIndex);
+    this.db.prepare(`INSERT INTO board_tokens (id, token_id, sheet_id, layer_id, x, y, width, height, order_index, statuses_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(token.id, token.tokenId, token.sheetId, token.layerId, token.x, token.y, token.width, token.height, orderIndex,
+        JSON.stringify(token.statuses ?? []));
   }
   updateBoardToken(id: string, patch: BoardTokenPatch): void {
-    const columns: Record<keyof BoardTokenPatch, string> = { x: 'x', y: 'y', width: 'width', height: 'height', layerId: 'layer_id', orderIndex: 'order_index' };
+    const columns: Record<keyof BoardTokenPatch, string> = { x: 'x', y: 'y', width: 'width', height: 'height', layerId: 'layer_id', orderIndex: 'order_index', statuses: 'statuses_json' };
     const entries = Object.entries(patch) as Array<[keyof BoardTokenPatch, BoardTokenPatch[keyof BoardTokenPatch]]>;
     if (!entries.length) return;
     this.db.prepare(`UPDATE board_tokens SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')} WHERE id = @id`)
-      .run({ id, ...Object.fromEntries(entries) });
+      .run({
+        id,
+        ...Object.fromEntries(entries.map(([key, value]) => [
+          key,
+          key === 'statuses' ? JSON.stringify(value) : value,
+        ])),
+      });
   }
   /**
    * Removes a board placement. A GM/NPC token from the library also hides all

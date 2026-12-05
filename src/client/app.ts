@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import type { BoardAsset, BoardAssetUsage, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardAssetUsage, BoardBackground, BleachTokenStatus, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
 import { BOARD_SHAPE_COLORS, BOARD_SHAPE_STROKE_WIDTHS } from '../shared/board.js';
 import { cameraForBounds, isValidCamera, screenToWorld, zoomKeepingScreenPoint } from '../shared/camera.js';
 import { BOARD_FONT_OPTIONS, canvasFontFamily, cssFontFamily, isBoardFontFamily } from '../shared/fonts.js';
@@ -1257,6 +1257,47 @@ function drawObjects() {
           stroke: '#426c59', strokeWidth: 2, listening: false,
         }));
       }
+      const statusVisuals: Record<BleachTokenStatus, { symbol: string; fill: string; title: string }> = {
+        entangled: { symbol: '⛓', fill: '#B65A42', title: 'Опутан' },
+        stunned: { symbol: '✦', fill: '#C69A2D', title: 'Ошеломлён' },
+        dazed: { symbol: '★', fill: '#7A63A8', title: 'Оглушён' },
+        waiting: { symbol: '◆', fill: '#4E86A8', title: 'Ожидает' },
+      };
+      token.statuses.forEach((status, index) => {
+        const visual = statusVisuals[status];
+        const badgeSize = Math.max(12, Math.min(18, radius * 0.62));
+        const badgeX = token.width - badgeSize - index * (badgeSize + 3);
+        const badgeY = 0;
+        const badge = new Konva.Group({
+          x: badgeX,
+          y: badgeY,
+          listening: false,
+        });
+        badge.add(new Konva.Circle({
+          x: badgeSize / 2,
+          y: badgeSize / 2,
+          radius: badgeSize / 2,
+          fill: visual.fill,
+          stroke: '#FFFFFF',
+          strokeWidth: 1,
+          listening: false,
+        }));
+        badge.add(new Konva.Text({
+          x: 0,
+          y: badgeSize * 0.08,
+          width: badgeSize,
+          height: badgeSize,
+          text: visual.symbol,
+          align: 'center',
+          verticalAlign: 'middle',
+          fill: '#FFFFFF',
+          fontSize: Math.max(7, badgeSize * 0.68),
+          fontStyle: 'bold',
+          listening: false,
+        }));
+        badge.setAttr('title', visual.title);
+        group.add(badge);
+      });
       // A click opens the sheet, but the click that ends a drag must not.
       let dragged = false;
       group.on('dragstart', () => { dragged = true; });
@@ -1264,10 +1305,9 @@ function drawObjects() {
         event.cancelBubble = true;
         if (dragged) { dragged = false; return; }
         // Any visible token opens its sheet. Selecting (and moving) stays
-        // restricted to the GM and the token's owner.
-        const own = identity?.role === 'gm' || (token.ownerId !== null && token.ownerId === identity?.participantId);
-        if (own) setSelectedToken(token.id);
-        else if (selectedTokenId) setSelectedToken(undefined);
+        // restricted to the GM and the token's owner for movement; selection
+        // itself is shared so every participant can manage Bleach statuses.
+        setSelectedToken(token.id);
         openTokenSheet(token);
       });
       group.on('dragend', async () => {
@@ -1703,8 +1743,7 @@ function setSelectedToken(id: string | undefined) {
   if (id) {
     const token = sceneView()?.boardTokens?.find((entry) => entry.id === id);
     const layer = token && sceneView()?.layers.find((entry) => entry.id === token.layerId);
-    const owned = token && (identity?.role === 'gm' || token.ownerId === identity?.participantId);
-    if (!token || !layer || !owned || (identity?.role === 'gm' && !isLayerPickable('gm', layer.id, activeLayerId))) id = undefined;
+    if (!token || !layer || (identity?.role === 'gm' && !isLayerPickable('gm', layer.id, activeLayerId))) id = undefined;
   }
   selectedObjectId = undefined; selectedStickerId = undefined; selectedMarkerId = undefined; selectedShapeId = undefined; selectedTokenId = id;
   cropMode = false; markerResizeMode = false; markerResizeOriginal = undefined;
@@ -1733,6 +1772,8 @@ function cancelMarkerResize(): void {
 }
 
 function updateSelectionControls() {
+  tokenStatusMenu.hidden = true;
+  tokenStatusToggle.setAttribute('aria-expanded', 'false');
   const sticker = sceneView()?.stickers?.find((entry) => entry.id === selectedStickerId);
   const stickerLayer = sticker && sceneView()?.layers.find((entry) => entry.id === sticker.layerId);
   const stickerRendered = sticker && renderedStickers.get(sticker.id);
@@ -1781,8 +1822,12 @@ function updateSelectionControls() {
   if (token && tokenRendered) {
     transformer?.nodes([]); cropTransformer?.nodes([]); markerTransformer?.nodes([]);
     tokenTransformer?.nodes(identity?.role === 'gm' && canEditToken ? [tokenRendered.group] : []);
-    tokenTools.hidden = !canEditToken;
+    const statusAvailable = roomState?.system.fixed === true
+      && roomState.system.id === 'bleach-wtm'
+      && roomState.system.version === '1.3.0';
+    tokenTools.hidden = !statusAvailable && !canEditToken;
     select<HTMLElement>('#token-selection-name').textContent = token.name || 'Токен';
+    tokenStatusToggle.hidden = !statusAvailable;
     const tokenSheet = token.sheetId ? roomState?.sheets.find((sheet) => sheet.id === token.sheetId) : undefined;
     select<HTMLButtonElement>('#token-change-image').hidden = !canEditToken
       || !tokenSheet
@@ -1790,6 +1835,7 @@ function updateSelectionControls() {
       || !systemHost.instance?.openTokenImagePicker;
     select<HTMLButtonElement>('#token-remove').hidden = identity?.role !== 'gm'
       && (token.ownerId === null || token.ownerId !== identity?.participantId);
+    select<HTMLButtonElement>('#token-duplicate').hidden = !canEditToken;
     return;
   }
   if (sticker && stickerRendered) {
@@ -4408,10 +4454,29 @@ select<HTMLButtonElement>('#token-change-image').addEventListener('click', () =>
     showCanvasMessage('Для этого токена галерея изображений недоступна.', true);
   }
 });
-select<HTMLButtonElement>('#token-open-sheet').addEventListener('click', () => {
+const tokenStatusToggle = select<HTMLButtonElement>('#token-status-toggle');
+const tokenStatusMenu = select<HTMLElement>('#token-status-menu');
+tokenStatusToggle.addEventListener('click', () => {
   const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
-  if (token) openTokenSheet(token);
+  if (!token) return;
+  const open = tokenStatusMenu.hidden;
+  tokenStatusMenu.hidden = !open;
+  tokenStatusToggle.setAttribute('aria-expanded', String(open));
+  for (const button of tokenStatusMenu.querySelectorAll<HTMLButtonElement>('button[data-token-status]')) {
+    const status = button.dataset.tokenStatus as BleachTokenStatus;
+    const active = token.statuses.includes(status);
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
 });
+for (const button of tokenStatusMenu.querySelectorAll<HTMLButtonElement>('button[data-token-status]')) {
+  button.addEventListener('click', () => {
+    const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
+    const status = button.dataset.tokenStatus as BleachTokenStatus;
+    if (!token) return;
+    void runCommand('board-token:status:toggle', { id: token.id, status });
+  });
+}
 select<HTMLButtonElement>('#token-duplicate').addEventListener('click', () => {
   const token = sceneView()?.boardTokens.find((entry) => entry.id === selectedTokenId);
   if (!token) return;

@@ -423,6 +423,137 @@ test('механика: Revancha ограничена максимумом Ре�
   assert.equal(bleachWtmOnEncounterStart([{ mechanicId: BLEACH_WTM_MECHANIC_IDS.chadRevancha }]), 0);
 });
 
+test('статусы: GM и игрок переключают статусы размещённого Bleach-токена', () =>
+  withStore('statuses', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Статусный персонаж');
+    store.createAsset({ id: 'status-art', sha256: 'status-art', mimeType: 'image/png', originalName: 'status.png', size: 64, width: 32, height: 32 });
+    store.updateSheet(sheetId, { portraitAssetId: 'status-art', tokenAssetId: 'status-art' });
+    const placed = await executeTokenCommand(store, player, {
+      type: 'sheet:token:place',
+      sheetId,
+      x: 100,
+      y: 100,
+      size: 64,
+    }) as { boardTokenId: string };
+    assert.ok(placed.boardTokenId);
+
+    await executeTokenCommand(store, gm, {
+      type: 'board-token:status:toggle',
+      id: placed.boardTokenId,
+      status: 'entangled',
+    });
+    await executeTokenCommand(store, player, {
+      type: 'board-token:status:toggle',
+      id: placed.boardTokenId,
+      status: 'stunned',
+    });
+    let token = store.getBoardToken(placed.boardTokenId);
+    assert.deepEqual(token?.statuses, ['entangled', 'stunned']);
+
+    await executeTokenCommand(store, player, {
+      type: 'board-token:status:toggle',
+      id: placed.boardTokenId,
+      status: 'entangled',
+    });
+    token = store.getBoardToken(placed.boardTokenId);
+    assert.deepEqual(token?.statuses, ['stunned']);
+
+    await executeTokenCommand(store, gm, {
+      type: 'board-token:delete',
+      id: placed.boardTokenId,
+    });
+    assert.equal(store.getBoardToken(placed.boardTokenId), undefined);
+  }));
+
+test('статусы: Опутан и Ошеломлён применяются только к уклонению и принятию атаки', () =>
+  withStore('status-reactions', async (store) => {
+    const attackerId = await createCharacter(store, player, 'Атакующий статусы');
+    const defenderId = await createCharacter(store, player, 'Защитник статусы');
+    store.createAsset({ id: 'status-defender-art', sha256: 'status-defender-art', mimeType: 'image/png', originalName: 'status-defender.png', size: 64, width: 32, height: 32 });
+    store.updateSheet(defenderId, { portraitAssetId: 'status-defender-art', tokenAssetId: 'status-defender-art' });
+    const attackerData = createDefaultBleachWtmV4SheetData();
+    attackerData.attributes = { ...attackerData.attributes, strength: 10 };
+    attackerData.skills = { ...attackerData.skills, melee: 1 };
+    storeData(store, attackerId, attackerData);
+
+    const defenderData = createDefaultBleachWtmV4SheetData();
+    defenderData.attributes = { ...defenderData.attributes, agility: 5 };
+    defenderData.skills = { ...defenderData.skills, hoho: 4 };
+    defenderData.modifiers = { ...defenderData.modifiers, speed: 0 };
+    storeData(store, defenderId, defenderData);
+
+    const placed = await executeTokenCommand(store, player, {
+      type: 'sheet:token:place',
+      sheetId: defenderId,
+      x: 120,
+      y: 120,
+      size: 64,
+    }) as { boardTokenId: string };
+    await executeTokenCommand(store, player, {
+      type: 'board-token:status:toggle',
+      id: placed.boardTokenId,
+      status: 'entangled',
+    });
+    await executeTokenCommand(store, player, {
+      type: 'board-token:status:toggle',
+      id: placed.boardTokenId,
+      status: 'stunned',
+    });
+
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: player,
+      command: {
+        type: 'dice:bleach',
+        sheetId: attackerId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+      },
+      activeSystem,
+      randomInt: (min: number) => min,
+    });
+    store.saveDiceRoll(attack);
+
+    const defenderSheet = store.getSheet(defenderId);
+    assert.ok(defenderSheet);
+    const dodge: SystemSheetCommandContext = {
+      store,
+      identity: player,
+      command: {
+        type: 'sheet:bleach:reaction:create',
+        sheetId: defenderId,
+        attackId: attack.id,
+        kind: 'dodge',
+        tokenId: placed.boardTokenId,
+        diceModifier: 0,
+        requestId: 'status-dodge',
+      },
+      sheet: defenderSheet,
+    };
+    bleachV4.executeSheetCommand!(dodge);
+    const dodgeRoll = store.getDiceRoll((dodge.result as { reactionId: string }).reactionId)!;
+    assert.equal(dodgeRoll.bleachReaction!.baseDiceCount, 7);
+    assert.equal(dodgeRoll.bleachReaction!.speed, 2);
+
+    const accept: SystemSheetCommandContext = {
+      ...dodge,
+      command: {
+        ...dodge.command,
+        kind: 'accept',
+        requestId: 'status-accept',
+      },
+    };
+    bleachV4.executeSheetCommand!(accept);
+    const acceptRoll = store.getDiceRoll((accept.result as { reactionId: string }).reactionId)!;
+    assert.equal(acceptRoll.bleachReaction!.speed, 2);
+  }));
+
 test('реакция: блок Чада поглощает урон до Иерро и не дублируется по requestId', () =>
   withStore('reaction', async (store) => {
     const attackerId = await createCharacter(store, player, 'Атакующий');

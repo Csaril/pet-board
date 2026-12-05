@@ -756,12 +756,19 @@ function createReaction(context: SystemSheetCommandContext): void {
   const data = readSheetData(sheet);
   const derived = calculateBleachWtmDerived(data);
   const tokenId = resolveSheetTokenId(store, sheet.id, command.tokenId);
+  const placedToken = tokenId ? store.getBoardToken(tokenId) : undefined;
+  const statusList = placedToken?.statuses ?? [];
+  const entangled = statusList.includes('entangled');
+  const stunned = statusList.includes('stunned');
+  const statusSpeedPenalty = (entangled ? 1 : 0) + (stunned ? 2 : 0);
+  const defensiveSpeed = Math.max(0, derived.speed - statusSpeedPenalty);
   const characterName = sheet.characterName || (sheet.kind === 'token' ? 'NPC' : sheet.assignedPlayerName || sheet.creatorName || 'Без имени');
   const assignedParticipant = sheet.assignedPlayerId ? store.getParticipant(sheet.assignedPlayerId) : undefined;
 
   let baseDiceCount = 0;
   let rolled: ReturnType<typeof rollBleachReactionDice> | null = null;
   let incomingDamage = 0;
+  let reactionSpeed = derived.speed;
   if (kind === 'block') {
     baseDiceCount = bleachBlockBaseDiceCount({
       weaponDamage: derived.blockWeaponDamage,
@@ -772,16 +779,20 @@ function createReaction(context: SystemSheetCommandContext): void {
     incomingDamage = resolveBleachBlockDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, rolled.successes);
   } else if (kind === 'dodge') {
     baseDiceCount = bleachDodgeBaseDiceCount({ agility: data.attributes.agility, hoho: data.skills.hoho });
+    if (entangled) baseDiceCount -= 2;
+    baseDiceCount = Math.max(0, baseDiceCount);
     rolled = rollBleachReactionDice(baseDiceCount, diceModifier, data.reiryokuLevel, randomInt);
+    reactionSpeed = defensiveSpeed;
     const resolved = resolveBleachDodgeDamage(
       attack.bleachAttack.successes,
       attack.bleachAttack.weaponDamage,
       rolled.successes,
-      derived.speed,
+      defensiveSpeed,
     );
     incomingDamage = resolved.damage;
   } else {
-    incomingDamage = resolveBleachAcceptDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, derived.speed);
+    reactionSpeed = defensiveSpeed;
+    incomingDamage = resolveBleachAcceptDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, defensiveSpeed);
   }
 
   // The absorbed amount is the pre-reduction blocked damage: Hierro is applied
@@ -828,7 +839,7 @@ function createReaction(context: SystemSheetCommandContext): void {
     strengthModifier: data.modifiers.strength,
     weaponDamageModifier: data.weaponDamageModifier,
     weaponDamage: kind === 'block' ? derived.blockWeaponDamage : derived.weaponDamage,
-    speed: derived.speed,
+    speed: reactionSpeed,
     attackSuccesses: attack.bleachAttack.successes,
     attackWeaponDamage: attack.bleachAttack.weaponDamage,
     rawIncomingDamage,
