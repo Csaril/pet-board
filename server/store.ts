@@ -104,6 +104,11 @@ type AbilityRow = {
   counter_enabled: number; counter_name: string; counter_value: number;
   checkbox_enabled: number; checkbox_label: string; checked: number; font_family: BoardFontFamily; order_index: number;
 };
+/** Related rows already read for a batch of sheets, keyed by their owner row. */
+interface SheetRelatedRows {
+  counters: readonly CounterRow[];
+  abilities: readonly AbilityRow[];
+}
 
 function toLayer(row: LayerRow): BoardLayer {
   return { id: row.id, name: row.name, orderIndex: row.order_index, visible: row.visible === 1, locked: row.locked === 1, audience: row.audience, scene: row.scene };
@@ -317,6 +322,16 @@ function isInitiativeEntry(value: unknown): value is InitiativeEntry {
     && Number.isFinite(entry.speed)
     && (entry.kind === 'player' || entry.kind === 'npc')
     && (entry.instanceLabel === null || (typeof entry.instanceLabel === 'number' && Number.isSafeInteger(entry.instanceLabel)));
+}
+
+/**
+ * Room values resolved once while a single snapshot/broadcast is assembled.
+ * It is a local variable, never stored on the store, so the next snapshot reads
+ * fresh data and different recipients never share it.
+ */
+interface SnapshotReadMemo {
+  fixedSystem: { id: string; version: string } | null;
+  visibleTokenSheetIds: readonly string[];
 }
 
 export class RoomStore {
@@ -1593,13 +1608,23 @@ export class RoomStore {
     const row = this.db.prepare("SELECT role FROM participants WHERE id = ?").get(participantId) as { role: Role } | undefined;
     return row?.role === 'player';
   }
-  canReadAsset(assetId: string, identity: Identity, scene: BoardScene = this.activeScene): boolean {
+  /**
+   * `memo` is supplied only while one snapshot/broadcast is being built. It
+   * carries the room values that would otherwise be re-read for every asset.
+   * Without it each call resolves the current room state itself.
+   */
+  canReadAsset(
+    assetId: string,
+    identity: Identity,
+    scene: BoardScene = this.activeScene,
+    memo?: SnapshotReadMemo,
+  ): boolean {
     if (!this.getAsset(assetId)) return false;
     if (identity.role === 'gm') return true;
     if (this.isAssetUsedByPublicObject(assetId, scene)) return true;
     if (this.isAssetUploadedBy(assetId, identity.participantId)) return true;
-    if (this.isAssetUsedBySheet(assetId, identity)) return true;
-    if (identity.role === 'player' && this.isAssetUsedByVisibleTokenSheet(assetId)) return true;
+    if (this.isAssetUsedBySheet(assetId, identity, memo?.fixedSystem)) return true;
+    if (identity.role === 'player' && this.isAssetUsedByVisibleTokenSheet(assetId, memo?.visibleTokenSheetIds)) return true;
     if (isNechronicaCatalogAssetReadable(this.db, assetId, identity)) return true;
     if (isBleachCatalogAssetReadable(this.db, assetId, identity)) return true;
     const noteIds = this.db.prepare('SELECT note_id FROM note_assets WHERE asset_id = ?').all(assetId) as Array<{ note_id: string }>;
@@ -1822,10 +1847,10 @@ export class RoomStore {
     })();
   }
   /** Players only receive initiative entries whose sheets the room already exposes to them. */
-  private initiativeForViewer(identity: Identity): RoomInitiative {
+  private initiativeForViewer(identity: Identity, sheets?: readonly CharacterSheet[]): RoomInitiative {
     const initiative = this.getInitiative();
     if (identity.role === 'gm') return initiative;
-    const visibleSheetIds = new Set(this.getSheetsFor(identity).map((sheet) => sheet.id));
+    const visibleSheetIds = new Set((sheets ?? this.getSheetsFor(identity)).map((sheet) => sheet.id));
     return { ...initiative, entries: initiative.entries.filter((entry) => visibleSheetIds.has(entry.sheetId)) };
   }
   createBoardToken(token: BoardTokenInput): void {
@@ -1883,7 +1908,7 @@ export class RoomStore {
   getSheets(): CharacterSheet[] {
     const rows = this.db.prepare(`SELECT * FROM character_sheets
       ORDER BY assigned_player_id IS NULL DESC, assigned_player_name COLLATE NOCASE ASC, character_name COLLATE NOCASE ASC, updated_at DESC`).all() as SheetRow[];
-    return rows.map((row) => this.hydrateSheet(row));
+    return this.hydrateSheets(rows);
   }
   /**
    * Every sheet of one system, regardless of its pinned version. Used only by
@@ -1892,7 +1917,7 @@ export class RoomStore {
   getSheetsBySystem(systemId: string): CharacterSheet[] {
     const rows = this.db.prepare('SELECT * FROM character_sheets WHERE system_id = ? ORDER BY created_at ASC, rowid ASC')
       .all(systemId) as SheetRow[];
-    return rows.map((row) => this.hydrateSheet(row));
+    return this.hydrateSheets(rows);
   }
   /**
    * Moves the fixed room pair and every sheet of that system in one SQLite
@@ -1944,27 +1969,28 @@ export class RoomStore {
       unchangedSheetIds,
     };
   }
-  getSheetsFor(identity: Identity): CharacterSheet[] {
-    const active = this.fixedSystem;
+  getSheetsFor(identity: Identity, memo?: SnapshotReadMemo): CharacterSheet[] {
+    const active = memo?.fixedSystem === undefined ? this.fixedSystem : memo.fixedSystem;
     if (!active) return [];
     if (identity.role === 'gm') {
       const rows = this.db.prepare(`SELECT * FROM character_sheets
         WHERE system_id = ? AND system_version = ?
         ORDER BY assigned_player_id IS NULL DESC, assigned_player_name COLLATE NOCASE ASC, character_name COLLATE NOCASE ASC, updated_at DESC`).all(active.id, active.version) as SheetRow[];
-      return rows.map((row) => this.hydrateSheet(row));
+      return this.hydrateSheets(rows);
     }
     const assignedRows = this.db.prepare(`SELECT * FROM character_sheets
       WHERE assigned_player_id IS NOT NULL AND system_id = ? AND system_version = ? AND sheet_kind = 'character'
       ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(active.id, active.version) as SheetRow[];
     const assignedIds = new Set(assignedRows.map((row) => row.id));
-    const tokenIds = this.playerVisibleTokenSheetIds().filter((id) => !assignedIds.has(id));
+    const tokenIds = (memo?.visibleTokenSheetIds ?? this.playerVisibleTokenSheetIds())
+      .filter((id) => !assignedIds.has(id));
     const tokenRows = tokenIds.length
       ? this.db.prepare(`SELECT * FROM character_sheets
           WHERE id IN (${tokenIds.map(() => '?').join(', ')}) AND system_id = ? AND system_version = ?
           ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(...tokenIds, active.id, active.version) as SheetRow[]
       : [];
-    return [...assignedRows, ...tokenRows].map((row) => projectBleachSheetForViewer(
-      projectSheetForViewer(this.hydrateSheet(row), identity.role),
+    return this.hydrateSheets([...assignedRows, ...tokenRows]).map((sheet) => projectBleachSheetForViewer(
+      projectSheetForViewer(sheet, identity.role),
       identity.role,
     ));
   }
@@ -1977,14 +2003,14 @@ export class RoomStore {
    * placement points either at a GM token (and through it at its sheet) or at
    * a player's assigned sheet. GM-only or invisible layers never qualify.
    */
-  private playerVisibleTokenSheetIds(): string[] {
+  private playerVisibleTokenSheetIds(scene: BoardScene = this.activeScene): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT COALESCE(token.sheet_id, source.sheet_id) AS sheet_id
       FROM board_tokens AS token
       JOIN board_layers AS layer ON layer.id = token.layer_id
       LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
       WHERE layer.audience = 'all-players' AND layer.visible = 1
         AND layer.scene = ?
-        AND COALESCE(token.sheet_id, source.sheet_id) IS NOT NULL`).all(this.activeScene) as Array<{ sheet_id: string }>;
+        AND COALESCE(token.sheet_id, source.sheet_id) IS NOT NULL`).all(scene) as Array<{ sheet_id: string }>;
     return rows.map((row) => row.sheet_id);
   }
   /**
@@ -2011,7 +2037,7 @@ export class RoomStore {
     if (!active || (systemId !== undefined && systemId !== active.id)) return [];
     const rows = this.db.prepare("SELECT * FROM character_sheets WHERE assigned_player_id = ? AND system_id = ? AND system_version = ? AND sheet_kind = 'character' ORDER BY created_at ASC")
       .all(participantId, active.id, active.version) as SheetRow[];
-    return rows.map((row) => this.hydrateSheet(row));
+    return this.hydrateSheets(rows);
   }
   canEditSheet(id: string, identity: Identity): boolean {
     const active = this.fixedSystem;
@@ -2050,7 +2076,7 @@ export class RoomStore {
       throw new Error('Лист относится к другой игровой системе.');
     }
   }
-  private hydrateSheet(row: SheetRow): CharacterSheet {
+  private hydrateSheet(row: SheetRow, related?: SheetRelatedRows): CharacterSheet {
     let characteristics: Record<SheetCharacteristicKey, number>;
     if (row.system_id === (findLatestSystemMetadata('pbta-2d6')?.id ?? 'pbta-2d6')) {
       characteristics = { might: 0, insight: 0, glory: 0, will: 0 };
@@ -2072,8 +2098,14 @@ export class RoomStore {
       } catch { /* Invalid legacy values fall back to an empty object. */ }
       characteristics = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'number' && Number.isSafeInteger(value))) as Record<SheetCharacteristicKey, number>;
     }
-    const counters = (this.db.prepare('SELECT * FROM character_counters WHERE sheet_id = ? ORDER BY order_index ASC, rowid ASC').all(row.id) as CounterRow[]).map(toCounter);
-    const abilities = (this.db.prepare('SELECT * FROM character_abilities WHERE sheet_id = ? ORDER BY order_index ASC, rowid ASC').all(row.id) as AbilityRow[]).map(toAbility);
+    const counters = (related
+      ? related.counters
+      : this.db.prepare('SELECT * FROM character_counters WHERE sheet_id = ? ORDER BY order_index ASC, rowid ASC').all(row.id) as CounterRow[])
+      .map(toCounter);
+    const abilities = (related
+      ? related.abilities
+      : this.db.prepare('SELECT * FROM character_abilities WHERE sheet_id = ? ORDER BY order_index ASC, rowid ASC').all(row.id) as AbilityRow[])
+      .map(toAbility);
     let systemData: unknown | null = null;
     if (row.system_data_json) {
       // Corrupt JSON is surfaced verbatim so the owning system can show an
@@ -2091,6 +2123,36 @@ export class RoomStore {
       fate: row.fate, fontFamily: safeFont(row.font_family), counters, abilities, systemData,
       createdAt: row.created_at, updatedAt: row.updated_at,
     };
+  }
+  /**
+   * Hydrates several rows with one counters query and one abilities query.
+   * Rows keep their relative order inside each sheet because the SQL orders by
+   * `order_index, rowid`, exactly like the single-sheet hydration path.
+   */
+  private hydrateSheets(rows: readonly SheetRow[]): CharacterSheet[] {
+    if (rows.length === 0) return [];
+    const ids = rows.map((row) => row.id);
+    const placeholders = ids.map(() => '?').join(', ');
+    const counters = this.db.prepare(`SELECT * FROM character_counters
+      WHERE sheet_id IN (${placeholders}) ORDER BY sheet_id ASC, order_index ASC, rowid ASC`).all(...ids) as CounterRow[];
+    const abilities = this.db.prepare(`SELECT * FROM character_abilities
+      WHERE sheet_id IN (${placeholders}) ORDER BY sheet_id ASC, order_index ASC, rowid ASC`).all(...ids) as AbilityRow[];
+    const countersBySheet = new Map<string, CounterRow[]>();
+    for (const counter of counters) {
+      const list = countersBySheet.get(counter.sheet_id);
+      if (list) list.push(counter);
+      else countersBySheet.set(counter.sheet_id, [counter]);
+    }
+    const abilitiesBySheet = new Map<string, AbilityRow[]>();
+    for (const ability of abilities) {
+      const list = abilitiesBySheet.get(ability.sheet_id);
+      if (list) list.push(ability);
+      else abilitiesBySheet.set(ability.sheet_id, [ability]);
+    }
+    return rows.map((row) => this.hydrateSheet(row, {
+      counters: countersBySheet.get(row.id) ?? [],
+      abilities: abilitiesBySheet.get(row.id) ?? [],
+    }));
   }
   createSheet(sheet: SheetInput): void {
     const active = this.fixedSystemOrThrow();
@@ -2208,8 +2270,8 @@ export class RoomStore {
   isAssetUploadedBy(assetId: string, participantId: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM asset_uploaders WHERE asset_id = ? AND participant_id = ?').get(assetId, participantId));
   }
-  isAssetUsedBySheet(assetId: string, identity: Identity): boolean {
-    const active = this.fixedSystem;
+  isAssetUsedBySheet(assetId: string, identity: Identity, fixedSystem?: { id: string; version: string } | null): boolean {
+    const active = fixedSystem === undefined ? this.fixedSystem : fixedSystem;
     if (!active) return false;
     const assignedFilter = identity.role === 'gm' ? '' : 'AND sheet.assigned_player_id IS NOT NULL';
     const direct = Boolean(this.db.prepare(`SELECT 1 FROM character_sheets AS sheet
@@ -2232,8 +2294,8 @@ export class RoomStore {
    * Gallery images of a GM token sheet are readable while that token is
    * revealed on a visible layer, not only the currently selected image.
    */
-  private isAssetUsedByVisibleTokenSheet(assetId: string): boolean {
-    const ids = this.playerVisibleTokenSheetIds();
+  private isAssetUsedByVisibleTokenSheet(assetId: string, visibleTokenSheetIds?: readonly string[]): boolean {
+    const ids = visibleTokenSheetIds ?? this.playerVisibleTokenSheetIds();
     if (!ids.length) return false;
     const rows = this.db.prepare(`SELECT system_data_json FROM character_sheets
       WHERE id IN (${ids.map(() => '?').join(', ')}) AND system_data_json IS NOT NULL AND instr(system_data_json, ?) > 0`)
@@ -2273,17 +2335,31 @@ export class RoomStore {
   snapshot(identityOrRole: Identity | Role, participantId = ''): BoardSnapshot {
     const role = typeof identityOrRole === 'string' ? identityOrRole : identityOrRole.role;
     const identity = typeof identityOrRole === 'string' ? { participantId, name: '', role } : identityOrRole;
-    const battleSupported = this.supportsBattleMap;
+    // Resolve the room once for the whole snapshot. Nothing is cached between
+    // calls, so a state change is always visible to the next snapshot.
+    const roomSystem = this.roomSystem;
+    const battleSupported = roomSystem.capabilities.battleMap;
+    const tokensSupported = roomSystem.capabilities.tokens;
+    const currentScene = this.activeScene;
     // Never expose a battle scene to a room whose fixed system does not own it.
-    const activeScene: BoardScene = this.activeScene === 'battle' && battleSupported ? 'battle' : 'board';
+    const activeScene: BoardScene = currentScene === 'battle' && battleSupported ? 'battle' : 'board';
+    const memo: SnapshotReadMemo = {
+      fixedSystem: roomSystem.fixed && roomSystem.id && roomSystem.version
+        ? { id: roomSystem.id, version: roomSystem.version }
+        : null,
+      // Only the player projection reads visible token sheets; the GM path
+      // ignores this list.
+      visibleTokenSheetIds: role === 'gm' ? [] : this.playerVisibleTokenSheetIds(currentScene),
+    };
+    const sheets = this.getSheetsFor(identity, memo);
     const scene = this.sceneSnapshot(activeScene, identity);
     const common = {
       activeScene,
       ...scene,
-      system: { ...this.roomSystem, capabilities: { battleMap: battleSupported, tokens: this.supportsTokens } },
+      system: { ...roomSystem, capabilities: { battleMap: battleSupported, tokens: tokensSupported } },
       diceRolls: this.getDiceRolls(),
-      initiative: this.initiativeForViewer(identity),
-      sheets: this.getSheetsFor(identity),
+      initiative: this.initiativeForViewer(identity, sheets),
+      sheets,
       personalNotes: this.listPersonalNotes(identity),
       catalog: getNechronicaCatalogFor(this, identity),
       bleachCatalog: getBleachCatalogFor(this, identity),
@@ -2294,7 +2370,7 @@ export class RoomStore {
         ? { ...common, battle: this.sceneSnapshot('battle', identity), assets: this.getAssets(), tokens }
         : { ...common, assets: this.getAssets(), tokens };
     }
-    const availableAssets = this.getAssets().filter((asset) => this.canReadAsset(asset.id, identity, activeScene));
+    const availableAssets = this.getAssets().filter((asset) => this.canReadAsset(asset.id, identity, activeScene, memo));
     return { ...common, availableAssets };
   }
 

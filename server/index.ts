@@ -272,13 +272,16 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     try {
       const store = lease.store;
       const room = lease.room;
-      const connected = [...map.keys()].flatMap((sessionId) => {
+      // Resolve every connected session once. The same identities are used for
+      // the participant list and for the per-recipient snapshots below.
+      const identities = new Map<string, Identity>();
+      for (const sessionId of map.keys()) {
         const identity = store.getSession(sessionId);
-        return identity ? [identity] : [];
-      });
-      const participants = [...new Map(connected.map((identity) => [identity.participantId, identity])).values()];
+        if (identity) identities.set(sessionId, identity);
+      }
+      const participants = [...new Map([...identities.values()].map((identity) => [identity.participantId, identity])).values()];
       for (const [sessionId, connections] of map) {
-        const identity = store.getSession(sessionId);
+        const identity = identities.get(sessionId);
         if (!identity) continue;
         const snapshot = store.snapshot(identity);
         const payload = JSON.stringify({
