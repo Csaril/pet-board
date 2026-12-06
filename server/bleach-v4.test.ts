@@ -28,7 +28,7 @@ import {
   createDefaultBleachWtmV3SheetData,
   type BleachWtmV3SheetData,
 } from '../src/modules/system/bleach-wtm/schema-1.2.0.js';
-import { executeBleachCatalogCommand, ensureBleachCatalogSeeded, getBleachCatalogFor } from './bleach-catalog.js';
+import { executeBleachCatalogCommand, ensureBleachCatalogSchema, ensureBleachCatalogSeeded, getBleachCatalogFor } from './bleach-catalog.js';
 import { executeInitiativeCommand } from './initiative.js';
 import { systemServerModule as bleachV4 } from './modules/bleach-wtm/server-1.3.0.js';
 import { executeSheetCommand } from './sheets.js';
@@ -39,7 +39,7 @@ import { executeTokenCommand } from './tokens.js';
 const gm: Identity = { participantId: 'gm-bleach-v4', name: 'Keeper', role: 'gm' };
 const player: Identity = { participantId: 'player-bleach-v4', name: 'Ari', role: 'player' };
 const activeSystem = { id: 'bleach-wtm', version: '1.3.0' };
-const SEED_DESCRIPTION = 'Тестовая запись каталога. Не влияет на игровые правила';
+const CHAD_SEED_ID = 'bleach-seed-personal_chad-1';
 
 function withStore(label: string, run: (store: RoomStore) => void | Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `tabletop-bleach-v4-${label}-`));
@@ -114,33 +114,131 @@ function seededEntries(store: RoomStore): BleachCatalogEntry[] {
 
 /* ---------- Catalog ---------- */
 
-test('каталог: ровно 26 тестовых записей, по две в каждом терминальном списке', () =>
+test('каталог: реальные способности загружены из файлов по разделам и тирам', () =>
   withStore('seed', async (store) => {
     const entries = seededEntries(store);
-    assert.equal(entries.length, 26);
+    assert.equal(entries.length, 110);
+    assert.ok(!entries.some((entry) => entry.name.startsWith('Тестовая запись')));
+    assert.equal(new Set(entries.map((entry) => `${entry.section}:${entry.name}`)).size, entries.length);
     for (const section of BLEACH_CATALOG_SECTION_DEFINITIONS) {
       const rows = entries.filter((entry) => entry.section === section.id);
-      assert.equal(rows.length, 2, `раздел ${section.id} должен содержать две записи`);
-      assert.deepEqual(
-        rows.map((entry) => entry.description),
-        [SEED_DESCRIPTION, SEED_DESCRIPTION],
-      );
-      assert.deepEqual(
-        rows.map((entry) => entry.tier),
-        section.personal ? [1, 5] : [null, null],
-      );
+      assert.equal(rows.length, ({
+        personal_rukia: 5,
+        personal_ichigo: 17,
+        personal_chad: 21,
+        personal_inoue: 19,
+        personal_ishida: 27,
+        techniques: 5,
+        kido_hado: 8,
+        kido_bakudo: 6,
+        kido_kaido: 2,
+      } as Partial<Record<typeof section.id, number>>)[section.id] ?? 0, `неожиданное число способностей в ${section.id}`);
+      if (section.personal) assert.ok(rows.every((entry) => entry.tier !== null));
+      else assert.ok(rows.every((entry) => entry.tier === null));
     }
-    // Code-backed mechanics are merged, not stored as seeds.
     assert.equal(catalogFor(store, gm).entries.filter((entry) => entry.mechanicId).length, 12);
+    const ichigo = catalogFor(store, gm).entries.filter((entry) => entry.section === 'personal_ichigo');
+    assert.ok(ichigo.some((entry) => entry.name === 'Комплекс защитника' && entry.tier === 0 && !entry.mechanicId));
+    assert.ok(ichigo.some((entry) => entry.name === 'Обладатель огромного Занпакто' && entry.tier === 0 && entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.ichigoZanpakuto));
+    const mechanics = catalogFor(store, gm).entries.filter((entry) => entry.mechanicId);
+    const expectedTiers = new Map<BleachWtmMechanicId, number>([
+      [BLEACH_WTM_MECHANIC_IDS.ichigoZanpakuto, 0],
+      [BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter, 0],
+      [BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess, 0],
+      [BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation, 1],
+      [BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation, 1],
+      [BLEACH_WTM_MECHANIC_IDS.chadMightyPhysique, 0],
+      [BLEACH_WTM_MECHANIC_IDS.chadRevancha, 0],
+      [BLEACH_WTM_MECHANIC_IDS.chadTransformedArm, 0],
+      [BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen, 0],
+      [BLEACH_WTM_MECHANIC_IDS.ishidaGinto, 0],
+    ]);
+    for (const [mechanicId, tier] of expectedTiers) {
+      assert.equal(mechanics.find((entry) => entry.mechanicId === mechanicId)?.tier, tier);
+    }
   }));
 
 test('каталог: удалённая запись не возвращается после повторного сидирования', () =>
   withStore('seed-once', async (store) => {
-    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: 'bcat-personal_ichigo-1' });
+    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: 'bleach-seed-personal_ichigo-1' });
     ensureBleachCatalogSeeded(store.db);
     const entries = seededEntries(store);
-    assert.equal(entries.length, 25);
-    assert.ok(!entries.some((entry) => entry.id === 'bcat-personal_ichigo-1'));
+    assert.equal(entries.length, 109);
+    assert.ok(!entries.some((entry) => entry.id === 'bleach-seed-personal_ichigo-1'));
+  }));
+
+test('каталог: загруженные способности сохраняются после повторного открытия комнаты', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tabletop-bleach-v4-catalog-restart-'));
+  let store: RoomStore | undefined;
+  try {
+    store = new RoomStore(dir, 'Bleach-WTM');
+    store.initializeSystem('bleach-wtm', '1.3.0');
+    const before = getBleachCatalogFor(store, gm);
+    assert.ok(before);
+    assert.equal(before.entries.filter((entry) => entry.mechanicId === null).length, 110);
+    store.close();
+    store = undefined;
+
+    store = new RoomStore(dir, 'Bleach-WTM');
+    const after = getBleachCatalogFor(store, gm);
+    assert.ok(after);
+    assert.equal(after.entries.filter((entry) => entry.mechanicId === null).length, 110);
+    assert.ok(after.entries.some((entry) => entry.name === 'Хадо номер 1 Сё'));
+  } finally {
+    store?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('каталог: миграция удаляет заглушки и сохраняет пользовательские записи', () =>
+  withStore('seed-migration', async (store) => {
+    getBleachCatalogFor(store, gm);
+    const db = store.db;
+    db.prepare('DELETE FROM bleach_catalog_entries WHERE id LIKE ?').run('bleach-seed-%');
+    db.prepare(`INSERT INTO bleach_catalog_entries
+      (id, section, category_id, tier, image_asset_id, name, description, order_index)
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`)
+      .run('bcat-personal_ichigo-1', 'personal_ichigo', 'bleach-cat-personal-ichigo', 1, 'Тестовая запись «Ичиго» 1', 'Тестовая запись каталога. Не влияет на игровые правила', 0);
+    db.prepare(`INSERT INTO bleach_catalog_entries
+      (id, section, category_id, tier, image_asset_id, name, description, order_index)
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`)
+      .run('user-created-ability', 'personal_ichigo', 'bleach-cat-personal-ichigo', 2, 'Пользовательская способность', 'Не удалять', 1);
+    db.prepare(`UPDATE bleach_catalog_meta SET value = '1' WHERE key = 'seed_version'`).run();
+
+    ensureBleachCatalogSeeded(db);
+    const entries = catalogFor(store, gm).entries.filter((entry) => entry.mechanicId === null);
+    assert.equal(entries.length, 111);
+    assert.ok(!entries.some((entry) => entry.id.startsWith('bcat-')));
+    assert.equal(entries.find((entry) => entry.id === 'user-created-ability')?.name, 'Пользовательская способность');
+    assert.ok(entries.some((entry) => entry.id === 'bleach-seed-personal_ichigo-1'));
+  }));
+
+test('каталог: тир 0 включён миграцией без потери записей', () =>
+  withStore('tier-zero-migration', async (store) => {
+    const db = store.db;
+    db.exec(`
+      DROP TABLE bleach_catalog_entries;
+      CREATE TABLE bleach_catalog_entries (
+        id TEXT PRIMARY KEY,
+        section TEXT NOT NULL CHECK (section IN ('personal_ichigo', 'personal_rukia', 'personal_inoue', 'personal_chad', 'personal_ishida', 'techniques', 'kido_hado', 'kido_bakudo', 'kido_kaido', 'npc_hollow', 'npc_shinigami', 'npc_quincy', 'npc_general')),
+        tier INTEGER CHECK (tier IN (1, 2, 3, 4, 5)),
+        image_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        order_index INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        category_id TEXT REFERENCES bleach_catalog_categories(id) ON DELETE SET NULL
+      );
+      INSERT INTO bleach_catalog_entries (id, section, tier, name, description, order_index)
+      VALUES ('tier-one-existing', 'personal_ichigo', 1, 'Существующая способность', 'Сохранить текст', 0);
+    `);
+
+    ensureBleachCatalogSchema(db);
+    db.prepare(`INSERT INTO bleach_catalog_entries (id, section, tier, name, description, order_index)
+      VALUES ('tier-zero-new', 'personal_ichigo', 0, 'Способность нулевого тира', 'Описание', 1)`).run();
+    assert.equal((db.prepare('SELECT tier FROM bleach_catalog_entries WHERE id = ?').get('tier-one-existing') as { tier: number }).tier, 1);
+    assert.equal((db.prepare('SELECT tier FROM bleach_catalog_entries WHERE id = ?').get('tier-zero-new') as { tier: number }).tier, 0);
   }));
 
 test('каталог: игрок не получает NPC-раздел, ведущий получает оба', () =>
@@ -181,12 +279,12 @@ test('каталог: CRUD, перенос между разделами и drag
     executeBleachCatalogCommand(store, gm, {
       type: 'catalog:entry:move',
       id: created.id,
-      beforeId: 'bcat-personal_chad-1',
+      beforeId: CHAD_SEED_ID,
     });
     const chadRows = catalogFor(store, gm).entries
       .filter((entry) => entry.section === 'personal_chad' && entry.mechanicId === null)
       .map((entry) => entry.id);
-    assert.deepEqual(chadRows, [created.id, 'bcat-personal_chad-1', 'bcat-personal_chad-2']);
+    assert.deepEqual(chadRows.slice(0, 3), [created.id, CHAD_SEED_ID, 'bleach-seed-personal_chad-2']);
 
     executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: created.id });
     assert.ok(!catalogFor(store, gm).entries.some((entry) => entry.id === created.id));
@@ -224,7 +322,7 @@ test('лист: копия каталога независима от запис
       sheetId,
       entries: [
         { presetId: 'bleach-mechanic:chad_mighty_physique' },
-        { presetId: 'bcat-personal_chad-1' },
+        { presetId: CHAD_SEED_ID },
       ],
     }) as { added: number; skipped: number };
     assert.deepEqual(added, { added: 2, skipped: 0 });
@@ -236,26 +334,27 @@ test('лист: копия каталога независима от запис
     assert.equal(mechanic.id === 'bleach-mechanic:chad_mighty_physique', false, 'копия получает новый ID');
     assert.equal(mechanic.catalogPresetId, 'bleach-mechanic:chad_mighty_physique');
     assert.equal(mechanic.name, 'Могучее телосложение');
-    assert.equal(mechanic.tier, 1);
+    assert.equal(mechanic.tier, 0);
 
-    const ordinary = data.abilities.find((entry) => entry.catalogPresetId === 'bcat-personal_chad-1');
+    const originalPreset = findEntry(store, gm, CHAD_SEED_ID);
+    const ordinary = data.abilities.find((entry) => entry.catalogPresetId === CHAD_SEED_ID);
     assert.ok(ordinary);
-    assert.notEqual(ordinary.id, 'bcat-personal_chad-1');
+    assert.notEqual(ordinary.id, CHAD_SEED_ID);
     assert.equal(ordinary.mechanicId, null);
-    assert.equal(ordinary.tier, 1);
-    assert.equal(ordinary.name, 'Тестовая запись «Чад» 1');
-    assert.equal(ordinary.description, SEED_DESCRIPTION);
+    assert.equal(ordinary.tier, 0);
+    assert.equal(ordinary.name, originalPreset.name);
+    assert.equal(ordinary.description, originalPreset.description);
 
     // Catalog edits never reach an existing copy.
     executeBleachCatalogCommand(store, gm, {
       type: 'catalog:entry:update',
-      id: 'bcat-personal_chad-1',
+      id: CHAD_SEED_ID,
       changes: { name: 'Изменено в каталоге', description: 'Новое описание' },
     });
     const afterCatalogEdit = dataOf(store, sheetId)
-      .abilities.find((entry) => entry.catalogPresetId === 'bcat-personal_chad-1');
-    assert.equal(afterCatalogEdit?.name, 'Тестовая запись «Чад» 1');
-    assert.equal(afterCatalogEdit?.description, SEED_DESCRIPTION);
+      .abilities.find((entry) => entry.catalogPresetId === CHAD_SEED_ID);
+    assert.equal(afterCatalogEdit?.name, originalPreset.name);
+    assert.equal(afterCatalogEdit?.description, originalPreset.description);
 
     // Sheet edits never reach the catalog either.
     await executeSheetCommand(store, player, {
@@ -264,11 +363,11 @@ test('лист: копия каталога независима от запис
       id: ordinary.id,
       changes: { name: 'Переименовано в листе' },
     });
-    assert.equal(findEntry(store, gm, 'bcat-personal_chad-1').name, 'Изменено в каталоге');
+    assert.equal(findEntry(store, gm, CHAD_SEED_ID).name, 'Изменено в каталоге');
 
     // Deleting the preset keeps the independent copy and its binding id.
-    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: 'bcat-personal_chad-1' });
-    const surviving = dataOf(store, sheetId).abilities.find((entry) => entry.catalogPresetId === 'bcat-personal_chad-1');
+    executeBleachCatalogCommand(store, gm, { type: 'catalog:entry:delete', id: CHAD_SEED_ID });
+    const surviving = dataOf(store, sheetId).abilities.find((entry) => entry.catalogPresetId === CHAD_SEED_ID);
     assert.ok(surviving);
     assert.equal(surviving.name, 'Переименовано в листе');
 
@@ -302,7 +401,7 @@ test('лист: права на добавление проверяются на
       executeSheetCommand(store, player, {
         type: 'sheet:bleach:catalog:add',
         sheetId: gmSheet,
-        entries: [{ presetId: 'bcat-techniques-1' }],
+        entries: [{ presetId: 'bleach-seed-techniques-1' }],
       }),
       /назначенный вам лист/,
     );

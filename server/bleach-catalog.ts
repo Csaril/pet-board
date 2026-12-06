@@ -18,6 +18,7 @@ import {
   bleachWtmMechanicDefinition,
   bleachWtmMechanicIdFromCatalogEntryId,
 } from '../src/modules/system/bleach-wtm/mechanics.js';
+import { BLEACH_WTM_CATALOG_SEED_ENTRIES } from '../src/modules/system/bleach-wtm/catalog-seed.js';
 import { BLEACH_WTM_LIMITS } from '../src/modules/system/bleach-wtm/schema-1.2.0.js';
 import { BLEACH_WTM_LATEST_VERSION, BLEACH_WTM_SYSTEM_ID } from '../src/modules/system/bleach-wtm/module.js';
 import { BoardCommandError } from './errors.js';
@@ -26,9 +27,9 @@ import type { Identity, RoomStore } from './store.js';
 const SYSTEM_ID = BLEACH_WTM_SYSTEM_ID;
 const SYSTEM_VERSION = BLEACH_WTM_LATEST_VERSION;
 const SYSTEM_MISMATCH = 'SYSTEM_MISMATCH';
-const SEED_VERSION = '1';
+const SEED_VERSION = '2';
 const MAX_CATALOG_ENTRIES = 200;
-const SEED_DESCRIPTION = 'Тестовая запись каталога. Не влияет на игровые правила';
+const LEGACY_SEED_DESCRIPTION = 'Тестовая запись каталога. Не влияет на игровые правила';
 
 type Db = Database.Database;
 
@@ -100,7 +101,7 @@ function tierForSection(value: unknown, sectionId: BleachCatalogSectionId): Blea
     if (value !== null && value !== undefined) throw new BoardCommandError('Tier задаётся только для личных способностей.');
     return null;
   }
-  if (!isBleachCatalogTier(value)) throw new BoardCommandError('Укажите Tier личной способности от 1 до 5.');
+  if (!isBleachCatalogTier(value)) throw new BoardCommandError('Укажите Tier личной способности от 0 до 5.');
   return value;
 }
 
@@ -128,7 +129,7 @@ export function ensureBleachCatalogSchema(db: Db): void {
     CREATE TABLE IF NOT EXISTS bleach_catalog_entries (
       id TEXT PRIMARY KEY,
       section TEXT NOT NULL CHECK (section IN (${SECTION_SQL})),
-      tier INTEGER CHECK (tier IN (1, 2, 3, 4, 5)),
+      tier INTEGER CHECK (tier BETWEEN 0 AND 5),
       image_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT,
       name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
@@ -150,6 +151,42 @@ export function ensureBleachCatalogSchema(db: Db): void {
   if (!entryColumns.some((column) => column.name === 'category_id')) {
     db.exec('ALTER TABLE bleach_catalog_entries ADD COLUMN category_id TEXT REFERENCES bleach_catalog_categories(id) ON DELETE SET NULL');
   }
+  migrateBleachCatalogTierZero(db);
+}
+
+function migrateBleachCatalogTierZero(db: Db): void {
+  const table = db.prepare(`SELECT sql FROM sqlite_master
+    WHERE type = 'table' AND name = 'bleach_catalog_entries'`).get() as { sql: string } | undefined;
+  if (!table) return;
+  const normalizedSql = table.sql.toLowerCase().replace(/\s+/g, '');
+  if (!normalizedSql.includes('tierin(1,2,3,4,5)')) return;
+
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE bleach_catalog_entries_tier0 (
+        id TEXT PRIMARY KEY,
+        section TEXT NOT NULL CHECK (section IN (${SECTION_SQL})),
+        tier INTEGER CHECK (tier BETWEEN 0 AND 5),
+        image_asset_id TEXT REFERENCES assets(id) ON DELETE RESTRICT,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        order_index INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        category_id TEXT REFERENCES bleach_catalog_categories(id) ON DELETE SET NULL
+      );
+      INSERT INTO bleach_catalog_entries_tier0
+        (id, section, category_id, tier, image_asset_id, name, description, order_index, created_at, updated_at)
+      SELECT id, section, category_id, tier, image_asset_id, name, description, order_index, created_at, updated_at
+      FROM bleach_catalog_entries;
+      DROP TABLE bleach_catalog_entries;
+      ALTER TABLE bleach_catalog_entries_tier0 RENAME TO bleach_catalog_entries;
+      CREATE INDEX bleach_catalog_entries_section
+        ON bleach_catalog_entries(section, order_index, created_at, id);
+      CREATE INDEX bleach_catalog_entries_asset
+        ON bleach_catalog_entries(image_asset_id);
+    `);
+  })();
 }
 
 function ensureBleachCatalogCategories(db: Db): void {
@@ -197,27 +234,42 @@ function ensureBleachCatalogCategories(db: Db): void {
   }
 }
 
-/**
- * Seeds exactly two ordinary placeholders for each of the thirteen terminal
- * lists (26 rows total). The stored seed version ensures that a deleted entry
- * never returns after a restart.
- */
+/** Seeds source abilities once per room and removes the previous demo entries. */
 export function ensureBleachCatalogSeeded(db: Db): void {
   ensureBleachCatalogCategories(db);
   const seeded = db.prepare('SELECT value FROM bleach_catalog_meta WHERE key = ?').get('seed_version') as { value: string } | undefined;
-  if (seeded) return;
+  if (seeded?.value === SEED_VERSION) return;
   db.transaction(() => {
+    db.prepare(`DELETE FROM bleach_catalog_entries
+      WHERE id LIKE 'bcat-%' OR description = ?`).run(LEGACY_SEED_DESCRIPTION);
+    const counts = new Map<BleachCatalogSectionId, number>();
+    for (const entry of BLEACH_WTM_CATALOG_SEED_ENTRIES) {
+      counts.set(entry.section, (counts.get(entry.section) ?? 0) + 1);
+    }
+    for (const [section, count] of counts) {
+      db.prepare(`UPDATE bleach_catalog_entries SET order_index = order_index + ?
+        WHERE section = ?`).run(count, section);
+    }
     const insert = db.prepare(`INSERT OR IGNORE INTO bleach_catalog_entries
       (id, section, category_id, tier, image_asset_id, name, description, order_index)
       VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`);
-    for (const section of BLEACH_CATALOG_SECTION_DEFINITIONS) {
-      for (let index = 0; index < 2; index += 1) {
-        const id = `bcat-${section.id}-${index + 1}`;
-        const tier = section.personal ? (index === 0 ? 1 : 5) : null;
-        const name = `Тестовая запись «${section.label}» ${index + 1}`;
-        const category = db.prepare('SELECT id FROM bleach_catalog_categories WHERE section_id = ?').get(section.id) as { id: string } | undefined;
-        insert.run(id, section.id, category?.id ?? null, tier, name, SEED_DESCRIPTION, index);
-      }
+    const orders = new Map<BleachCatalogSectionId, number>();
+    const categories = new Map(
+      (db.prepare('SELECT id, section_id FROM bleach_catalog_categories WHERE section_id IS NOT NULL').all() as Array<{ id: string; section_id: string }>)
+        .map((category) => [category.section_id as BleachCatalogSectionId, category.id]),
+    );
+    for (const entry of BLEACH_WTM_CATALOG_SEED_ENTRIES) {
+      const order = orders.get(entry.section) ?? 0;
+      insert.run(
+        `bleach-seed-${entry.section}-${order + 1}`,
+        entry.section,
+        categories.get(entry.section) ?? null,
+        entry.tier,
+        entry.name,
+        entry.description,
+        order,
+      );
+      orders.set(entry.section, order + 1);
     }
     db.prepare('INSERT OR REPLACE INTO bleach_catalog_meta (key, value) VALUES (?, ?)').run('seed_version', SEED_VERSION);
   })();

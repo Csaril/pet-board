@@ -272,7 +272,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     const titleBlock = el('div', 'bleach-catalog-entry-title');
     const titleRow = el('div', 'bleach-catalog-entry-title-row');
     titleRow.append(el('strong', 'bleach-catalog-entry-name', entry.name));
-    if (entry.tier) titleRow.append(el('span', 'bleach-catalog-tier', BLEACH_CATALOG_TIER_LABELS[entry.tier]));
+    if (entry.tier !== null) titleRow.append(el('span', 'bleach-catalog-tier', BLEACH_CATALOG_TIER_LABELS[entry.tier]));
     if (entry.mechanicId) titleRow.append(el('span', 'bleach-catalog-mechanic-badge', 'Игромех'));
     titleBlock.append(titleRow);
     head.append(titleBlock);
@@ -370,7 +370,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       'tier',
       [
         { value: '', label: 'Без Tier' },
-        ...([1, 2, 3, 4, 5] as const).map((tier) => ({ value: String(tier), label: BLEACH_CATALOG_TIER_LABELS[tier] })),
+        ...([0, 1, 2, 3, 4, 5] as const).map((tier) => ({ value: String(tier), label: BLEACH_CATALOG_TIER_LABELS[tier] })),
       ],
       current.tier === null ? '' : String(current.tier),
     );
@@ -429,7 +429,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
         render();
         return;
       }
-      if (sectionDef?.personal && !tier) {
+      if (sectionDef?.personal && tier === null) {
         notice = 'Выберите Tier личной способности.';
         render();
         return;
@@ -668,7 +668,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
         if (!list.length) {
           view.append(el('p', 'panel-note', 'В этом разделе пока нет записей.'));
         } else if (selected?.sectionId && bleachCatalogSectionsFor(scope, activeTab).find((section) => section.id === selected.sectionId)?.personal) {
-          for (const tier of [1, 2, 3, 4, 5, null] as const) {
+          for (const tier of [0, 1, 2, 3, 4, 5, null] as const) {
             const tierEntries = list.filter((entry) => entry.tier === tier);
             if (!tierEntries.length) continue;
             const group = el('div', 'bleach-catalog-tier-group');

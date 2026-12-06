@@ -11,7 +11,7 @@ export type BleachCatalogScope = (typeof BLEACH_CATALOG_SCOPES)[number];
 export const BLEACH_CATALOG_TABS = ['personal', 'general', 'races', 'npc_general'] as const;
 export type BleachCatalogTab = (typeof BLEACH_CATALOG_TABS)[number];
 
-export const BLEACH_CATALOG_TIERS = [1, 2, 3, 4, 5] as const;
+export const BLEACH_CATALOG_TIERS = [0, 1, 2, 3, 4, 5] as const;
 export type BleachCatalogTier = (typeof BLEACH_CATALOG_TIERS)[number];
 
 export type BleachCatalogSectionId =
@@ -70,6 +70,7 @@ export const BLEACH_CATALOG_SCOPE_LABELS: Record<BleachCatalogScope, string> = {
 };
 
 export const BLEACH_CATALOG_TIER_LABELS: Record<BleachCatalogTier, string> = {
+  0: 'Тир 0',
   1: 'Тир 1',
   2: 'Тир 2',
   3: 'Тир 3',

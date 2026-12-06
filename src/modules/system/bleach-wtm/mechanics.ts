@@ -43,7 +43,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Садо всегда был невероятно развит физически, так что он имеет +5 к здоровью.',
     scope: 'player',
     section: 'personal_chad',
-    tier: 1,
+    tier: 0,
     orderIndex: 100,
   },
   {
@@ -52,7 +52,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Реванш, постепенно заполняемый источник энергии для способностей Чада, используемый вместе с Реяцу. Максимальное количество зарядов Revancha всегда равно вашему максимальному значению Реяцу. В начале боя у вас всегда 0 Revancha.',
     scope: 'player',
     section: 'personal_chad',
-    tier: 1,
+    tier: 0,
     orderIndex: 101,
   },
   {
@@ -61,7 +61,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Правая рука Чада покрывается похожей на жидкость Реяцу, которая затем затвердевает, создавая защитную оболочку и средство для атаки. Правая рука позволяет Чаду блокировать урон, поглощая как кинетическую энергию, так и Реяцу идущую следом, а затем выпускать её. Правая рука Чада считается оружием с уроном 1, однако для блока её урон считается на 1 выше. Когда Чад блокирует, весь заблокированный им урон превращается в заряды Revancha.',
     scope: 'player',
     section: 'personal_chad',
-    tier: 1,
+    tier: 0,
     orderIndex: 102,
   },
   {
@@ -79,7 +79,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Занпакто Ичиго пока и не имеет имени, но уже представляет собой грозное оружие, длиной с целого Ичиго. Базовый урон Занпакто Ичиго — 2.',
     scope: 'player',
     section: 'personal_ichigo',
-    tier: 1,
+    tier: 0,
     orderIndex: 103,
   },
   {
@@ -88,7 +88,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Ичиго получает ручной счётчик комбо от 0 до 4. В начале боя счётчик сбрасывается до 0.',
     scope: 'player',
     section: 'personal_ichigo',
-    tier: 1,
+    tier: 0,
     orderIndex: 104,
   },
   {
@@ -106,7 +106,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Сила, пробудившаяся в Орихимэ, желание быть сильной и помогать своим друзьям обрели образ дракона. Используя передачу пламени, на теле Орихимэ появляются чешуйки дракона.',
     scope: 'player',
     section: 'personal_inoue',
-    tier: 1,
+    tier: 0,
     orderIndex: 106,
   },
   {
@@ -133,7 +133,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Священный лук квинси. Heilig Pfeil позволяет временно увеличить урон атаки ценой Реяцу.',
     scope: 'player',
     section: 'personal_ishida',
-    tier: 1,
+    tier: 0,
     orderIndex: 109,
   },
   {
@@ -142,7 +142,7 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     description: 'Ручной счётчик заполнения тонких трубок из Рейши. Значение изменяется только вручную и сохраняется между боями.',
     scope: 'player',
     section: 'personal_ishida',
-    tier: 1,
+    tier: 0,
     orderIndex: 110,
   },
 ] as const;

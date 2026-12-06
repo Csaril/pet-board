@@ -2007,7 +2007,7 @@ export function createClientModule(): SystemClientModule {
       const title = el('strong', 'bleach-wtm-ability-name', ability.name);
       titleWrap.append(title);
       const badges = el('div', 'bleach-wtm-ability-badges');
-      if (ability.tier) {
+      if (ability.tier !== null) {
         badges.append(el('span', 'bleach-wtm-ability-tier', `Tier ${ability.tier}`));
       }
       if (ability.mechanicId) {
