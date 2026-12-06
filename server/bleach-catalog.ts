@@ -189,59 +189,97 @@ function migrateBleachCatalogTierZero(db: Db): void {
   })();
 }
 
+interface StandardCategory {
+  id: string;
+  scope: BleachCatalogScope;
+  parentId: string | null;
+  sectionId: BleachCatalogSectionId | null;
+  name: string;
+  orderIndex: number;
+}
+
+/**
+ * Built-in categories belong to the seed version. They are inserted only for a
+ * first-time room or during a seed migration; a healthy room must not be
+ * written to merely because its catalog was read.
+ *
+ * Order matters: parents precede children (foreign keys are enabled). The last
+ * entry intentionally repeats the NPC branch id; `INSERT OR IGNORE` keeps the
+ * branch, exactly as the original bootstrap did.
+ */
+const STANDARD_CATEGORIES: readonly StandardCategory[] = [
+  { id: 'bleach-cat-player', scope: 'player', parentId: null, sectionId: null, name: 'Игроки', orderIndex: 0 },
+  { id: 'bleach-cat-npc', scope: 'npc', parentId: null, sectionId: null, name: 'NPC', orderIndex: 1 },
+  { id: 'bleach-cat-personal', scope: 'player', parentId: 'bleach-cat-player', sectionId: null, name: 'Личные способности', orderIndex: 0 },
+  { id: 'bleach-cat-general', scope: 'player', parentId: 'bleach-cat-player', sectionId: null, name: 'Общие способности', orderIndex: 1 },
+  { id: 'bleach-cat-races', scope: 'npc', parentId: 'bleach-cat-npc', sectionId: null, name: 'Расы', orderIndex: 0 },
+  { id: 'bleach-cat-npc-general', scope: 'npc', parentId: 'bleach-cat-npc', sectionId: null, name: 'Обобщённые', orderIndex: 1 },
+  { id: 'bleach-cat-kido', scope: 'player', parentId: 'bleach-cat-general', sectionId: null, name: 'Кидо', orderIndex: 1 },
+  { id: 'bleach-cat-personal-ichigo', scope: 'player', parentId: 'bleach-cat-personal', sectionId: 'personal_ichigo', name: 'Ичиго', orderIndex: 0 },
+  { id: 'bleach-cat-personal-rukia', scope: 'player', parentId: 'bleach-cat-personal', sectionId: 'personal_rukia', name: 'Рукия', orderIndex: 1 },
+  { id: 'bleach-cat-personal-inoue', scope: 'player', parentId: 'bleach-cat-personal', sectionId: 'personal_inoue', name: 'Иноуэ', orderIndex: 2 },
+  { id: 'bleach-cat-personal-chad', scope: 'player', parentId: 'bleach-cat-personal', sectionId: 'personal_chad', name: 'Чад', orderIndex: 3 },
+  { id: 'bleach-cat-personal-ishida', scope: 'player', parentId: 'bleach-cat-personal', sectionId: 'personal_ishida', name: 'Исида', orderIndex: 4 },
+  { id: 'bleach-cat-techniques', scope: 'player', parentId: 'bleach-cat-general', sectionId: 'techniques', name: 'Приёмы', orderIndex: 0 },
+  { id: 'bleach-cat-kido-hado', scope: 'player', parentId: 'bleach-cat-kido', sectionId: 'kido_hado', name: 'Хадо', orderIndex: 0 },
+  { id: 'bleach-cat-kido-bakudo', scope: 'player', parentId: 'bleach-cat-kido', sectionId: 'kido_bakudo', name: 'Бакудо', orderIndex: 1 },
+  { id: 'bleach-cat-kido-kaido', scope: 'player', parentId: 'bleach-cat-kido', sectionId: 'kido_kaido', name: 'Кайдо', orderIndex: 2 },
+  { id: 'bleach-cat-npc-hollow', scope: 'npc', parentId: 'bleach-cat-races', sectionId: 'npc_hollow', name: 'Пустые', orderIndex: 0 },
+  { id: 'bleach-cat-npc-shinigami', scope: 'npc', parentId: 'bleach-cat-races', sectionId: 'npc_shinigami', name: 'Шинигами', orderIndex: 1 },
+  { id: 'bleach-cat-npc-quincy', scope: 'npc', parentId: 'bleach-cat-races', sectionId: 'npc_quincy', name: 'Квинси', orderIndex: 2 },
+  { id: 'bleach-cat-npc-general', scope: 'npc', parentId: 'bleach-cat-npc-general', sectionId: 'npc_general', name: 'Обобщённые', orderIndex: 0 },
+];
+
+const STANDARD_CATEGORY_IDS: readonly string[] = [...new Set(STANDARD_CATEGORIES.map((category) => category.id))];
+
 function ensureBleachCatalogCategories(db: Db): void {
   const insert = db.prepare(`INSERT OR IGNORE INTO bleach_catalog_categories
     (id, scope, parent_id, section_id, name, order_index) VALUES (?, ?, ?, ?, ?, ?)`);
-  const roots: Array<[string, BleachCatalogScope, string, number]> = [
-    ['bleach-cat-player', 'player', 'Игроки', 0],
-    ['bleach-cat-npc', 'npc', 'NPC', 1],
-  ];
-  for (const [id, scope, name, order] of roots) insert.run(id, scope, null, null, name, order);
-
-  const branches: Array<[string, BleachCatalogScope, string, string, string | null, number]> = [
-    ['bleach-cat-personal', 'player', 'bleach-cat-player', 'Личные способности', null, 0],
-    ['bleach-cat-general', 'player', 'bleach-cat-player', 'Общие способности', null, 1],
-    ['bleach-cat-races', 'npc', 'bleach-cat-npc', 'Расы', null, 0],
-    ['bleach-cat-npc-general', 'npc', 'bleach-cat-npc', 'Обобщённые', null, 1],
-  ];
-  for (const [id, scope, parentId, name, sectionId, order] of branches) insert.run(id, scope, parentId, sectionId, name, order);
-
-  const leaves: Array<[string, BleachCatalogSectionId, string, string, number]> = [
-    ['bleach-cat-personal-ichigo', 'personal_ichigo', 'bleach-cat-personal', 'Ичиго', 0],
-    ['bleach-cat-personal-rukia', 'personal_rukia', 'bleach-cat-personal', 'Рукия', 1],
-    ['bleach-cat-personal-inoue', 'personal_inoue', 'bleach-cat-personal', 'Иноуэ', 2],
-    ['bleach-cat-personal-chad', 'personal_chad', 'bleach-cat-personal', 'Чад', 3],
-    ['bleach-cat-personal-ishida', 'personal_ishida', 'bleach-cat-personal', 'Исида', 4],
-    ['bleach-cat-techniques', 'techniques', 'bleach-cat-general', 'Приёмы', 0],
-    ['bleach-cat-kido-hado', 'kido_hado', 'bleach-cat-kido', 'Хадо', 0],
-    ['bleach-cat-kido-bakudo', 'kido_bakudo', 'bleach-cat-kido', 'Бакудо', 1],
-    ['bleach-cat-kido-kaido', 'kido_kaido', 'bleach-cat-kido', 'Кайдо', 2],
-    ['bleach-cat-npc-hollow', 'npc_hollow', 'bleach-cat-races', 'Пустые', 0],
-    ['bleach-cat-npc-shinigami', 'npc_shinigami', 'bleach-cat-races', 'Шинигами', 1],
-    ['bleach-cat-npc-quincy', 'npc_quincy', 'bleach-cat-races', 'Квинси', 2],
-    ['bleach-cat-npc-general', 'npc_general', 'bleach-cat-npc-general', 'Обобщённые', 0],
-  ];
-
-  insert.run('bleach-cat-kido', 'player', 'bleach-cat-general', null, 'Кидо', 1);
-  for (const [id, sectionId, parentId, name, order] of leaves) {
-    const section = bleachCatalogSection(sectionId)!;
-    insert.run(id, section.scope, parentId, sectionId, name, order);
+  for (const category of STANDARD_CATEGORIES) {
+    insert.run(category.id, category.scope, category.parentId, category.sectionId, category.name, category.orderIndex);
   }
 
-  const updateCategory = db.prepare('UPDATE bleach_catalog_entries SET category_id = ? WHERE section = ?');
-  for (const category of db.prepare('SELECT id, section_id FROM bleach_catalog_categories WHERE section_id IS NOT NULL').all() as Array<{ id: string; section_id: string }>) {
-    updateCategory.run(category.id, category.section_id);
-  }
+  // Bind only entries that have never received a category. A non-null value is
+  // either the canonical seed binding or a deliberate GM choice, and must not
+  // be reset by a later startup or a repeated read.
+  const updateCategory = db.prepare(`UPDATE bleach_catalog_entries
+    SET category_id = ? WHERE section = ? AND category_id IS NULL`);
+  const categories = db.prepare('SELECT id, section_id FROM bleach_catalog_categories WHERE section_id IS NOT NULL')
+    .all() as Array<{ id: string; section_id: string }>;
+  for (const category of categories) updateCategory.run(category.id, category.section_id);
 }
 
-/** Seeds source abilities once per room and removes the previous demo entries. */
+/** Cheap read-only check used to keep a deleted built-in category repairable. */
+function hasAllStandardCategories(db: Db): boolean {
+  const present = new Set(
+    (db.prepare('SELECT id FROM bleach_catalog_categories').all() as Array<{ id: string }>).map((row) => row.id),
+  );
+  return STANDARD_CATEGORY_IDS.every((id) => present.has(id));
+}
+
+/**
+ * Seeds source abilities once per room and removes the previous demo entries.
+ *
+ * The stored `seed_version` is the single marker of a completed initialization.
+ * It is written in the same transaction that creates the standard categories
+ * and the seed rows, so a room already at the current version needs no writes
+ * at all: a catalog read is answered from the existing rows.
+ */
 export function ensureBleachCatalogSeeded(db: Db): void {
-  ensureBleachCatalogCategories(db);
   const seeded = db.prepare('SELECT value FROM bleach_catalog_meta WHERE key = ?').get('seed_version') as { value: string } | undefined;
-  if (seeded?.value === SEED_VERSION) return;
+  if (seeded?.value === SEED_VERSION) {
+    // A GM may delete a built-in category through the UI. Repair that rare case
+    // with a read-only check; a healthy room performs no INSERT/UPDATE here.
+    if (!hasAllStandardCategories(db)) {
+      db.transaction(() => ensureBleachCatalogCategories(db))();
+    }
+    return;
+  }
+
   db.transaction(() => {
     db.prepare(`DELETE FROM bleach_catalog_entries
       WHERE id LIKE 'bcat-%' OR description = ?`).run(LEGACY_SEED_DESCRIPTION);
+    ensureBleachCatalogCategories(db);
     const counts = new Map<BleachCatalogSectionId, number>();
     for (const entry of BLEACH_WTM_CATALOG_SEED_ENTRIES) {
       counts.set(entry.section, (counts.get(entry.section) ?? 0) + 1);

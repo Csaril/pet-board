@@ -112,6 +112,16 @@ function seededEntries(store: RoomStore): BleachCatalogEntry[] {
   return catalogFor(store, gm).entries.filter((entry) => entry.mechanicId === null);
 }
 
+/** Rows inserted/updated/deleted on this connection; reads must not move it. */
+function totalWrites(store: RoomStore): number {
+  return (store.db.prepare('SELECT total_changes() AS changes').get() as { changes: number }).changes;
+}
+
+function categoryIds(store: RoomStore): string[] {
+  return (store.db.prepare('SELECT id FROM bleach_catalog_categories ORDER BY id ASC').all() as Array<{ id: string }>)
+    .map((row) => row.id);
+}
+
 /* ---------- Catalog ---------- */
 
 test('каталог: реальные способности загружены из файлов по разделам и тирам', () =>
@@ -310,6 +320,143 @@ test('каталог: игрок читает изображения тольк�
     assert.equal(store.canReadAsset('player-catalog-art', player), true);
     assert.equal(store.canReadAsset('npc-catalog-art', player), false);
     assert.equal(store.canReadAsset('npc-catalog-art', gm), true);
+  }));
+
+/* ---------- Catalog initialization ---------- */
+
+test('каталог: первичная инициализация создаёт стандартные категории без дублей', () =>
+  withStore('init-categories', async (store) => {
+    catalogFor(store, gm);
+    const ids = categoryIds(store);
+    for (const id of [
+      'bleach-cat-player',
+      'bleach-cat-npc',
+      'bleach-cat-personal',
+      'bleach-cat-general',
+      'bleach-cat-kido',
+      'bleach-cat-personal-ichigo',
+      'bleach-cat-kido-hado',
+      'bleach-cat-npc-hollow',
+    ]) {
+      assert.ok(ids.includes(id), `категория ${id} должна существовать`);
+    }
+    assert.equal(new Set(ids).size, ids.length, 'стандартные категории не должны дублироваться');
+
+    const entryCount = (store.db.prepare('SELECT COUNT(*) AS count FROM bleach_catalog_entries').get() as { count: number }).count;
+    const categoryCount = ids.length;
+    ensureBleachCatalogSeeded(store.db);
+    ensureBleachCatalogSeeded(store.db);
+    assert.equal(categoryIds(store).length, categoryCount, 'повторная инициализация не добавляет категории');
+    assert.equal(
+      (store.db.prepare('SELECT COUNT(*) AS count FROM bleach_catalog_entries').get() as { count: number }).count,
+      entryCount,
+      'повторная инициализация не дублирует записи',
+    );
+  }));
+
+test('каталог: повторное чтение не пишет в БД и не меняет данные', () =>
+  withStore('read-only', async (store) => {
+    // The first read performs the one-time seed.
+    const gmCatalog = catalogFor(store, gm);
+    const playerCatalog = catalogFor(store, player);
+    const writesAfterSeed = totalWrites(store);
+    const categoriesAfterSeed = categoryIds(store);
+
+    for (let index = 0; index < 5; index += 1) {
+      assert.deepEqual(catalogFor(store, gm), gmCatalog);
+      assert.deepEqual(catalogFor(store, player), playerCatalog);
+    }
+    ensureBleachCatalogSeeded(store.db);
+
+    assert.equal(totalWrites(store), writesAfterSeed, 'повторное чтение каталога не должно изменять БД');
+    assert.deepEqual(categoryIds(store), categoriesAfterSeed);
+    assert.ok(playerCatalog.entries.length > 0);
+    assert.ok(playerCatalog.entries.every((entry) => entry.scope === 'player'), 'NPC-записи не должны попадать игроку');
+  }));
+
+test('каталог: пользовательская категория сохраняется при чтении и перезапуске', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tabletop-bleach-v4-user-category-'));
+  let store: RoomStore | undefined;
+  try {
+    store = new RoomStore(dir, 'Bleach-WTM');
+    store.initializeSystem('bleach-wtm', '1.3.0');
+    catalogFor(store, gm);
+
+    const category = executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:category:create',
+      scope: 'player',
+      parentId: 'bleach-cat-techniques',
+      name: 'Мои приёмы',
+    }) as { id: string };
+    const targetId = 'bleach-seed-techniques-1';
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:update',
+      id: targetId,
+      changes: { categoryId: category.id },
+    });
+    assert.equal(findEntry(store, gm, targetId).categoryId, category.id);
+
+    for (let index = 0; index < 3; index += 1) catalogFor(store, gm);
+    ensureBleachCatalogSeeded(store.db);
+    assert.equal(findEntry(store, gm, targetId).categoryId, category.id, 'чтение не должно сбрасывать категорию');
+
+    store.close();
+    store = undefined;
+
+    store = new RoomStore(dir, 'Bleach-WTM');
+    assert.equal(findEntry(store, gm, targetId).categoryId, category.id, 'перезапуск не должен сбрасывать категорию');
+    assert.ok(catalogFor(store, gm).categories.some((entry) => entry.id === category.id && entry.name === 'Мои приёмы'));
+  } finally {
+    store?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('каталог: миграция старого seed сохраняет пользовательские категории и записи', () =>
+  withStore('seed-legacy-user-category', async (store) => {
+    catalogFor(store, gm);
+    const db = store.db;
+    const category = executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:category:create',
+      scope: 'player',
+      parentId: 'bleach-cat-techniques',
+      name: 'Старая пользовательская',
+    }) as { id: string };
+    const created = executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:entry:create',
+      section: 'techniques',
+      tier: null,
+      item: { name: 'Пользовательский приём', description: 'Не удалять', imageAssetId: null, categoryId: category.id },
+    }) as { id: string };
+
+    // Simulate a room left by a previous seed version: no current seed rows.
+    db.prepare('DELETE FROM bleach_catalog_entries WHERE id LIKE ?').run('bleach-seed-%');
+    db.prepare(`INSERT INTO bleach_catalog_entries
+      (id, section, category_id, tier, image_asset_id, name, description, order_index)
+      VALUES ('legacy-null-category', 'techniques', NULL, NULL, NULL, 'Старая запись без категории', '', 1)`).run();
+    db.prepare(`UPDATE bleach_catalog_meta SET value = '1' WHERE key = 'seed_version'`).run();
+
+    ensureBleachCatalogSeeded(db);
+
+    const preserved = db.prepare('SELECT category_id, name FROM bleach_catalog_entries WHERE id = ?')
+      .get(created.id) as { category_id: string; name: string } | undefined;
+    assert.ok(preserved, 'пользовательская запись должна сохраниться');
+    assert.equal(preserved.category_id, category.id, 'пользовательская категория не должна сбрасываться');
+    assert.equal(preserved.name, 'Пользовательский приём');
+    const bound = db.prepare('SELECT category_id FROM bleach_catalog_entries WHERE id = ?')
+      .get('legacy-null-category') as { category_id: string } | undefined;
+    assert.equal(bound?.category_id, 'bleach-cat-techniques', 'старая запись без категории получает стандартную привязку');
+    assert.ok(catalogFor(store, gm).categories.some((entry) => entry.id === category.id));
+    assert.equal(
+      (db.prepare('SELECT value FROM bleach_catalog_meta WHERE key = ?').get('seed_version') as { value: string }).value,
+      '2',
+      'после миграции версия seed должна обновиться',
+    );
+
+    const writesAfterMigration = totalWrites(store);
+    for (let index = 0; index < 3; index += 1) catalogFor(store, gm);
+    ensureBleachCatalogSeeded(db);
+    assert.equal(totalWrites(store), writesAfterMigration, 'после миграции чтение не должно писать');
   }));
 
 /* ---------- Sheet copies ---------- */
