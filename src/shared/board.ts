@@ -59,8 +59,17 @@ export interface NechronicaToken {
   name: string;
   assetId: string;
   sheetId: string;
+  folderId: string | null;
+  visibleToPlayers: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TokenFolder {
+  id: string;
+  name: string;
+  orderIndex: number;
+  createdAt: string;
 }
 
 /**
@@ -83,6 +92,8 @@ export interface BoardToken {
   assetId: string | null;
   ownerId: string | null;
   statuses: BleachTokenStatus[];
+  /** Null for player-owned sheet placements. */
+  visibleToPlayers: boolean | null;
 }
 
 export type CharacterSheetKind = 'character' | 'token';
@@ -308,8 +319,10 @@ export interface BoardSnapshot {
   shapes: BoardShape[];
   /** The GM receives the battle scene even while it is not active, for local preview. */
   battle?: BoardSceneSnapshot;
-  /** GM-only token library. Never sent to players. */
+  /** Token library filtered by server-side visibility for each viewer. */
   tokens?: NechronicaToken[];
+  /** Folders filtered to the token entries visible to each viewer. */
+  tokenFolders?: TokenFolder[];
   personalNotes?: PersonalNoteListItem[];
   assets?: BoardAsset[];
   availableAssets?: BoardAsset[];

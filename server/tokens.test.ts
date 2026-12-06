@@ -95,11 +95,138 @@ test('GM token creation builds an entity and a dedicated hidden token sheet', ()
   assert.equal(store.snapshot(gm).tokens?.length, 1);
   assert.equal(store.snapshot(gm).sheets.some((entry) => entry.id === sheetId), true);
   const playerSnapshot = store.snapshot(player);
-  assert.equal(playerSnapshot.tokens, undefined);
+  assert.equal(playerSnapshot.tokens?.length, 0);
   assert.equal(playerSnapshot.sheets.some((entry) => entry.id === sheetId), false);
   assert.equal(store.getSheetFor(sheetId, player), undefined);
   assert.equal(store.canEditSheet(sheetId, player), false);
 }));
+
+test('token folders and NPC visibility are GM-controlled and reflected in player access', () => withStore('library-access', async (store) => {
+  createAsset(store, 'art');
+  const { tokenId, sheetId } = await createToken(store, gm, 'Hidden Hollow');
+  const folder = (await executeTokenCommand(store, gm, {
+    type: 'token:folder:create', name: 'Enemies',
+  }) as { folder: { id: string; name: string } }).folder;
+
+  await executeTokenCommand(store, gm, { type: 'token:folder:assign', tokenId, folderId: folder.id });
+  assert.equal(store.getTokensFor(player).length, 0);
+  assert.equal(store.getTokenFoldersFor(player).length, 0);
+  assert.equal(store.getSheetFor(sheetId, player), undefined);
+  assert.equal(store.snapshot(player).sheets.some((sheet) => sheet.id === sheetId), false);
+  assert.equal(store.canReadAsset('art', player), false);
+
+  await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId, visibleToPlayers: true });
+  const playerSnapshot = store.snapshot(player);
+  assert.equal(playerSnapshot.tokens?.some((token) => token.id === tokenId), true);
+  assert.deepEqual(playerSnapshot.tokenFolders?.map((entry) => entry.id), [folder.id]);
+  assert.equal(playerSnapshot.sheets.some((sheet) => sheet.id === sheetId), true);
+  assert.equal(store.getSheetFor(sheetId, player)?.id, sheetId);
+  assert.deepEqual(store.getSheetOverviewFor(sheetId, player)?.abilities, []);
+  assert.equal(store.canReadAsset('art', player), true);
+
+  await assert.rejects(
+    () => executeTokenCommand(store, player, { type: 'token:visibility:set', tokenId, visibleToPlayers: false }),
+    /только ведущему/i,
+  );
+  await assert.rejects(
+    () => executeTokenCommand(store, player, { type: 'token:folder:create', name: 'Cheat' }),
+    /только ведущему/i,
+  );
+
+  await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId, visibleToPlayers: false });
+  assert.equal(store.snapshot(player).tokens?.length, 0);
+  assert.equal(store.snapshot(player).tokenFolders?.length, 0);
+  assert.equal(store.snapshot(player).sheets.some((sheet) => sheet.id === sheetId), false);
+  assert.equal(store.getSheetFor(sheetId, player), undefined);
+  assert.equal(store.canReadAsset('art', player), false);
+}));
+
+test('player token menu API only lists revealed sheets and returns a limited overview', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-token-overview-'));
+  const config = configFor(dataDir);
+  const store = new RoomStore(dataDir, config.roomName);
+  store.initializeSystem('nechronica', '1.3.0');
+  createAsset(store, 'art');
+  const { tokenId, sheetId } = await createToken(store, gm, 'Revealed Hollow');
+  await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId, visibleToPlayers: true });
+  const app = await buildServer({ config, store, logger: false });
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const host = new URL(address).host;
+    const login = await app.inject({
+      method: 'POST', url: '/api/session', headers: { origin: `http://${host}`, host },
+      payload: { name: 'Ari', role: 'player', roomCode: config.roomCode },
+    });
+    assert.equal(login.statusCode, 200);
+    const cookie = (login.headers['set-cookie'] as string).split(';')[0]!;
+    const headers = { cookie };
+
+    const sheets = await app.inject({ method: 'GET', url: '/api/sheets', headers });
+    assert.equal(sheets.statusCode, 200);
+    assert.equal((sheets.json().sheets as Array<{ id: string }>).some((sheet) => sheet.id === sheetId), false);
+
+    const overview = await app.inject({ method: 'GET', url: `/api/sheets/${sheetId}?view=overview`, headers });
+    assert.equal(overview.statusCode, 200);
+    assert.deepEqual(overview.json().sheet.systemData.abilities, []);
+
+    await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId, visibleToPlayers: false });
+    const revoked = await app.inject({ method: 'GET', url: `/api/sheets/${sheetId}?view=overview`, headers });
+    assert.equal(revoked.statusCode, 404);
+  } finally {
+    await app.close();
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('token folder and visibility data survive a room reopen', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-token-library-reopen-'));
+  let store = new RoomStore(dataDir, 'Campaign');
+  try {
+    store.initializeSystem('nechronica', '1.3.0');
+    createAsset(store, 'art');
+    const { tokenId } = await createToken(store, gm, 'Persistent Hollow');
+    const folder = (await executeTokenCommand(store, gm, {
+      type: 'token:folder:create', name: 'Persistent',
+    }) as { folder: { id: string } }).folder;
+    await executeTokenCommand(store, gm, { type: 'token:folder:assign', tokenId, folderId: folder.id });
+    await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId, visibleToPlayers: true });
+    store.close();
+
+    store = new RoomStore(dataDir, 'Campaign');
+    assert.equal(store.getToken(tokenId)?.folderId, folder.id);
+    assert.equal(store.getToken(tokenId)?.visibleToPlayers, true);
+    assert.equal(store.getTokenFoldersFor(player)[0]?.id, folder.id);
+    assert.equal(store.getTokensFor(player)[0]?.id, tokenId);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('legacy NPC tokens migrate to the hidden-by-default visibility schema', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-token-library-migration-'));
+  let store = new RoomStore(dataDir, 'Campaign');
+  try {
+    store.initializeSystem('nechronica', '1.3.0');
+    createAsset(store, 'art');
+    const { tokenId } = await createToken(store, gm, 'Legacy Hollow');
+    store.db.exec('DROP INDEX nechronica_tokens_folder');
+    store.db.exec('ALTER TABLE nechronica_tokens DROP COLUMN folder_id');
+    store.db.exec('ALTER TABLE nechronica_tokens DROP COLUMN visible_to_players');
+    store.db.exec('DROP TABLE token_folders');
+    store.close();
+
+    store = new RoomStore(dataDir, 'Campaign');
+    assert.equal(store.getToken(tokenId)?.id, tokenId);
+    assert.equal(store.getToken(tokenId)?.folderId, null);
+    assert.equal(store.getToken(tokenId)?.visibleToPlayers, false);
+    assert.equal(store.getTokensFor(player).length, 0);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
 
 test('token:update and sheet edits keep the token entity and sheet in sync', () => withStore('sync', async (store) => {
   createAsset(store, 'art');
@@ -111,6 +238,10 @@ test('token:update and sheet edits keep the token entity and sheet in sync', () 
   assert.equal(store.getToken(tokenId)?.assetId, 'art-2');
   assert.equal(store.getSheet(sheetId)?.characterName, 'New Name');
   assert.equal(store.getSheet(sheetId)?.portraitAssetId, 'art-2');
+  await assert.rejects(
+    () => executeTokenCommand(store, player, { type: 'token:update', id: tokenId, changes: { name: 'Unauthorized' } }),
+    /только ведущему/i,
+  );
 
   await executeSheetCommand(store, gm, { type: 'sheet:update', id: sheetId, changes: { characterName: 'Sheet Name', portraitAssetId: 'art' } });
   assert.equal(store.getToken(tokenId)?.name, 'Sheet Name');
@@ -447,6 +578,45 @@ test('WebSocket routing reaches token and board-token commands', async () => {
 
     const stateWithTokenMessage = await stateWithToken;
     assert.equal((stateWithTokenMessage.tokens as Array<{ id: string }>).some((token) => token.id === created.tokenId), true);
+
+    const battleLayer = store.getLayers('battle').find((layer) => layer.audience === 'all-players' && layer.visible && !layer.locked)!;
+    const stateWithBattleToken = nextMessage(socket, (message) =>
+      message.type === 'room:state'
+        && ((message.battle as { boardTokens?: Array<{ tokenId: string; x: number; y: number }> } | undefined)
+          ?.boardTokens?.some((token) => token.tokenId === created.tokenId && token.x === 300 && token.y === 400) ?? false),
+    'broadcast battle token');
+    const battlePlaceAck = nextMessage(socket, (message) => message.type === 'command:result' && message.requestId === 'token-place-battle', 'battle token place ack');
+    socket.send(JSON.stringify({
+      type: 'token:place', requestId: 'token-place-battle', tokenId: created.tokenId,
+      layerId: battleLayer.id, scene: 'battle', x: 300, y: 400, size: 96,
+    }));
+    const battlePlace = await battlePlaceAck;
+    assert.equal(battlePlace.ok, true);
+    const battlePlacement = battlePlace.result as { boardTokenId: string };
+    const battleSnapshot = await stateWithBattleToken;
+    assert.equal((battleSnapshot.boardTokens as Array<{ id: string }>).some((token) => token.id === placed.boardTokenId), true);
+
+    const sceneAck = nextMessage(socket, (message) => message.type === 'command:result' && message.requestId === 'scene-battle', 'battle scene switch ack');
+    const switchedStatePromise = nextMessage(socket, (message) =>
+      message.type === 'room:state'
+        && message.activeScene === 'battle'
+        && ((message.boardTokens as Array<{ id: string }> | undefined)?.some((token) => token.id === battlePlacement.boardTokenId) ?? false),
+    'battle scene snapshot');
+    socket.send(JSON.stringify({ type: 'room:scene:set', requestId: 'scene-battle', scene: 'battle' }));
+    const sceneResult = await sceneAck;
+    assert.equal(sceneResult.ok, true);
+    const switchedState = await switchedStatePromise;
+    assert.equal((switchedState.boardTokens as Array<{ id: string }>).some((token) => token.id === placed.boardTokenId), false);
+
+    socket.close();
+    const reconnect = new WebSocket(`ws://${host}/ws`, { headers: { origin, cookie } });
+    sockets.push(reconnect);
+    const reconnectedState = await nextMessage(reconnect, (message) =>
+      message.type === 'room:state'
+        && message.activeScene === 'battle'
+        && ((message.boardTokens as Array<{ id: string }> | undefined)?.some((token) => token.id === battlePlacement.boardTokenId) ?? false),
+    'reconnected battle scene');
+    assert.equal((reconnectedState.boardTokens as Array<{ id: string }>).length, 1);
   } finally {
     for (const socket of sockets) socket.close();
     await app.close();
@@ -469,6 +639,64 @@ test('token UI keeps a round dialog preview and an interactive board hit area', 
   assert.match(client, /fill: 'rgba\(0,0,0,0\)'/);
   assert.match(client, /radius: radius \+ 3/);
   assert.match(client, /sheetTokenPlace\.textContent = ownTokenPlacement \? 'Показать токен' : 'Создать токен'/);
+});
+
+test('system-specific token overviews keep Bleach GM editing and player view restrictions', () => {
+  const client = readFileSync('src/client/app.ts', 'utf8');
+  const nechronica = readFileSync('src/modules/system/nechronica/client-1.3.0.ts', 'utf8');
+  const bleach = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
+  const styles = readFileSync('src/styles/global.css', 'utf8');
+  const page = readFileSync('src/pages/index.astro', 'utf8');
+
+  assert.match(client, /open\.addEventListener\('click', \(\) => \{\s*void openSheetById\(token\.sheetId, false, 'overview'\)/);
+  assert.match(client, /openSheetById\(libraryToken\?\.sheetId \?\? token\.sheetId \?\? undefined, true, 'mini'\)/);
+  assert.match(client, /function openSheet\(sheet: CharacterSheet, compact = false, presentation: SheetPresentationMode = 'standard'\)/);
+  assert.match(client, /open\.addEventListener\('click', \(\) => openSheet\(sheet\)\)/);
+  assert.match(client, /preview === 'mini' \? 'token-mini' : 'standard'/);
+  assert.match(client, /function isReadOnlyTokenOverview\(mode: SheetPresentationMode, sheet: CharacterSheet\): boolean \{\s*const isOverview = mode === 'token-overview' \|\| mode === 'player-token-overview';\s*return isOverview && !\(sheet\.systemId === 'bleach-wtm' && identity\?\.role === 'gm'\);/);
+  assert.match(client, /const canEdit = !readOnlyTokenOverview && canEditSheet\(sheet\)/);
+  assert.match(client, /canRoll: readOnlyTokenOverview\s*\? false\s*:/);
+  assert.match(client, /sheet\.systemId === 'bleach-wtm' \? canEdit : canPrepareSheetRoll\(sheet\)/);
+  assert.match(client, /systemRollControlsHome\.hidden = sheet\.systemId === 'nechronica' && readOnlyTokenOverview/);
+  assert.match(client, /identity\?\.role === 'player' && \(preview \|\| !sheet\)/);
+  assert.match(client, /preview === 'overview' \? '\?view=overview' : ''/);
+  assert.match(nechronica, /input\.disabled = !currentOptions\?\.canEdit/);
+  assert.match(nechronica, /send\('sheet:nechronica:used'/);
+  assert.match(nechronica, /context\.services\.command\('dice:nechronica'/);
+  assert.match(bleach, /rollButton\.disabled = !check\.ok \|\| !options\.canRoll/);
+  assert.match(bleach, /if \(options\.canEdit\)/);
+  assert.match(page, /id="sheet-edit-toggle"/);
+  assert.match(page, /id="sheet-header-actions"/);
+  assert.match(styles, /\.floating-sheet-panel\.is-compact-sheet\.bleach-theme \.sheet-panel-heading \{\s*flex-wrap: nowrap/);
+  assert.match(styles, /\.floating-sheet-panel\.is-compact-sheet #sheet-owner,\s*\.floating-sheet-panel\.is-compact-sheet #sheet-system \{ display: none; \}/);
+});
+
+test('special effects stack vertically in the full Bleach sheet and visibility stays in token library', () => {
+  const client = readFileSync('src/client/app.ts', 'utf8');
+  const styles = readFileSync('src/styles/global.css', 'utf8');
+  const page = readFileSync('src/pages/index.astro', 'utf8');
+
+  assert.match(styles, /\.floating-sheet-panel\.bleach-theme:not\(\.is-compact-sheet\) \.bleach-wtm-effects-list \{\s*flex-direction: column;\s*flex-wrap: nowrap;\s*align-items: stretch;/);
+  assert.match(styles, /\.floating-sheet-panel\.bleach-theme:not\(\.is-compact-sheet\) \.bleach-wtm-revancha-effect \{ flex: 0 0 auto; \}/);
+  assert.match(styles, /\.floating-sheet-panel\.bleach-theme:not\(\.is-compact-sheet\) \.bleach-wtm-effects-list \{\s*max-height: min\(30vh, 260px\);[\s\S]*?overflow-y: auto;/);
+  assert.match(client, /actions\.append\(visibility, place, edit, duplicate, remove\)/);
+  assert.match(client, /token:visibility:set', \{ tokenId: token\.id, visibleToPlayers: !token\.visibleToPlayers \}/);
+  assert.doesNotMatch(page, /token-visibility-toggle/);
+  assert.match(styles, /\.token-library-folder-actions button \{[^}]*height: 28px/);
+});
+
+test('token folder navigation hides folder contents until opened and returns to root', () => {
+  const client = readFileSync('src/client/app.ts', 'utf8');
+  const styles = readFileSync('src/styles/global.css', 'utf8');
+
+  assert.match(client, /const unfiledTokens = tokens\.filter\(\(token\) => token\.folderId === null\)/);
+  assert.match(client, /if \(activeTokenFolderId\) \{[\s\S]*?tokens\.filter\(\(token\) => token\.folderId === folder\.id\)/);
+  assert.match(client, /open\.textContent = `▸ \$\{folder\.name\}`/);
+  assert.match(client, /activeTokenFolderId = folder\.id/);
+  assert.match(client, /activeTokenFolderId = undefined;\s*renderTokensLibrary\(\);/);
+  assert.match(client, /token:folder:assign', \{ tokenId: token\.id, folderId: folderSelect\.value \|\| null \}/);
+  assert.match(client, /if \(isGm\) \{\s*const controls = document\.createElement\('div'\);\s*controls\.className = 'token-library-folder-controls'/);
+  assert.match(styles, /\.token-library-folder-nav-item \{/);
 });
 
 test('board-token:duplicate copies only the placement and keeps one shared sheet', () => withStore('board-duplicate', async (store) => {
@@ -598,12 +826,252 @@ test('legacy unique board_tokens migrate to several placements per entity', asyn
     const schema = store.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'board_tokens'").get() as { sql: string };
     assert.doesNotMatch(schema.sql, /UNIQUE/i);
     store.createBoardToken({ id: 'second-placement', tokenId, sheetId: null, layerId, x: 100, y: 100, width: 64, height: 64 });
-    assert.equal(store.getBoardTokens().filter((entry) => entry.tokenId === tokenId).length, 2);
+    assert.equal(store.getBoardTokens('board').filter((entry) => entry.tokenId === tokenId).length, 2);
+
+    // A migrated room may now place the same entity on the other scene too.
+    const battleLayer = store.getLayers('battle')[0]!;
+    const battlePlacement = await executeTokenCommand(store, gm, {
+      type: 'token:place', tokenId, layerId: battleLayer.id, x: 300, y: 400, size: 96, scene: 'battle',
+    }) as { boardTokenId: string };
+    assert.ok(battlePlacement.boardTokenId);
+    assert.equal(store.getBoardTokens('battle').filter((entry) => entry.tokenId === tokenId).length, 1);
+    assert.equal(store.getBoardTokens('board').filter((entry) => entry.tokenId === tokenId).length, 2);
+    assert.equal(store.getBoardToken(battlePlacement.boardTokenId)?.width, 96);
   } finally {
     store.close();
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('the same NPC token stands independently on the board and the battle map', () => withBleachStore('cross-scene-gm', async (store) => {
+  createAsset(store, 'art');
+  const { tokenId, sheetId } = await createToken(store, gm, 'Hollow');
+  const boardLayer = store.getLayers('board').find((entry) => entry.audience === 'all-players' && entry.visible && !entry.locked)!;
+  const battleLayer = store.getLayers('battle').find((entry) => entry.audience === 'all-players' && entry.visible && !entry.locked)!;
+
+  const boardPlacement = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId, layerId: boardLayer.id, x: 10, y: 20, size: 64,
+  }) as { boardTokenId: string };
+  // The very same token entity is placed on the battle scene with its own data.
+  const battlePlacement = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId, layerId: battleLayer.id, x: 300, y: 400, size: 96, scene: 'battle',
+  }) as { boardTokenId: string };
+
+  assert.notEqual(boardPlacement.boardTokenId, battlePlacement.boardTokenId);
+  const boardToken = store.getBoardToken(boardPlacement.boardTokenId);
+  const battleToken = store.getBoardToken(battlePlacement.boardTokenId);
+  assert.ok(boardToken && battleToken);
+  assert.equal(boardToken.tokenId, tokenId);
+  assert.equal(battleToken.tokenId, tokenId);
+  assert.equal(boardToken.layerId, boardLayer.id);
+  assert.equal(battleToken.layerId, battleLayer.id);
+  assert.deepEqual({ x: boardToken.x, y: boardToken.y, size: boardToken.width }, { x: 10, y: 20, size: 64 });
+  assert.deepEqual({ x: battleToken.x, y: battleToken.y, size: battleToken.width }, { x: 300, y: 400, size: 96 });
+
+  // One placement per token per scene; a second placement on the same scene
+  // is still rejected, while the other scene stays available.
+  await assert.rejects(
+    () => executeTokenCommand(store, gm, { type: 'token:place', tokenId, layerId: boardLayer.id }),
+    (error: unknown) => (error as { code?: string }).code === 'TOKEN_ALREADY_PLACED',
+  );
+
+  // Moving one placement leaves the other one untouched.
+  await executeTokenCommand(store, gm, {
+    type: 'board-token:update', id: boardPlacement.boardTokenId, changes: { x: 55, y: 66 },
+  });
+  assert.deepEqual(
+    { x: store.getBoardToken(boardPlacement.boardTokenId)?.x, y: store.getBoardToken(boardPlacement.boardTokenId)?.y },
+    { x: 55, y: 66 },
+  );
+  assert.deepEqual(
+    { x: store.getBoardToken(battlePlacement.boardTokenId)?.x, y: store.getBoardToken(battlePlacement.boardTokenId)?.y },
+    { x: 300, y: 400 },
+  );
+
+  await executeTokenCommand(store, gm, {
+    type: 'board-token:update', id: battlePlacement.boardTokenId, changes: { x: 777, y: 888 }, scene: 'battle',
+  });
+  assert.deepEqual(
+    { x: store.getBoardToken(boardPlacement.boardTokenId)?.x, y: store.getBoardToken(boardPlacement.boardTokenId)?.y },
+    { x: 55, y: 66 },
+  );
+  assert.deepEqual(
+    { x: store.getBoardToken(battlePlacement.boardTokenId)?.x, y: store.getBoardToken(battlePlacement.boardTokenId)?.y },
+    { x: 777, y: 888 },
+  );
+
+  // The GM snapshot carries the active scene plus the battle preview, and
+  // both placements point at the shared token sheet.
+  const snapshot = store.snapshot(gm);
+  assert.ok(snapshot.boardTokens.some((entry) => entry.id === boardPlacement.boardTokenId));
+  assert.ok(snapshot.battle?.boardTokens.some((entry) => entry.id === battlePlacement.boardTokenId));
+  assert.equal(store.getToken(tokenId)?.sheetId, sheetId);
+  assert.equal(store.getSheets().filter((entry) => entry.kind === 'token').length, 1);
+
+  // Deleting one placement keeps the other scene and the library entity.
+  await executeTokenCommand(store, gm, { type: 'board-token:delete', id: boardPlacement.boardTokenId });
+  assert.equal(store.getBoardToken(boardPlacement.boardTokenId), undefined);
+  assert.ok(store.getBoardToken(battlePlacement.boardTokenId));
+  assert.ok(store.getToken(tokenId));
+}));
+
+test('a player sheet can be placed on both scenes and switched without losing state', () => withBleachStore('cross-scene-player', async (store) => {
+  createAsset(store, 'portrait');
+  store.recordAssetUploader('portrait', player.participantId);
+  const sheetId = await createPlayerSheet(store, player, 'Ichigo');
+  await executeSheetCommand(store, player, {
+    type: 'sheet:bleach:images:set', sheetId, assetIds: ['portrait'], selectedAssetId: 'portrait',
+  });
+
+  const boardPlacement = await executeTokenCommand(store, player, {
+    type: 'sheet:token:place', sheetId, x: 100, y: 110, size: 64,
+  }) as { boardTokenId: string };
+  assert.ok(boardPlacement.boardTokenId);
+  assert.equal(store.getBoardTokens('board').filter((entry) => entry.sheetId === sheetId).length, 1);
+
+  store.setActiveScene('battle');
+  const battlePlacement = await executeTokenCommand(store, player, {
+    type: 'sheet:token:place', sheetId, x: 500, y: 510, size: 80,
+  }) as { boardTokenId: string };
+  assert.ok(battlePlacement.boardTokenId);
+  assert.equal(store.getBoardTokens('battle').filter((entry) => entry.sheetId === sheetId).length, 1);
+
+  const boardToken = store.getBoardToken(boardPlacement.boardTokenId);
+  const battleToken = store.getBoardToken(battlePlacement.boardTokenId);
+  assert.ok(boardToken && battleToken);
+  assert.equal(boardToken.sheetId, sheetId);
+  assert.equal(battleToken.sheetId, sheetId);
+  assert.deepEqual({ x: boardToken.x, y: boardToken.y, size: boardToken.width }, { x: 100, y: 110, size: 64 });
+  assert.deepEqual({ x: battleToken.x, y: battleToken.y, size: battleToken.width }, { x: 500, y: 510, size: 80 });
+
+  // Players only receive the active scene; switching never duplicates a token
+  // into the wrong scene or drops the placement on the other one.
+  const battleSnapshot = store.snapshot(player);
+  assert.equal(battleSnapshot.activeScene, 'battle');
+  assert.equal(battleSnapshot.boardTokens.some((entry) => entry.id === battlePlacement.boardTokenId), true);
+  assert.equal(battleSnapshot.boardTokens.some((entry) => entry.id === boardPlacement.boardTokenId), false);
+
+  // A player cannot target the inactive scene, even for their own sheet.
+  await assert.rejects(
+    () => executeTokenCommand(store, player, { type: 'sheet:token:place', sheetId, scene: 'board' }),
+    /неактивную сцену/i,
+  );
+
+  // Moving the battle placement leaves the board placement alone.
+  await executeTokenCommand(store, player, {
+    type: 'board-token:update', id: battlePlacement.boardTokenId, changes: { x: 600, y: 610 },
+  });
+  assert.deepEqual(
+    { x: store.getBoardToken(boardPlacement.boardTokenId)?.x, y: store.getBoardToken(boardPlacement.boardTokenId)?.y },
+    { x: 100, y: 110 },
+  );
+  assert.deepEqual(
+    { x: store.getBoardToken(battlePlacement.boardTokenId)?.x, y: store.getBoardToken(battlePlacement.boardTokenId)?.y },
+    { x: 600, y: 610 },
+  );
+
+  store.setActiveScene('board');
+  const boardSnapshot = store.snapshot(player);
+  assert.equal(boardSnapshot.activeScene, 'board');
+  assert.equal(boardSnapshot.boardTokens.some((entry) => entry.id === boardPlacement.boardTokenId), true);
+  assert.equal(boardSnapshot.boardTokens.some((entry) => entry.id === battlePlacement.boardTokenId), false);
+
+  await executeTokenCommand(store, player, {
+    type: 'board-token:update', id: boardPlacement.boardTokenId, changes: { x: 120, y: 130 },
+  });
+  assert.deepEqual(
+    { x: store.getBoardToken(boardPlacement.boardTokenId)?.x, y: store.getBoardToken(boardPlacement.boardTokenId)?.y },
+    { x: 120, y: 130 },
+  );
+  assert.deepEqual(
+    { x: store.getBoardToken(battlePlacement.boardTokenId)?.x, y: store.getBoardToken(battlePlacement.boardTokenId)?.y },
+    { x: 600, y: 610 },
+  );
+  await assert.rejects(
+    () => executeTokenCommand(store, player, {
+      type: 'board-token:update', id: battlePlacement.boardTokenId, changes: { x: 0 }, scene: 'battle',
+    }),
+    /неактивную сцену/i,
+  );
+}));
+
+test('cross-scene placements persist across a room reopen', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-tokens-cross-scene-reopen-'));
+  let store = new RoomStore(dataDir, 'Bleach-WTM');
+  let tokenId = '';
+  let sheetId = '';
+  let boardPlacementId = '';
+  let battlePlacementId = '';
+  try {
+    store.initializeSystem('bleach-wtm', '1.0.0');
+    createAsset(store, 'art');
+    ({ tokenId, sheetId } = await createToken(store, gm, 'Hollow'));
+    const boardLayer = store.getLayers('board')[0]!;
+    const battleLayer = store.getLayers('battle')[0]!;
+    boardPlacementId = (await executeTokenCommand(store, gm, {
+      type: 'token:place', tokenId, layerId: boardLayer.id, x: 10, y: 20, size: 64,
+    }) as { boardTokenId: string }).boardTokenId;
+    battlePlacementId = (await executeTokenCommand(store, gm, {
+      type: 'token:place', tokenId, layerId: battleLayer.id, x: 300, y: 400, size: 96, scene: 'battle',
+    }) as { boardTokenId: string }).boardTokenId;
+    store.close();
+
+    store = new RoomStore(dataDir, 'Bleach-WTM');
+    const boardToken = store.getBoardToken(boardPlacementId);
+    const battleToken = store.getBoardToken(battlePlacementId);
+    assert.ok(boardToken && battleToken);
+    assert.equal(boardToken.tokenId, tokenId);
+    assert.equal(battleToken.tokenId, tokenId);
+    assert.deepEqual({ x: boardToken.x, y: boardToken.y, width: boardToken.width }, { x: 10, y: 20, width: 64 });
+    assert.deepEqual({ x: battleToken.x, y: battleToken.y, width: battleToken.width }, { x: 300, y: 400, width: 96 });
+    assert.equal(store.getBoardTokens('board').filter((entry) => entry.tokenId === tokenId).length, 1);
+    assert.equal(store.getBoardTokens('battle').filter((entry) => entry.tokenId === tokenId).length, 1);
+    assert.equal(store.getToken(tokenId)?.sheetId, sheetId);
+    assert.ok(store.getSheet(sheetId));
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('hidden scene placements never leak into player snapshots', () => withBleachStore('cross-scene-hidden', async (store) => {
+  createAsset(store, 'art');
+  const hidden = await createToken(store, gm, 'Secret Hollow');
+  const visible = await createToken(store, gm, 'Visible Hollow');
+  await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId: visible.tokenId, visibleToPlayers: true });
+  const hiddenLayer = store.createLayer('Секреты', 'gm-only', 'board');
+  const battleLayer = store.getLayers('battle').find((entry) => entry.audience === 'all-players' && entry.visible && !entry.locked)!;
+
+  const hiddenPlacement = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId: hidden.tokenId, layerId: hiddenLayer.id, x: 10, y: 20, size: 64,
+  }) as { boardTokenId: string };
+  const visiblePlacement = await executeTokenCommand(store, gm, {
+    type: 'token:place', tokenId: visible.tokenId, layerId: battleLayer.id, x: 100, y: 200, size: 64, scene: 'battle',
+  }) as { boardTokenId: string };
+
+  // Active board: the hidden board token and the inactive battle token are absent.
+  store.setActiveScene('board');
+  const onBoard = store.snapshot(player);
+  assert.equal(onBoard.boardTokens.some((entry) => entry.id === hiddenPlacement.boardTokenId), false);
+  assert.equal(onBoard.boardTokens.some((entry) => entry.id === visiblePlacement.boardTokenId), false);
+  assert.equal(store.getSheetFor(hidden.sheetId, player), undefined);
+
+  // Active battle: only the public battle token appears; the hidden board
+  // token must not ride along with the scene switch.
+  store.setActiveScene('battle');
+  const onBattle = store.snapshot(player);
+  assert.equal(onBattle.boardTokens.some((entry) => entry.id === visiblePlacement.boardTokenId), true);
+  assert.equal(onBattle.boardTokens.some((entry) => entry.id === hiddenPlacement.boardTokenId), false);
+  assert.equal(store.getSheetFor(hidden.sheetId, player), undefined);
+  assert.ok(store.getSheetFor(visible.sheetId, player));
+
+  // Switching back is equally safe.
+  store.setActiveScene('board');
+  const backOnBoard = store.snapshot(player);
+  assert.equal(backOnBoard.boardTokens.some((entry) => entry.id === hiddenPlacement.boardTokenId), false);
+  assert.equal(backOnBoard.boardTokens.some((entry) => entry.id === visiblePlacement.boardTokenId), false);
+  assert.equal(store.getSheetFor(hidden.sheetId, player), undefined);
+}));
 
 test('Bleach-WTM reuses the shared token library with placeholder sheets', () => withBleachStore('library', async (store) => {
   createAsset(store, 'art');

@@ -105,9 +105,21 @@ function square(value: unknown, label: string): number {
 }
 function alreadyPlaced(placement: BoardToken): BoardCommandError {
   return new BoardCommandError(
-    placement.tokenId ? 'Этот токен уже размещён на доске.' : 'Токен вашего листа уже размещён на доске.',
+    placement.tokenId ? 'Этот токен уже размещён на этой сцене.' : 'Токен вашего листа уже размещён на этой сцене.',
     { code: TOKEN_ALREADY_PLACED, statusCode: 409 },
   );
+}
+/**
+ * A token entity or sheet may have one placement per scene. The two scenes are
+ * independent: the same character can stand on the main board and on the battle
+ * map at the same time, with separate coordinates, size and layer.
+ */
+function placementInScene(
+  store: RoomStore,
+  scene: BoardScene,
+  predicate: (placement: BoardToken) => boolean,
+): BoardToken | undefined {
+  return store.getBoardTokens(scene).find(predicate);
 }
 function tokenSheet(store: RoomStore, identity: Identity, value: unknown): CharacterSheet {
   const id = text(value, 'ID листа', 64);
@@ -163,6 +175,61 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
   const command = objectValue(raw, 'Команда') as Command;
   requireTokenSystem(store);
   switch (command.type) {
+    case 'token:folder:create': {
+      gmOnly(identity);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'name'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда создания папки.');
+      }
+      const name = text(command.name, 'Название папки', 48);
+      return { folder: store.createTokenFolder(name) };
+    }
+    case 'token:folder:rename': {
+      gmOnly(identity);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'id', 'name'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда переименования папки.');
+      }
+      const id = text(command.id, 'ID папки', 64);
+      const name = text(command.name, 'Название папки', 48);
+      if (!store.renameTokenFolder(id, name)) throw new BoardCommandError('Папка токенов не найдена.');
+      return;
+    }
+    case 'token:folder:delete': {
+      gmOnly(identity);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'id'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда удаления папки.');
+      }
+      if (!store.deleteTokenFolder(text(command.id, 'ID папки', 64))) {
+        throw new BoardCommandError('Папка токенов не найдена.');
+      }
+      return;
+    }
+    case 'token:folder:assign': {
+      gmOnly(identity);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'tokenId', 'folderId'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда распределения токена.');
+      }
+      const tokenId = text(command.tokenId, 'ID токена', 64);
+      if (!store.getToken(tokenId)) throw new BoardCommandError('Токен не найден.');
+      const folderId = command.folderId === null ? null : text(command.folderId, 'ID папки', 64);
+      if (folderId && !store.getTokenFoldersFor(identity).some((folder) => folder.id === folderId)) {
+        throw new BoardCommandError('Папка токенов не найдена.');
+      }
+      if (!store.setTokenFolder(tokenId, folderId)) throw new BoardCommandError('Не удалось распределить токен по папке.');
+      return;
+    }
+    case 'token:visibility:set': {
+      gmOnly(identity);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'tokenId', 'visibleToPlayers'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда изменения видимости токена.');
+      }
+      const tokenId = text(command.tokenId, 'ID токена', 64);
+      if (!store.getToken(tokenId)) throw new BoardCommandError('Токен не найден.');
+      if (typeof command.visibleToPlayers !== 'boolean') throw new BoardCommandError('Некорректное значение видимости токена.');
+      if (!store.setTokenVisibility(tokenId, command.visibleToPlayers)) {
+        throw new BoardCommandError('Не удалось изменить видимость токена.');
+      }
+      return { visibleToPlayers: command.visibleToPlayers };
+    }
     case 'token:create': {
       gmOnly(identity);
       const name = text(command.name, 'Название токена', 80);
@@ -279,9 +346,9 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
       gmOnly(identity);
       const token = store.getToken(text(command.tokenId, 'ID токена', 64));
       if (!token) throw new BoardCommandError('Токен не найден.');
-      const existing = store.findBoardTokenByTokenId(token.id);
-      if (existing) throw alreadyPlaced(existing);
       const scene = sceneValue(store, identity, command.scene);
+      const existing = placementInScene(store, scene, (placement) => placement.tokenId === token.id);
+      if (existing) throw alreadyPlaced(existing);
       const layer = command.layerId === undefined
         ? store.getLayers(scene)[0]
         : layerInScene(store, text(command.layerId, 'ID слоя', 64), scene);
@@ -299,9 +366,9 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
     }
     case 'sheet:token:place': {
       const sheet = tokenSheet(store, identity, command.sheetId);
-      const existing = store.findBoardTokenBySheetId(sheet.id);
+      const scene = sceneValue(store, identity, command.scene);
+      const existing = placementInScene(store, scene, (placement) => placement.sheetId === sheet.id);
       if (existing) throw alreadyPlaced(existing);
-      const scene = store.activeScene;
       const layer = playerLayer(store, scene);
       if (!layer) throw new BoardCommandError('Нет доступного слоя для токена.');
       const size = command.size === undefined ? DEFAULT_TOKEN_SIZE : square(command.size, 'size');

@@ -70,6 +70,11 @@ async function createVisibleNpc(store: RoomStore): Promise<{ tokenId: string; sh
     name: 'Hollow',
     assetId: 'npc-art',
   }) as { tokenId: string; sheetId: string };
+  await executeTokenCommand(store, gm, {
+    type: 'token:visibility:set',
+    tokenId: token.tokenId,
+    visibleToPlayers: true,
+  });
   store.updateSheet(token.sheetId, { systemData: npcData() });
   const layer = store.getLayers('board').find((entry) => entry.audience === 'all-players' && entry.visible);
   assert.ok(layer, 'в комнате должен быть видимый слой игроков');

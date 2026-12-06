@@ -249,12 +249,17 @@ let sheetGalleryRequest: SheetGalleryRequest | undefined;
 let selectedTokenAssetId: string | undefined;
 let tokenDialogMode: 'create' | 'edit' = 'create';
 let editingTokenId: string | undefined;
+let activeTokenFolderId: string | undefined;
 let placingToken = false;
 let sheetAssetPickerRequest: SheetAssetPickerRequest | undefined;
 let openSheetId: string | undefined;
 let sheetPanelCompact = false;
+type SheetPresentationMode = 'standard' | 'token-mini' | 'token-overview' | 'player-token-overview';
+let sheetPresentationMode: SheetPresentationMode = 'standard';
+let openSheetOverride: CharacterSheet | undefined;
 let sheetDialogMode: SheetPanelMode = DEFAULT_SHEET_PANEL_MODE;
 let sheetGeneration = 0;
+let sheetRequestSequence = 0;
 let editingAbilityId: string | undefined;
 let openOwnSheetAfterCreate = false;
 let pendingSheetRestoreId: string | undefined;
@@ -617,7 +622,7 @@ function withCommandScene(type: string, data: Record<string, unknown>): Record<s
   if (!roomState) return data;
   const sceneAware = type.startsWith('layer:') || type.startsWith('object:') || type.startsWith('note-marker:')
     || type.startsWith('sticker:') || type.startsWith('token:') || type.startsWith('board-token:')
-    || type.startsWith('shape:') || type === 'room:background:set';
+    || type === 'sheet:token:place' || type.startsWith('shape:') || type === 'room:background:set';
   if (!sceneAware) return data;
   const scene = currentScene();
   if (scene === roomState.activeScene) return data;
@@ -2248,6 +2253,22 @@ function updateBoard(state: RoomMessage) {
   }
   knownDiceRollIds = nextIds;
   roomState = state;
+  if (identity?.role === 'player' && sheetPanelCompact && sheetPanel.classList.contains('is-token-sheet')
+    && openSheetId && !state.sheets.some((sheet) => sheet.id === openSheetId)) {
+    openSheetId = undefined;
+    sheetPresentationMode = 'standard';
+    sheetPanel.hidden = true;
+    sheetPanel.classList.remove('is-token-sheet');
+  }
+  if (identity?.role === 'player' && openSheetOverride?.kind === 'token'
+    && !state.tokens?.some((token) => token.sheetId === openSheetOverride?.id)) {
+    openSheetOverride = undefined;
+    openSheetId = undefined;
+    sheetPresentationMode = 'standard';
+    sheetPanel.hidden = true;
+    systemRollControlsHome.hidden = false;
+    sheetPanel.classList.remove('is-token-viewer', 'is-token-viewer-player');
+  }
   applySystemTheme();
   void syncSystemModule();
   // The battle map is a system capability; never keep a local preview without it.
@@ -3046,10 +3067,13 @@ function updateSheetsCatalogButton(): void {
 }
 
 function updateTokenUi(): void {
-  const enabled = tokenSystemEnabled() && identity?.role === 'gm';
+  const enabled = tokenSystemEnabled();
+  const isGm = identity?.role === 'gm';
   const group = document.querySelector<HTMLElement>('[data-topbar-group="tokens"]');
   if (group) group.hidden = !enabled;
-  select<HTMLButtonElement>('#token-create').hidden = !enabled;
+  select<HTMLButtonElement>('#token-create').hidden = !enabled || !isGm;
+  select<HTMLButtonElement>('#token-create-from-panel').hidden = !isGm;
+  select<HTMLButtonElement>('#token-folder-create').hidden = !isGm;
   if (!enabled) {
     tokensPanel.hidden = true;
     select<HTMLButtonElement>('#tokens-toggle').setAttribute('aria-expanded', 'false');
@@ -3129,25 +3153,35 @@ function visibleCenterWorld(size: number): { x: number; y: number } {
   return { x: clampWorld(center.x - size / 2), y: clampWorld(center.y - size / 2) };
 }
 
-function allBoardTokens(): BoardToken[] {
-  const current = roomState?.boardTokens ?? [];
-  const battle = roomState?.activeScene === 'battle' ? [] : roomState?.battle?.boardTokens ?? [];
-  return [...current, ...battle];
+function boardTokensInScene(scene: BoardScene): BoardToken[] {
+  if (!roomState) return [];
+  if (scene === roomState.activeScene) return roomState.boardTokens;
+  return scene === 'battle' ? roomState.battle?.boardTokens ?? [] : [];
+}
+
+/** The same token entity may have one independent placement on each scene. */
+function currentSceneTokens(): BoardToken[] {
+  return boardTokensInScene(currentScene());
+}
+
+function placementOnOtherScene(predicate: (placement: BoardToken) => boolean): BoardToken | undefined {
+  const current = currentScene();
+  return boardTokensInScene(current === 'battle' ? 'board' : 'battle').find(predicate);
 }
 
 function focusPlacedToken(tokenId: string): void {
-  const placement = allBoardTokens().find((entry) => entry.tokenId === tokenId);
-  if (!placement || !sceneView()?.boardTokens.some((entry) => entry.id === placement.id)) {
+  const placement = currentSceneTokens().find((entry) => entry.tokenId === tokenId);
+  if (!placement) {
     showCanvasMessage('Токен размещён в другой сцене. Переключитесь на неё.');
     return;
   }
   setSelectedToken(placement.id);
-  showCanvasMessage('Токен уже размещён на доске.');
+  showCanvasMessage('Токен уже размещён на этой сцене.');
 }
 
 async function placeTokenOnBoard(token: NechronicaToken): Promise<void> {
   if (placingToken) return;
-  if (allBoardTokens().some((entry) => entry.tokenId === token.id)) { focusPlacedToken(token.id); return; }
+  if (currentSceneTokens().some((entry) => entry.tokenId === token.id)) { focusPlacedToken(token.id); return; }
   const layerId = activeLayerId && sceneView()?.layers.some((layer) => layer.id === activeLayerId && !layer.locked)
     ? activeLayerId
     : sceneView()?.layers.filter((layer) => !layer.locked).at(-1)?.id;
@@ -3157,7 +3191,7 @@ async function placeTokenOnBoard(token: NechronicaToken): Promise<void> {
     const position = visibleCenterWorld(64);
     const result = await runCommandWithResult<{ boardTokenId?: string }>('token:place', { tokenId: token.id, layerId, x: position.x, y: position.y, size: 64 });
     if (!result?.boardTokenId) {
-      if (allBoardTokens().some((entry) => entry.tokenId === token.id)) focusPlacedToken(token.id);
+      if (currentSceneTokens().some((entry) => entry.tokenId === token.id)) focusPlacedToken(token.id);
       return;
     }
     selectedTokenId = result.boardTokenId;
@@ -3169,17 +3203,24 @@ async function placeTokenOnBoard(token: NechronicaToken): Promise<void> {
 
 function renderTokensLibrary(): void {
   tokensList.replaceChildren();
-  if (!roomState || identity?.role !== 'gm') return;
+  if (!roomState || !identity || !tokenSystemEnabled()) return;
   const tokens = roomState.tokens || [];
-  if (!tokens.length) {
+  const isGm = identity.role === 'gm';
+  const folders = roomState.tokenFolders || [];
+  if (activeTokenFolderId && !folders.some((folder) => folder.id === activeTokenFolderId)) {
+    activeTokenFolderId = undefined;
+  }
+  if (!tokens.length && !folders.length && !isGm) {
     const empty = document.createElement('li');
     empty.className = 'sheet-catalog-empty-row';
-    empty.textContent = 'Токенов пока нет.';
+    empty.textContent = 'Пока нет доступных токенов.';
     tokensList.append(empty);
     return;
   }
-  for (const token of tokens) {
-    const placed = allBoardTokens().some((entry) => entry.tokenId === token.id);
+  const appendToken = (token: NechronicaToken) => {
+    const placement = currentSceneTokens().find((entry) => entry.tokenId === token.id);
+    const placed = Boolean(placement);
+    const placedElsewhere = !placed && Boolean(placementOnOtherScene((entry) => entry.tokenId === token.id));
     const item = document.createElement('li');
     item.className = 'token-library-item';
     const identityBlock = document.createElement('div');
@@ -3193,10 +3234,10 @@ function renderTokensLibrary(): void {
     const name = document.createElement('strong');
     name.textContent = token.name || 'Без имени';
     copy.append(name);
-    if (placed) {
+    if (placed || placedElsewhere) {
       const badge = document.createElement('span');
       badge.className = 'panel-note';
-      badge.textContent = 'На доске';
+      badge.textContent = placed ? 'На этой сцене' : 'На другой сцене';
       copy.append(badge);
     }
     identityBlock.append(thumb, copy);
@@ -3204,48 +3245,206 @@ function renderTokensLibrary(): void {
     actions.className = 'token-library-actions';
     const open = document.createElement('button');
     open.type = 'button'; open.className = 'sheet-catalog-action'; open.textContent = 'Лист';
-    open.addEventListener('click', () => openSheetById(token.sheetId, true));
-    const place = document.createElement('button');
-    place.type = 'button'; place.className = 'sheet-catalog-action'; place.textContent = placed ? 'Показать' : 'На доску';
-    place.addEventListener('click', () => { if (placed) focusPlacedToken(token.id); else void placeTokenOnBoard(token); });
-    const edit = document.createElement('button');
-    edit.type = 'button'; edit.className = 'sheet-catalog-action'; edit.textContent = 'Изменить';
-    edit.addEventListener('click', () => openTokenDialog('edit', token));
-    const duplicate = document.createElement('button');
-    duplicate.type = 'button'; duplicate.className = 'sheet-catalog-action'; duplicate.textContent = 'Дублировать';
-    duplicate.addEventListener('click', () => {
-      void (async () => {
-        const result = await runCommandWithResult<{ tokenId?: string; sheetId?: string }>('token:duplicate', { id: token.id });
-        if (!result?.tokenId) return;
-        if (result.sheetId) pendingSheetRestoreId = result.sheetId;
-        showCanvasMessage('Копия токена создана.');
-      })();
+    open.addEventListener('click', () => {
+      void openSheetById(token.sheetId, false, 'overview');
     });
-    const remove = document.createElement('button');
-    remove.type = 'button'; remove.className = 'sheet-catalog-action danger-text'; remove.textContent = 'Удалить';
-    remove.addEventListener('click', () => {
-      if (!window.confirm(`Удалить токен «${token.name || 'Без имени'}»? Лист и размещение на доске будут удалены.`)) return;
-      void runCommand('token:delete', { id: token.id });
-    });
-    actions.append(open, place, edit, duplicate, remove);
-    item.append(identityBlock, actions);
+    actions.append(open);
+
+    if (isGm) {
+      const visibility = document.createElement('button');
+      visibility.type = 'button';
+      visibility.className = 'sheet-catalog-action';
+      visibility.textContent = token.visibleToPlayers ? 'Скрыть' : 'Открыть';
+      visibility.title = token.visibleToPlayers ? 'Скрыть токен от игроков' : 'Показать токен игрокам';
+      visibility.setAttribute('aria-pressed', String(token.visibleToPlayers));
+      visibility.addEventListener('click', () => {
+        void runCommand('token:visibility:set', { tokenId: token.id, visibleToPlayers: !token.visibleToPlayers });
+      });
+
+      const place = document.createElement('button');
+      place.type = 'button'; place.className = 'sheet-catalog-action'; place.textContent = placed ? 'Показать' : 'На доску';
+      place.addEventListener('click', () => { if (placed) focusPlacedToken(token.id); else void placeTokenOnBoard(token); });
+      const edit = document.createElement('button');
+      edit.type = 'button'; edit.className = 'sheet-catalog-action'; edit.textContent = 'Изменить';
+      edit.addEventListener('click', () => openTokenDialog('edit', token));
+      const duplicate = document.createElement('button');
+      duplicate.type = 'button'; duplicate.className = 'sheet-catalog-action'; duplicate.textContent = 'Дублировать';
+      duplicate.addEventListener('click', () => {
+        void (async () => {
+          const result = await runCommandWithResult<{ tokenId?: string; sheetId?: string }>('token:duplicate', { id: token.id });
+          if (!result?.tokenId) return;
+          if (result.sheetId) pendingSheetRestoreId = result.sheetId;
+          showCanvasMessage('Копия токена создана.');
+        })();
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'sheet-catalog-action danger-text'; remove.textContent = 'Удалить';
+      remove.addEventListener('click', () => {
+        if (!window.confirm(`Удалить токен «${token.name || 'Без имени'}»? Лист и размещение на доске будут удалены.`)) return;
+        void runCommand('token:delete', { id: token.id });
+      });
+      actions.append(visibility, place, edit, duplicate, remove);
+
+      const folderLabel = document.createElement('label');
+      folderLabel.className = 'token-library-folder-select';
+      folderLabel.textContent = 'Папка';
+      const folderSelect = document.createElement('select');
+      folderSelect.setAttribute('aria-label', `Папка токена ${token.name || 'Без имени'}`);
+      const unfiled = document.createElement('option');
+      unfiled.value = '';
+      unfiled.textContent = 'Без папки';
+      folderSelect.append(unfiled);
+      for (const folder of folders) {
+        const option = document.createElement('option');
+        option.value = folder.id;
+        option.textContent = folder.name;
+        folderSelect.append(option);
+      }
+      folderSelect.value = token.folderId ?? '';
+      folderSelect.addEventListener('change', () => {
+        void runCommand('token:folder:assign', { tokenId: token.id, folderId: folderSelect.value || null });
+      });
+      folderLabel.append(folderSelect);
+      item.append(identityBlock, actions, folderLabel);
+    } else {
+      item.append(identityBlock, actions);
+    }
     tokensList.append(item);
+  };
+
+  if (activeTokenFolderId) {
+    const folder = folders.find((entry) => entry.id === activeTokenFolderId);
+    if (!folder) {
+      activeTokenFolderId = undefined;
+      renderTokensLibrary();
+      return;
+    }
+    const heading = document.createElement('li');
+    heading.className = 'token-library-folder-heading token-library-folder-current';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'sheet-catalog-action';
+    back.textContent = '← Назад';
+    back.addEventListener('click', () => {
+      activeTokenFolderId = undefined;
+      renderTokensLibrary();
+    });
+    const title = document.createElement('strong');
+    title.textContent = folder.name;
+    heading.append(back, title);
+    tokensList.append(heading);
+    const folderTokens = tokens.filter((token) => token.folderId === folder.id);
+    if (!folderTokens.length) {
+      const empty = document.createElement('li');
+      empty.className = 'sheet-catalog-empty-row';
+      empty.textContent = 'В этой папке пока нет токенов.';
+      tokensList.append(empty);
+    } else {
+      for (const token of folderTokens) appendToken(token);
+    }
+    return;
+  }
+
+  const unfiledTokens = tokens.filter((token) => token.folderId === null);
+  if (unfiledTokens.length) {
+    const heading = document.createElement('li');
+    heading.className = 'token-library-folder-heading';
+    const title = document.createElement('strong');
+    title.textContent = 'Несортированные токены';
+    heading.append(title);
+    tokensList.append(heading);
+    for (const token of unfiledTokens) appendToken(token);
+  }
+
+  if (folders.length) {
+    const heading = document.createElement('li');
+    heading.className = 'token-library-folder-heading';
+    const title = document.createElement('strong');
+    title.textContent = 'Папки';
+    heading.append(title);
+    tokensList.append(heading);
+
+    for (const folder of folders) {
+      const row = document.createElement('li');
+      row.className = 'token-library-folder-nav-item';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'token-library-folder-open';
+      open.textContent = `▸ ${folder.name}`;
+      open.addEventListener('click', () => {
+        activeTokenFolderId = folder.id;
+        renderTokensLibrary();
+      });
+      row.append(open);
+      if (isGm) {
+        const controls = document.createElement('div');
+        controls.className = 'token-library-folder-controls';
+        const rename = document.createElement('button');
+        rename.type = 'button'; rename.className = 'icon-button'; rename.textContent = '✎';
+        rename.title = `Переименовать папку «${folder.name}»`;
+        rename.setAttribute('aria-label', rename.title);
+        rename.addEventListener('click', () => {
+          const name = window.prompt('Название папки', folder.name);
+          if (name === null) return;
+          void runCommand('token:folder:rename', { id: folder.id, name });
+        });
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'icon-button'; remove.textContent = '×';
+        remove.title = `Удалить папку «${folder.name}»`;
+        remove.setAttribute('aria-label', remove.title);
+        remove.addEventListener('click', () => {
+          if (!window.confirm(`Удалить папку «${folder.name}»? Токены останутся без папки.`)) return;
+          void runCommand('token:folder:delete', { id: folder.id });
+        });
+        controls.append(rename, remove);
+        row.append(controls);
+      }
+      tokensList.append(row);
+    }
+  }
+  if (isGm && !unfiledTokens.length && !folders.length) {
+    const empty = document.createElement('li');
+    empty.className = 'sheet-catalog-empty-row';
+    empty.textContent = 'Токенов пока нет.';
+    tokensList.append(empty);
   }
 }
 
-function openSheetById(sheetId: string | undefined, compact = false): void {
+async function openSheetById(sheetId: string | undefined, compact = false, preview: 'overview' | 'mini' | undefined = undefined): Promise<void> {
+  const requestSequence = ++sheetRequestSequence;
   const sheet = sheetId ? roomState?.sheets.find((entry) => entry.id === sheetId) : undefined;
+  if (!sheetId) { showCanvasMessage('Лист токена недоступен.', true); return; }
+  if (identity?.role === 'player' && (preview || !sheet)) {
+    try {
+      const endpoint = apiUrl(`/api/sheets/${encodeURIComponent(sheetId)}${preview === 'overview' ? '?view=overview' : ''}`);
+      const response = await fetch(endpoint, { cache: 'no-store' });
+      if (requestSequence !== sheetRequestSequence) return;
+      if (!response.ok) {
+        showCanvasMessage('Лист токена недоступен.', true);
+        return;
+      }
+      const result = await response.json() as { sheet: CharacterSheet };
+      if (requestSequence !== sheetRequestSequence) return;
+      openSheet(result.sheet, compact, preview === 'overview' ? 'player-token-overview' : preview === 'mini' ? 'token-mini' : 'standard');
+      return;
+    } catch (error) {
+      if (requestSequence === sheetRequestSequence) {
+        showCanvasMessage(error instanceof Error ? error.message : 'Не удалось открыть лист токена.', true);
+      }
+      return;
+    }
+  }
   if (!sheet) { showCanvasMessage('Лист токена недоступен.', true); return; }
-  openSheet(sheet, compact);
+  openSheet(sheet, compact, preview === 'overview' ? 'token-overview' : preview === 'mini' ? 'token-mini' : 'standard');
 }
 
 function openTokenSheet(token: BoardToken): void {
   if (token.tokenId) {
     const libraryToken = roomState?.tokens?.find((entry) => entry.id === token.tokenId);
-    openSheetById(libraryToken?.sheetId ?? token.sheetId ?? undefined, true);
+    void openSheetById(libraryToken?.sheetId ?? token.sheetId ?? undefined, true, 'mini');
     return;
   }
-  openSheetById(token.sheetId ?? undefined, true);
+  void openSheetById(token.sheetId ?? undefined, true, 'mini');
 }
 
 async function placeOwnSheetToken(): Promise<void> {
@@ -3254,14 +3453,10 @@ async function placeOwnSheetToken(): Promise<void> {
   if (!sheet || !identity) return;
   if (sheet.assignedPlayerId !== identity.participantId) { showCanvasMessage('Размещать можно только свой лист.', true); return; }
   if (!sheet.portraitAssetId) { showCanvasMessage('Для создания токена сначала добавьте портрет персонажа.', true); return; }
-  const existing = allBoardTokens().find((entry) => entry.sheetId === sheet.id);
+  const existing = currentSceneTokens().find((entry) => entry.sheetId === sheet.id);
   if (existing) {
-    if (sceneView()?.boardTokens.some((entry) => entry.id === existing.id)) {
-      setSelectedToken(existing.id);
-      showCanvasMessage('Токен вашего листа уже размещён на доске.');
-    } else {
-      showCanvasMessage('Токен вашего листа размещён в другой сцене. Переключитесь на неё.');
-    }
+    setSelectedToken(existing.id);
+    showCanvasMessage('Токен вашего листа уже размещён на этой сцене.');
     return;
   }
   placingToken = true;
@@ -3269,8 +3464,8 @@ async function placeOwnSheetToken(): Promise<void> {
     const position = visibleCenterWorld(64);
     const result = await runCommandWithResult<{ boardTokenId?: string }>('sheet:token:place', { sheetId: sheet.id, x: position.x, y: position.y, size: 64 });
     if (!result?.boardTokenId) {
-      const placed = allBoardTokens().find((entry) => entry.sheetId === sheet.id);
-      if (placed && sceneView()?.boardTokens.some((entry) => entry.id === placed.id)) setSelectedToken(placed.id);
+      const placed = currentSceneTokens().find((entry) => entry.sheetId === sheet.id);
+      if (placed) setSelectedToken(placed.id);
       return;
     }
     selectedTokenId = result.boardTokenId;
@@ -3348,7 +3543,12 @@ function restoreFloatingSheetGeometry(): void {
   sheetPanel.style.bottom = 'auto';
 }
 
-function openSheet(sheet: CharacterSheet, compact = false) {
+function isReadOnlyTokenOverview(mode: SheetPresentationMode, sheet: CharacterSheet): boolean {
+  const isOverview = mode === 'token-overview' || mode === 'player-token-overview';
+  return isOverview && !(sheet.systemId === 'bleach-wtm' && identity?.role === 'gm');
+}
+
+function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPresentationMode = 'standard') {
   closeSheetRollPanel();
   if (!pendingSheetFocus || pendingSheetFocus.sheetId !== sheet.id) {
     if (location.hash) history.replaceState(null, '', `${location.pathname}${location.search}`);
@@ -3357,6 +3557,10 @@ function openSheet(sheet: CharacterSheet, compact = false) {
   const wasCompact = sheetPanelCompact;
   const modeChanged = compact !== sheetPanelCompact;
   sheetPanelCompact = compact;
+  sheetPresentationMode = presentation;
+  openSheetOverride = sheet.kind === 'token' && presentation === 'player-token-overview' ? sheet : undefined;
+  sheetPanel.classList.toggle('is-token-viewer', isReadOnlyTokenOverview(presentation, sheet));
+  sheetPanel.classList.toggle('is-token-viewer-player', presentation === 'player-token-overview');
   sheetPanel.classList.toggle('is-compact-sheet', compact);
   sheetPanel.classList.toggle('is-token-sheet', compact && sheet.kind === 'token');
   // The fixed sidebar is always expanded when it opens.
@@ -3385,10 +3589,13 @@ function closeSheetPanel() {
   const wasCompact = sheetPanelCompact;
   sheetGeneration += 1;
   openSheetId = undefined;
+  openSheetOverride = undefined;
+  sheetPresentationMode = 'standard';
   editingAbilityId = undefined;
   sheetPanel.hidden = true;
   sheetPanelCompact = false;
-  sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-token-sheet');
+  systemRollControlsHome.hidden = false;
+  sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
   saveSheetPanelPreference(wasCompact);
 }
 
@@ -3414,13 +3621,20 @@ function prepareSheetRoll(sheet: CharacterSheet, key: SheetCharacteristicKey, ch
 }
 
 function renderSheetPanel() {
-  const sheet = openSheetId ? (roomState?.sheets || []).find((entry) => entry.id === openSheetId) : undefined;
+  const sheet = openSheetId
+    ? openSheetOverride?.id === openSheetId
+      ? openSheetOverride
+      : (roomState?.sheets || []).find((entry) => entry.id === openSheetId)
+    : undefined;
   if (!sheet || !identity || !roomState) {
     const wasCompact = sheetPanelCompact;
     openSheetId = undefined;
+    openSheetOverride = undefined;
+    sheetPresentationMode = 'standard';
+    systemRollControlsHome.hidden = false;
     sheetPanel.hidden = true;
     sheetPanelCompact = false;
-    sheetPanel.classList.remove('nechronica-theme', 'bleach-theme', 'is-compact-sheet', 'is-token-sheet');
+    sheetPanel.classList.remove('nechronica-theme', 'bleach-theme', 'is-compact-sheet', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
     sheetHeaderActions.replaceChildren();
     closeSheetRollPanel();
     systemHost.closeTransientUi();
@@ -3431,7 +3645,9 @@ function renderSheetPanel() {
   sheetPanel.classList.toggle('bleach-theme', sheet.systemId === 'bleach-wtm');
   sheetPanel.classList.toggle('is-token-sheet', sheetPanelCompact && sheet.kind === 'token');
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
-  const canEdit = canEditSheet(sheet);
+  const readOnlyTokenOverview = isReadOnlyTokenOverview(sheetPresentationMode, sheet);
+  const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
+  systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview;
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   sheetNameHeading.textContent = sheet.characterName || 'Без имени';
   applyBoardFont(sheetNameHeading, sheet.fontFamily);
@@ -3459,18 +3675,23 @@ function renderSheetPanel() {
     sheetPortraitFallback.textContent = sheetInitial(sheet.characterName || sheet.assignedPlayerName || sheet.creatorName);
   }
   sheetEditToggle.hidden = !canEdit;
-  sheetEditToggle.textContent = sheetDialogMode === 'edit' ? 'Просмотр' : 'Редактировать';
+  sheetEditToggle.textContent = sheetDialogMode === 'edit' ? 'Просмотр' : sheetPanelCompact ? 'Ред.' : 'Редактировать';
   sheetEditToggle.setAttribute('aria-pressed', String(sheetDialogMode === 'edit'));
   const ownCharacterSheet = identity?.role === 'player'
     && tokenSystemEnabled()
     && sheet.kind === 'character'
     && sheet.assignedPlayerId === identity.participantId;
-  const ownTokenPlacement = ownCharacterSheet ? allBoardTokens().find((entry) => entry.sheetId === sheet.id) : undefined;
+  const ownTokenPlacement = ownCharacterSheet ? currentSceneTokens().find((entry) => entry.sheetId === sheet.id) : undefined;
+  const ownTokenElsewhere = ownCharacterSheet && !ownTokenPlacement
+    ? Boolean(placementOnOtherScene((entry) => entry.sheetId === sheet.id))
+    : false;
   sheetTokenPlace.hidden = !ownCharacterSheet;
   sheetTokenPlace.textContent = ownTokenPlacement ? 'Показать токен' : 'Создать токен';
   sheetTokenPlace.title = !sheet.portraitAssetId
     ? 'Для создания токена сначала добавьте портрет персонажа'
-    : ownTokenPlacement ? 'Токен уже на доске — перейти к нему' : 'Создать токен из портрета и добавить на доску';
+    : ownTokenPlacement ? 'Токен уже на этой сцене — перейти к нему'
+      : ownTokenElsewhere ? 'На другой сцене уже есть размещение — создать независимое размещение здесь'
+        : 'Создать токен из портрета и добавить на доску';
   const editing = canChangeSheetStructure(sheetDialogMode, canEdit);
   sheetContent.replaceChildren();
   sheetHeaderActions.replaceChildren();
@@ -3526,7 +3747,9 @@ function renderSheetPanel() {
   systemHost.renderSheet(sheet, {
     editing,
     canEdit,
-    canRoll: sheet.systemId === 'bleach-wtm' ? canEdit : canPrepareSheetRoll(sheet),
+    canRoll: readOnlyTokenOverview
+      ? false
+      : sheet.systemId === 'bleach-wtm' ? canEdit : canPrepareSheetRoll(sheet),
     ...(focus ? { focus: { collection: focus.collection, id: focus.id } } : {}),
   });
   if (focus) pendingSheetFocus = undefined;
@@ -4424,17 +4647,28 @@ bleachCatalogOpen.addEventListener('click', () => {
   closeMenus();
 });
 select<HTMLButtonElement>('#tokens-toggle').addEventListener('click', () => {
-  if (identity?.role !== 'gm' || !tokenSystemEnabled()) return;
+  if (!tokenSystemEnabled()) return;
   tokensPanel.hidden = !tokensPanel.hidden;
   select<HTMLButtonElement>('#tokens-toggle').setAttribute('aria-expanded', String(!tokensPanel.hidden));
-  if (!tokensPanel.hidden) renderTokensLibrary();
+  if (!tokensPanel.hidden) {
+    activeTokenFolderId = undefined;
+    renderTokensLibrary();
+  }
 });
 select<HTMLButtonElement>('#tokens-close').addEventListener('click', () => {
   tokensPanel.hidden = true;
+  activeTokenFolderId = undefined;
+  renderTokensLibrary();
   select<HTMLButtonElement>('#tokens-toggle').setAttribute('aria-expanded', 'false');
 });
 select<HTMLButtonElement>('#token-create').addEventListener('click', () => openTokenDialog('create'));
 select<HTMLButtonElement>('#token-create-from-panel').addEventListener('click', () => openTokenDialog('create'));
+select<HTMLButtonElement>('#token-folder-create').addEventListener('click', () => {
+  if (identity?.role !== 'gm') return;
+  const name = window.prompt('Название папки');
+  if (name === null) return;
+  void runCommand('token:folder:create', { name });
+});
 select<HTMLButtonElement>('#token-dialog-close').addEventListener('click', () => tokenDialog.close());
 select<HTMLButtonElement>('#token-dialog-cancel').addEventListener('click', () => tokenDialog.close());
 select<HTMLButtonElement>('#token-dialog-save').addEventListener('click', () => void saveTokenDialog());

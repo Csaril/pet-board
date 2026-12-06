@@ -79,7 +79,7 @@ import '../styles/global.css';
               <button id="sheets-toggle" class="tool-button menu-item" type="button" aria-controls="sheets-panel" aria-expanded="false"><span class="topbar-nav-icon" aria-hidden="true">▤</span> Листы</button>
             </div>
           </section>
-          <section class="topbar-group gm-only" data-topbar-group="tokens" aria-label="Токены" hidden>
+          <section class="topbar-group" data-topbar-group="tokens" aria-label="Токены" hidden>
             <span class="topbar-group-label">Токены</span>
             <div class="topbar-group-actions">
               <button id="tokens-toggle" class="tool-button menu-item" type="button" aria-controls="tokens-panel" aria-expanded="false"><span class="topbar-nav-icon" aria-hidden="true">◉</span> Токены</button>
@@ -299,10 +299,10 @@ import '../styles/global.css';
         <ul id="sheets-list" class="sheets-list"></ul>
       </aside>
 
-      <aside id="tokens-panel" class="library-panel tokens-panel gm-only" data-manual-visibility="true" hidden>
-        <div class="panel-heading"><div><p class="eyebrow">Nechronica</p><h2>Токены</h2></div><button id="tokens-close" class="icon-button" type="button" aria-label="Закрыть библиотеку токенов">×</button></div>
-        <p class="panel-note">Токен хранит собственный лист. Один токен можно разместить на доске только один раз.</p>
-        <button id="token-create-from-panel" class="upload-button" type="button">Создать токен</button>
+      <aside id="tokens-panel" class="library-panel tokens-panel" data-manual-visibility="true" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">Комната</p><h2>Токены</h2></div><button id="tokens-close" class="icon-button" type="button" aria-label="Закрыть библиотеку токенов">×</button></div>
+        <p class="panel-note">Откройте доступный лист токена для просмотра.</p>
+        <div class="token-library-folder-actions"><button id="token-folder-create" class="secondary" type="button">Создать папку</button><button id="token-create-from-panel" type="button">Создать токен</button></div>
         <ul id="tokens-list" class="assets-list tokens-list"></ul>
       </aside>
     </main>

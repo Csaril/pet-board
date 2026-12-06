@@ -418,14 +418,18 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     const context = withContext(request, reply);
     if (!context) return;
     reply.header('Cache-Control', 'no-store');
-    return { sheets: context.store.getSheetsFor(context.identity) };
+    const sheets = context.store.getSheetsFor(context.identity);
+    return { sheets: context.identity.role === 'gm' ? sheets : sheets.filter((sheet) => sheet.kind !== 'token') };
   });
 
   app.get('/api/sheets/:id', async (request, reply) => {
     const context = withContext(request, reply);
     if (!context) return;
     const { id } = request.params as { id: string };
-    const sheet = context.store.getSheetFor(id, context.identity);
+    const query = request.query as { view?: unknown };
+    const sheet = query.view === 'overview'
+      ? context.store.getSheetOverviewFor(id, context.identity)
+      : context.store.getSheetFor(id, context.identity);
     if (!sheet) return reply.code(404).send({ error: 'Лист персонажа не найден.' });
     reply.header('Cache-Control', 'no-store');
     return { sheet };

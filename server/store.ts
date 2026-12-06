@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
 import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
@@ -92,7 +92,11 @@ type SheetRow = {
   system_data_json: string | null; sheet_kind: CharacterSheetKind;
   font_family: BoardFontFamily; created_at: string; updated_at: string;
 };
-type TokenRow = { id: string; name: string; asset_id: string; sheet_id: string; created_at: string; updated_at: string };
+type TokenRow = {
+  id: string; name: string; asset_id: string; sheet_id: string; folder_id: string | null;
+  visible_to_players: number; created_at: string; updated_at: string;
+};
+type TokenFolderRow = { id: string; name: string; order_index: number; created_at: string };
 type BoardTokenRow = {
   id: string; token_id: string | null; sheet_id: string | null; layer_id: string;
   x: number; y: number; width: number; height: number; order_index: number;
@@ -282,13 +286,18 @@ function toAbility(row: AbilityRow): CharacterSheetAbility {
   };
 }
 function toToken(row: TokenRow): NechronicaToken {
-  return { id: row.id, name: row.name, assetId: row.asset_id, sheetId: row.sheet_id, createdAt: row.created_at, updatedAt: row.updated_at };
+  return {
+    id: row.id, name: row.name, assetId: row.asset_id, sheetId: row.sheet_id,
+    folderId: row.folder_id, visibleToPlayers: row.visible_to_players === 1,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
 }
 type BoardTokenJoinedRow = BoardTokenRow & {
   resolved_name: string | null;
   resolved_asset_id: string | null;
   resolved_owner_id: string | null;
   resolved_sheet_id: string | null;
+  resolved_visible_to_players: number | null;
 };
 function toBoardToken(row: BoardTokenJoinedRow): BoardToken {
   let statuses: BleachTokenStatus[] = [];
@@ -305,8 +314,21 @@ function toBoardToken(row: BoardTokenJoinedRow): BoardToken {
     id: row.id, tokenId: row.token_id, sheetId: row.resolved_sheet_id ?? row.sheet_id, layerId: row.layer_id,
     x: row.x, y: row.y, width: row.width, height: row.height, orderIndex: row.order_index,
     name: row.resolved_name ?? '', assetId: row.resolved_asset_id, ownerId: row.resolved_owner_id,
-    statuses,
+    statuses, visibleToPlayers: row.resolved_visible_to_players === null
+      ? null
+      : row.resolved_visible_to_players === 1,
   };
+}
+function toTokenFolder(row: TokenFolderRow): TokenFolder {
+  return { id: row.id, name: row.name, orderIndex: row.order_index, createdAt: row.created_at };
+}
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+function overviewNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 function isInitiativeEntry(value: unknown): value is InitiativeEntry {
@@ -552,10 +574,18 @@ export class RoomStore {
         name TEXT NOT NULL,
         asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
         sheet_id TEXT NOT NULL UNIQUE REFERENCES character_sheets(id) ON DELETE CASCADE,
+        folder_id TEXT REFERENCES token_folders(id) ON DELETE SET NULL,
+        visible_to_players INTEGER NOT NULL DEFAULT 0 CHECK (visible_to_players IN (0, 1)),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       CREATE INDEX IF NOT EXISTS nechronica_tokens_asset ON nechronica_tokens(asset_id);
+      CREATE TABLE IF NOT EXISTS token_folders (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        order_index INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS board_tokens (
         id TEXT PRIMARY KEY,
         token_id TEXT REFERENCES nechronica_tokens(id) ON DELETE CASCADE,
@@ -612,6 +642,7 @@ export class RoomStore {
     this.migrateParticipantsAndSessions();
     this.migrateBoardTokenStatuses();
     this.migrateBoardTokenUniqueness();
+    this.migrateTokenLibraryFields();
     this.db.exec('CREATE INDEX IF NOT EXISTS sessions_participant ON sessions(participant_id)');
     const sheetColumns = this.db.pragma('table_info(character_sheets)') as Array<{ name: string }>;
     if (sheetColumns.length > 0 && !sheetColumns.some((column) => column.name === 'creator_id')) {
@@ -920,6 +951,24 @@ export class RoomStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS board_tokens_sheet ON board_tokens(sheet_id)');
     const violations = this.db.pragma('foreign_key_check') as unknown[];
     if (violations.length > 0) throw new Error('Не удалось проверить целостность размещений токенов после миграции.');
+  }
+
+  /** Existing NPC tokens remain private until the GM explicitly reveals them. */
+  private migrateTokenLibraryFields(): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS token_folders (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      order_index INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    const columns = this.db.pragma('table_info(nechronica_tokens)') as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === 'folder_id')) {
+      this.db.exec('ALTER TABLE nechronica_tokens ADD COLUMN folder_id TEXT REFERENCES token_folders(id) ON DELETE SET NULL');
+    }
+    if (!columns.some((column) => column.name === 'visible_to_players')) {
+      this.db.exec('ALTER TABLE nechronica_tokens ADD COLUMN visible_to_players INTEGER NOT NULL DEFAULT 0 CHECK (visible_to_players IN (0, 1))');
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS nechronica_tokens_folder ON nechronica_tokens(folder_id)');
   }
 
   /**
@@ -1700,6 +1749,43 @@ export class RoomStore {
     const row = this.db.prepare('SELECT * FROM nechronica_tokens WHERE sheet_id = ?').get(sheetId) as TokenRow | undefined;
     return row ? toToken(row) : undefined;
   }
+  getTokensFor(identity: Identity): NechronicaToken[] {
+    const query = identity.role === 'gm'
+      ? 'SELECT * FROM nechronica_tokens ORDER BY created_at ASC, rowid ASC'
+      : 'SELECT * FROM nechronica_tokens WHERE visible_to_players = 1 ORDER BY created_at ASC, rowid ASC';
+    return (this.db.prepare(query).all() as TokenRow[]).map(toToken);
+  }
+  getTokenFoldersFor(identity: Identity): TokenFolder[] {
+    const query = identity.role === 'gm'
+      ? 'SELECT * FROM token_folders ORDER BY order_index ASC, created_at ASC, rowid ASC'
+      : `SELECT DISTINCT folder.*
+        FROM token_folders AS folder
+        JOIN nechronica_tokens AS token ON token.folder_id = folder.id
+        WHERE token.visible_to_players = 1
+        ORDER BY folder.order_index ASC, folder.created_at ASC, folder.id ASC`;
+    return (this.db.prepare(query).all() as TokenFolderRow[]).map(toTokenFolder);
+  }
+  createTokenFolder(name: string): TokenFolder {
+    const id = randomUUID();
+    const orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM token_folders').get() as { next: number }).next;
+    this.db.prepare('INSERT INTO token_folders (id, name, order_index) VALUES (?, ?, ?)').run(id, name, orderIndex);
+    const row = this.db.prepare('SELECT * FROM token_folders WHERE id = ?').get(id) as TokenFolderRow;
+    return toTokenFolder(row);
+  }
+  renameTokenFolder(id: string, name: string): boolean {
+    return this.db.prepare('UPDATE token_folders SET name = ? WHERE id = ?').run(name, id).changes > 0;
+  }
+  deleteTokenFolder(id: string): boolean {
+    return this.db.prepare('DELETE FROM token_folders WHERE id = ?').run(id).changes > 0;
+  }
+  setTokenFolder(tokenId: string, folderId: string | null): boolean {
+    return this.db.prepare('UPDATE nechronica_tokens SET folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(folderId, tokenId).changes > 0;
+  }
+  setTokenVisibility(tokenId: string, visibleToPlayers: boolean): boolean {
+    return this.db.prepare('UPDATE nechronica_tokens SET visible_to_players = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(visibleToPlayers ? 1 : 0, tokenId).changes > 0;
+  }
   /** Creates the token entity and its dedicated sheet in one transaction. */
   createToken(token: TokenInput, sheet: SheetInput): void {
     this.db.transaction(() => {
@@ -1735,7 +1821,8 @@ export class RoomStore {
       COALESCE(source.name, sheet.character_name) AS resolved_name,
       COALESCE(sheet.token_asset_id, source.asset_id, sheet.portrait_asset_id) AS resolved_asset_id,
       sheet.assigned_player_id AS resolved_owner_id,
-      COALESCE(token.sheet_id, source.sheet_id) AS resolved_sheet_id
+      COALESCE(token.sheet_id, source.sheet_id) AS resolved_sheet_id,
+      source.visible_to_players AS resolved_visible_to_players
       FROM board_tokens AS token
       LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
       LEFT JOIN character_sheets AS sheet ON sheet.id = COALESCE(token.sheet_id, source.sheet_id)`;
@@ -1759,6 +1846,7 @@ export class RoomStore {
     return (this.db.prepare(`${this.boardTokenQuery()}
       JOIN board_layers AS layer ON layer.id = token.layer_id
       WHERE layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
+        AND (token.token_id IS NULL OR source.visible_to_players = 1)
       ORDER BY token.order_index ASC`).all(scene) as BoardTokenJoinedRow[]).map(toBoardToken);
   }
   findBoardTokenByTokenId(tokenId: string): BoardToken | undefined {
@@ -2004,12 +2092,14 @@ export class RoomStore {
    * a player's assigned sheet. GM-only or invisible layers never qualify.
    */
   private playerVisibleTokenSheetIds(scene: BoardScene = this.activeScene): string[] {
-    const rows = this.db.prepare(`SELECT DISTINCT COALESCE(token.sheet_id, source.sheet_id) AS sheet_id
+    const rows = this.db.prepare(`SELECT sheet_id FROM nechronica_tokens WHERE visible_to_players = 1
+      UNION
+      SELECT DISTINCT COALESCE(token.sheet_id, source.sheet_id) AS sheet_id
       FROM board_tokens AS token
       JOIN board_layers AS layer ON layer.id = token.layer_id
       LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
-      WHERE layer.audience = 'all-players' AND layer.visible = 1
-        AND layer.scene = ?
+      WHERE layer.audience = 'all-players' AND layer.visible = 1 AND layer.scene = ?
+        AND (token.token_id IS NULL OR source.visible_to_players = 1)
         AND COALESCE(token.sheet_id, source.sheet_id) IS NOT NULL`).all(scene) as Array<{ sheet_id: string }>;
     return rows.map((row) => row.sheet_id);
   }
@@ -2031,6 +2121,48 @@ export class RoomStore {
       return projectBleachSheetForViewer(projectSheetForViewer(sheet, identity.role), identity.role);
     }
     return undefined;
+  }
+  /** Player token-menu previews receive only the permitted header projection. */
+  getSheetOverviewFor(id: string, identity: Identity): CharacterSheet | undefined {
+    const sheet = this.getSheetFor(id, identity);
+    if (!sheet || identity.role !== 'player' || sheet.kind !== 'token') return sheet;
+    if (sheet.systemId === 'nechronica') {
+      const source = asRecord(sheet.systemData);
+      const profile = asRecord(source?.profile);
+      return {
+        ...sheet,
+        characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+        fate: 0,
+        counters: [],
+        abilities: [],
+        systemData: {
+          schemaVersion: overviewNumber(source?.schemaVersion) || 1,
+          profile: {
+            maxAp: overviewNumber(profile?.maxAp),
+            currentAp: overviewNumber(profile?.currentAp),
+            deployment: null,
+            approval: 0,
+          },
+          abilities: [],
+          bodyParts: { head: [], arms: [], torso: [], legs: [] },
+          fetters: [],
+          info: {
+            position: '', mainClass: '', secondaryClass: '', premonition: '',
+            armaments: 0, mutations: 0, enhancements: 0, notes: '',
+          },
+          memories: [],
+        },
+      };
+    }
+    if (sheet.systemId === 'bleach-wtm') return sheet;
+    return {
+      ...sheet,
+      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+      fate: 0,
+      counters: [],
+      abilities: [],
+      systemData: null,
+    };
   }
   getSheetsByAssignedPlayer(participantId: string, systemId?: string): CharacterSheet[] {
     const active = this.fixedSystem;
@@ -2296,6 +2428,9 @@ export class RoomStore {
    */
   private isAssetUsedByVisibleTokenSheet(assetId: string, visibleTokenSheetIds?: readonly string[]): boolean {
     const ids = visibleTokenSheetIds ?? this.playerVisibleTokenSheetIds();
+    const publicTokenImage = this.db.prepare('SELECT 1 FROM nechronica_tokens WHERE asset_id = ? AND visible_to_players = 1 LIMIT 1')
+      .get(assetId);
+    if (publicTokenImage) return true;
     if (!ids.length) return false;
     const rows = this.db.prepare(`SELECT system_data_json FROM character_sheets
       WHERE id IN (${ids.map(() => '?').join(', ')}) AND system_data_json IS NOT NULL AND instr(system_data_json, ?) > 0`)
@@ -2353,9 +2488,13 @@ export class RoomStore {
     };
     const sheets = this.getSheetsFor(identity, memo);
     const scene = this.sceneSnapshot(activeScene, identity);
+    const tokenDirectory = tokensSupported
+      ? { tokens: this.getTokensFor(identity), tokenFolders: this.getTokenFoldersFor(identity) }
+      : {};
     const common = {
       activeScene,
       ...scene,
+      ...tokenDirectory,
       system: { ...roomSystem, capabilities: { battleMap: battleSupported, tokens: tokensSupported } },
       diceRolls: this.getDiceRolls(),
       initiative: this.initiativeForViewer(identity, sheets),
@@ -2365,10 +2504,9 @@ export class RoomStore {
       bleachCatalog: getBleachCatalogFor(this, identity),
     };
     if (role === 'gm') {
-      const tokens = this.getTokens();
       return battleSupported
-        ? { ...common, battle: this.sceneSnapshot('battle', identity), assets: this.getAssets(), tokens }
-        : { ...common, assets: this.getAssets(), tokens };
+        ? { ...common, battle: this.sceneSnapshot('battle', identity), assets: this.getAssets() }
+        : { ...common, assets: this.getAssets() };
     }
     const availableAssets = this.getAssets().filter((asset) => this.canReadAsset(asset.id, identity, activeScene, memo));
     return { ...common, availableAssets };
