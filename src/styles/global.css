@@ -3559,6 +3559,388 @@ button.secondary.bleach-wtm-expand-btn:hover {
 }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-thumb.sheet-portrait-fallback { font-size: 12px; }
 
+/* Saved roll presets in the «Приёмы» tab. */
+.bleach-wtm-techniques-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bleach-wtm-techniques-headings { display: grid; gap: 3px; min-width: 0; }
+/* In the large sheet the «Пресет» button sits at the left edge of the tab. */
+.floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .bleach-wtm-techniques-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .bleach-wtm-techniques-headings {
+  flex: 1 1 auto;
+}
+.floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .bleach-wtm-techniques-head .bleach-wtm-preset-add {
+  order: -1;
+  margin-right: auto;
+  align-self: flex-start;
+}
+.bleach-wtm-techniques-headings h3 {
+  margin: 0;
+  color: var(--text-label);
+  font-size: 12px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-wtm-preset-add {
+  width: auto;
+  height: 30px;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bleach-wtm-preset-add:hover { background: var(--hover-bg); }
+.bleach-wtm-presets-list { display: grid; gap: 8px; }
+.bleach-wtm-preset-card {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--content-surface);
+  box-shadow: 0 1px 2px var(--shadow-control);
+}
+.bleach-wtm-preset-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.bleach-wtm-preset-title { display: grid; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.bleach-wtm-preset-name { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.bleach-wtm-preset-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.bleach-wtm-preset-type,
+.bleach-wtm-preset-hado-badge,
+.bleach-wtm-preset-option-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-tertiary);
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  white-space: nowrap;
+}
+.bleach-wtm-preset-type.is-attack { border-color: var(--danger-text); color: var(--danger-text); }
+.bleach-wtm-preset-hado-badge { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.bleach-wtm-preset-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-left: auto; }
+.bleach-wtm-preset-actions button {
+  width: auto;
+  height: 26px;
+  margin: 0;
+  padding: 0 9px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.bleach-wtm-preset-actions .bleach-wtm-preset-run {
+  border-color: var(--accent-border);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 700;
+}
+.bleach-wtm-preset-formula { color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.bleach-wtm-preset-main-ability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-wtm-preset-main-label {
+  color: var(--text-label);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.bleach-wtm-preset-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, calc(100vw - 28px));
+  height: min(760px, calc(100vh - 28px));
+  height: min(760px, calc(100dvh - 28px));
+  max-width: none;
+  max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: 0 22px 70px var(--shadow-float);
+}
+.bleach-wtm-preset-dialog::backdrop { background: var(--overlay); }
+.bleach-wtm-preset-dialog-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.bleach-wtm-preset-dialog-titles { display: grid; gap: 3px; min-width: 0; }
+.bleach-wtm-preset-dialog-titles h2 { margin: 0; font-size: 18px; }
+.bleach-wtm-preset-dialog-titles .panel-note { margin: 0; }
+.bleach-wtm-preset-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.bleach-wtm-preset-dialog-actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-secondary);
+}
+.bleach-wtm-preset-dialog-actions button {
+  width: auto;
+  min-width: 110px;
+  margin: 0;
+}
+.bleach-wtm-preset-editor-form { display: grid; gap: 14px; }
+.bleach-wtm-preset-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+.bleach-wtm-field select {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+.bleach-wtm-preset-selection { display: grid; gap: 6px; }
+.bleach-wtm-preset-stat-selects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.bleach-wtm-preset-stat-select { width: 100%; min-width: 0; }
+.bleach-wtm-preset-stat-hint {
+  height: 15px;
+  min-height: 15px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--danger-text);
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  visibility: hidden;
+}
+.bleach-wtm-preset-stat-hint.is-visible { visibility: visible; }
+.bleach-wtm-preset-modifiers { display: grid; gap: 8px; }
+.bleach-wtm-preset-modifier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.bleach-wtm-preset-mechanics { display: grid; gap: 6px; min-height: 0; }
+.bleach-wtm-preset-mechanics-scroll {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.bleach-wtm-preset-option {
+  display: grid;
+  gap: 8px;
+  padding: 2px 0 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.bleach-wtm-preset-option:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.bleach-wtm-preset-option-toggle { margin: 0; }
+.bleach-wtm-preset-option-hint {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.35;
+}
+.bleach-wtm-preset-abilities {
+  display: grid;
+  gap: 6px;
+  padding-top: 2px;
+}
+.bleach-wtm-preset-abilities .panel-note { margin: 0; }
+.bleach-wtm-preset-ability-slots {
+  display: grid;
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.bleach-wtm-preset-dialog-body::-webkit-scrollbar,
+.bleach-wtm-preset-mechanics-scroll::-webkit-scrollbar,
+.bleach-wtm-preset-ability-slots::-webkit-scrollbar { width: 8px; }
+.bleach-wtm-preset-dialog-body::-webkit-scrollbar-track,
+.bleach-wtm-preset-mechanics-scroll::-webkit-scrollbar-track,
+.bleach-wtm-preset-ability-slots::-webkit-scrollbar-track { background: transparent; }
+.bleach-wtm-preset-dialog-body::-webkit-scrollbar-thumb,
+.bleach-wtm-preset-mechanics-scroll::-webkit-scrollbar-thumb,
+.bleach-wtm-preset-ability-slots::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--border);
+  background-clip: padding-box;
+}
+.bleach-wtm-preset-dialog-body::-webkit-scrollbar-thumb:hover,
+.bleach-wtm-preset-mechanics-scroll::-webkit-scrollbar-thumb:hover,
+.bleach-wtm-preset-ability-slots::-webkit-scrollbar-thumb:hover { background: var(--border-strong); background-clip: padding-box; }
+.bleach-wtm-preset-ability-slot { display: flex; align-items: center; gap: 6px; }
+.bleach-wtm-preset-ability-slot select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+.bleach-wtm-preset-ability-slot-remove {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+}
+.bleach-wtm-preset-ability-slot-remove:hover {
+  border-color: var(--danger-text);
+  background: var(--hover-bg);
+  color: var(--danger-text);
+}
+button.bleach-wtm-preset-ability-add {
+  justify-self: start;
+  width: max-content;
+  max-width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 11px;
+}
+@media (max-width: 560px) {
+  .bleach-wtm-preset-stat-selects { grid-template-columns: 1fr; }
+  .bleach-wtm-preset-dialog {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 10px;
+  }
+  .bleach-wtm-preset-dialog-body { padding: 12px; }
+  .bleach-wtm-preset-dialog-head,
+  .bleach-wtm-preset-dialog-actions { padding-left: 12px; padding-right: 12px; }
+  .bleach-wtm-preset-mechanics-scroll { max-height: 180px; }
+  .bleach-wtm-preset-ability-slots { max-height: 144px; }
+}
+.bleach-wtm-preset-ability-names { display: flex; flex-wrap: wrap; gap: 4px; }
+.bleach-wtm-preset-ability-name {
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--surface-tertiary);
+  color: var(--text-primary);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+/* Linked abilities in the ability editor and on the ability card. */
+.bleach-wtm-ability-links { display: grid; gap: 5px; }
+.bleach-wtm-ability-links-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.bleach-wtm-ability-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.bleach-wtm-ability-link input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.bleach-wtm-ability-linked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-wtm-ability-linked-label {
+  color: var(--text-label);
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+/* Preset context inside the published roll card. */
+.bleach-roll-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.bleach-roll-context-preset {
+  padding: 1px 7px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.bleach-roll-context-linked { overflow-wrap: anywhere; }
+.dice-entry-reference-card.is-inline-ability { margin-top: 4px; }
+
 /* Exp/weapon blocks: quieter tables, clear amount and total emphasis. */
 .bleach-wtm-table-wrap {
   border-color: var(--border-subtle);

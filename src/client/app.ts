@@ -2826,6 +2826,33 @@ function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
   return item;
 }
 
+function renderBleachAbilityContext(reference: NonNullable<DiceRollEntry['reference']>): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'dice-entry-reference-card is-inline-ability';
+  const head = document.createElement('div');
+  head.className = 'dice-entry-reference-head';
+  if (reference.imageAssetId) {
+    const image = document.createElement('img');
+    image.className = 'dice-reference-image';
+    image.src = assetUrl(reference.imageAssetId);
+    image.alt = reference.name ? `Изображение: ${reference.name}` : 'Изображение';
+    image.loading = 'lazy';
+    head.append(image);
+  }
+  const name = document.createElement('strong');
+  name.className = 'dice-entry-reference-name';
+  name.textContent = reference.name || 'Способность';
+  head.append(name);
+  card.append(head);
+  if (reference.description.trim()) {
+    const description = document.createElement('div');
+    description.className = 'dice-entry-reference-description';
+    description.textContent = reference.description;
+    card.append(description);
+  }
+  return card;
+}
+
 function renderBleachEntry(roll: DiceRollEntry): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'dice-entry dice-entry-bleach';
@@ -2855,6 +2882,7 @@ function renderBleachEntry(roll: DiceRollEntry): HTMLLIElement {
     detail.textContent = `${roll.characteristicName || 'Bleach-WTM'} · Успехов: ${roll.total}`;
     item.append(detail);
   }
+  if (roll.reference?.type === 'ability') item.append(renderBleachAbilityContext(roll.reference));
   return item;
 }
 

@@ -443,6 +443,10 @@ export interface BleachRollDetails {
   criticalFailures: number;
   criticalSuccesses: number;
   dice: BleachRollDie[];
+  /** Saved roll preset that produced this entry; absent for manual rolls. */
+  presetName?: string;
+  /** Direct links of the main ability, frozen for the history card. */
+  linkedAbilities?: Array<{ id: string; name: string }>;
 }
 
 export interface BleachAttackSnapshot {

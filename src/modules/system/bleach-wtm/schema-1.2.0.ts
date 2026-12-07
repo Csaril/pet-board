@@ -83,6 +83,9 @@ export const BLEACH_WTM_LIMITS = {
   maxExpenses: 400,
   maxEffects: 100,
   maxGalleryImages: 50,
+  presetName: 80,
+  maxPresets: 50,
+  maxLinkedAbilities: 20,
 } as const;
 
 export type BleachWtmAttributes = Record<BleachWtmAttributeKey, number>;

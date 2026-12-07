@@ -31,6 +31,7 @@ import {
   type BleachWtmViewerStats,
 } from './schema-1.2.0.js';
 import { bleachWtmGallery, type BleachWtmImage } from './schema.js';
+import { BLEACH_DICE_MODIFIER_LIMIT, type BleachStatRef } from './roll-1.2.0.js';
 import {
   BLEACH_WTM_MECHANIC_IDS,
   bleachWtmDeriveStatEffects,
@@ -62,6 +63,15 @@ export {
 export { BleachWtmSheetSchemaError } from './schema-1.2.0.js';
 export { createDefaultAttributes, createDefaultSkills } from './schema-1.2.0.js';
 
+export const BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT = 80;
+export const BLEACH_WTM_ABILITY_FOLDERS_MAX = 100;
+
+export interface BleachWtmAbilityFolder {
+  id: string;
+  name: string;
+  orderIndex: number;
+}
+
 export interface BleachWtmAbility {
   id: string;
   name: string;
@@ -75,6 +85,54 @@ export interface BleachWtmAbility {
   orderIndex: number;
   /** Registered mechanic binding; immutable through sheet commands. */
   mechanicId: BleachWtmMechanicId | null;
+  /** Direct links used only for chat context; never executed as separate rolls. */
+  linkedAbilityIds?: string[];
+  /** Personal folder on this sheet; absent/null means unsorted. */
+  folderId?: string | null;
+}
+
+export type BleachWtmRollType = 'check' | 'attack';
+
+/** User-configured roll values persisted with a preset. */
+export interface BleachWtmRollPresetOptions {
+  diceModifier: number;
+  attackDamageModifier: number;
+  hadoEnabled: boolean;
+  hadoDamage: number;
+  heiligPfeil: number;
+}
+
+export function defaultBleachWtmRollPresetOptions(): BleachWtmRollPresetOptions {
+  return {
+    diceModifier: 0,
+    attackDamageModifier: 0,
+    hadoEnabled: false,
+    hadoDamage: 0,
+    heiligPfeil: 0,
+  };
+}
+
+/**
+ * A saved way to launch the existing `dice:bleach` roll. The preset stores the
+ * user-configured numeric modifiers and mechanic toggles; automatic bonuses,
+ * penalties, resources and ability effects are recalculated by the server on
+ * every execution.
+ */
+export interface BleachWtmRollPreset {
+  id: string;
+  name: string;
+  /**
+   * Abilities explicitly selected for the chat card. The first existing entry
+   * becomes the main reference; the rest are listed as related abilities.
+   */
+  abilityIds?: string[];
+  /** Legacy single-ability field, normalized to the first entry of abilityIds. */
+  abilityId: string | null;
+  mode: 'components';
+  selection: BleachStatRef[];
+  rollType: BleachWtmRollType;
+  options: BleachWtmRollPresetOptions;
+  orderIndex: number;
 }
 
 export interface BleachWtmResources {
@@ -105,7 +163,11 @@ export interface BleachWtmV4SheetData {
   experienceAvailable: number;
   experienceExpenses: BleachWtmExperienceExpense[];
   abilities: BleachWtmAbility[];
+  /** Additive personal ability folders scoped strictly to this sheet. */
+  abilityFolders?: BleachWtmAbilityFolder[];
   effects: BleachWtmSpecialEffect[];
+  /** Additive field; older sheets simply omit it. */
+  presets?: BleachWtmRollPreset[];
   /** Present only in the server-side player projection of an NPC token. */
   viewer?: BleachWtmViewerStats;
 }
@@ -171,7 +233,9 @@ export function createDefaultBleachWtmV4SheetData(): BleachWtmV4SheetData {
     experienceAvailable: 0,
     experienceExpenses: [],
     abilities: [],
+    abilityFolders: [],
     effects: [],
+    presets: [],
   };
   const derived = calculateBleachWtmDerived(base);
   base.resources.hp = Math.max(0, derived.maxHp);
@@ -359,6 +423,104 @@ function parseModifiers(raw: unknown): BleachWtmModifiers {
   };
 }
 
+function parseLinkedIds(raw: unknown, selfId: string): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const value of raw) {
+    const id = shortId(value);
+    if (!id || id === selfId || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    if (result.length >= BLEACH_WTM_LIMITS.maxLinkedAbilities) break;
+  }
+  return result;
+}
+
+function parsePresetSelection(raw: unknown): BleachStatRef[] {
+  if (!Array.isArray(raw) || raw.length !== 2) return [];
+  const result: BleachStatRef[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) return [];
+    const kind = entry.kind === 'attribute' || entry.kind === 'skill' ? entry.kind : null;
+    if (!kind || typeof entry.key !== 'string') return [];
+    const key = entry.key;
+    if (kind === 'attribute' ? !isBleachWtmAttributeKey(key) : !isBleachWtmSkillKey(key)) return [];
+    const unique = `${kind}:${key}`;
+    if (seen.has(unique)) return [];
+    seen.add(unique);
+    result.push({ kind, key });
+  }
+  return result;
+}
+
+function parsePresetAbilityIds(entry: Record<string, unknown>): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(entry.abilityIds)) {
+    for (const value of entry.abilityIds) {
+      const id = shortId(value);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  if (!result.length) {
+    const legacyId = shortId(entry.abilityId);
+    if (legacyId) result.push(legacyId);
+  }
+  return result;
+}
+
+function parsePresetOptions(raw: unknown): BleachWtmRollPresetOptions {
+  const options = isRecord(raw) ? raw : {};
+  return {
+    diceModifier: clampInt(options.diceModifier, 0, -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT),
+    attackDamageModifier: clampInt(
+      options.attackDamageModifier,
+      0,
+      BLEACH_WTM_LIMITS.modifierMin,
+      BLEACH_WTM_LIMITS.modifierMax,
+    ),
+    hadoEnabled: options.hadoEnabled === true,
+    hadoDamage: clampInt(options.hadoDamage, 0, BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax),
+    heiligPfeil: clampInt(options.heiligPfeil, 0, 0, BLEACH_WTM_LIMITS.statMax),
+  };
+}
+
+function parsePresets(raw: unknown): BleachWtmRollPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const list: BleachWtmRollPreset[] = [];
+  const seen = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) continue;
+    const id = shortId(entry.id);
+    if (!id || seen.has(id)) continue;
+    const selection = parsePresetSelection(entry.selection);
+    if (selection.length !== 2) continue;
+    const rollType = entry.rollType === 'attack'
+      ? 'attack'
+      : entry.rollType === 'check' ? 'check' : null;
+    if (!rollType) continue;
+    const abilityIds = parsePresetAbilityIds(entry);
+    seen.add(id);
+    list.push({
+      id,
+      name: str(entry.name, BLEACH_WTM_LIMITS.presetName),
+      abilityIds,
+      abilityId: abilityIds[0] ?? null,
+      mode: 'components',
+      selection,
+      rollType,
+      options: parsePresetOptions(entry.options),
+      orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
+    });
+    if (list.length >= BLEACH_WTM_LIMITS.maxPresets) break;
+  }
+  return list;
+}
+
 function parseExpenses(raw: unknown): BleachWtmExperienceExpense[] {
   if (!Array.isArray(raw)) return [];
   const list: BleachWtmExperienceExpense[] = [];
@@ -378,7 +540,28 @@ function parseExpenses(raw: unknown): BleachWtmExperienceExpense[] {
   return list;
 }
 
-function parseAbilities(raw: unknown): BleachWtmAbility[] {
+function parseAbilityFolders(raw: unknown): BleachWtmAbilityFolder[] {
+  if (!Array.isArray(raw)) return [];
+  const list: BleachWtmAbilityFolder[] = [];
+  const seen = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) continue;
+    const id = shortId(entry.id);
+    if (!id || seen.has(id)) continue;
+    const name = str(entry.name, BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT).trim();
+    if (!name) continue;
+    seen.add(id);
+    list.push({
+      id,
+      name,
+      orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
+    });
+    if (list.length >= BLEACH_WTM_ABILITY_FOLDERS_MAX) break;
+  }
+  return list.sort((left, right) => left.orderIndex - right.orderIndex || left.id.localeCompare(right.id));
+}
+
+function parseAbilities(raw: unknown, validFolderIds?: ReadonlySet<string>): BleachWtmAbility[] {
   if (!Array.isArray(raw)) return [];
   const list: BleachWtmAbility[] = [];
   const seen = new Set<string>();
@@ -388,6 +571,9 @@ function parseAbilities(raw: unknown): BleachWtmAbility[] {
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const tier = isBleachCatalogTier(entry.tier) ? entry.tier : null;
+    const linkedAbilityIds = parseLinkedIds(entry.linkedAbilityIds, id);
+    const rawFolderId = shortId(entry.folderId);
+    const folderId = rawFolderId && (!validFolderIds || validFolderIds.has(rawFolderId)) ? rawFolderId : null;
     list.push({
       id,
       name: str(entry.name, BLEACH_WTM_LIMITS.abilityName),
@@ -397,6 +583,8 @@ function parseAbilities(raw: unknown): BleachWtmAbility[] {
       tier,
       orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
       mechanicId: isBleachWtmMechanicId(entry.mechanicId) ? entry.mechanicId : null,
+      ...(linkedAbilityIds ? { linkedAbilityIds } : {}),
+      ...(folderId ? { folderId } : {}),
     });
   }
   return list;
@@ -443,6 +631,8 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     throw new BleachWtmSheetSchemaError(BLEACH_WTM_V4_SHEET_SCHEMA_VERSION, version);
   }
   const viewer = parseViewer(value.viewer);
+  const abilityFolders = parseAbilityFolders(value.abilityFolders);
+  const validFolderIds = new Set(abilityFolders.map((folder) => folder.id));
   const base: BleachWtmV4SheetData = {
     schemaVersion: BLEACH_WTM_V4_SHEET_SCHEMA_VERSION,
     images: parseImages(value.images),
@@ -454,8 +644,10 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     weaponDamageModifier: clampInt(value.weaponDamageModifier, 0, BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax),
     experienceAvailable: clampInt(value.experienceAvailable, 0, 0, BLEACH_WTM_LIMITS.experienceMax),
     experienceExpenses: parseExpenses(value.experienceExpenses),
-    abilities: parseAbilities(value.abilities),
+    abilities: parseAbilities(value.abilities, validFolderIds),
+    abilityFolders,
     effects: parseEffects(value.effects),
+    presets: parsePresets(value.presets),
     ...(viewer ? { viewer } : {}),
   };
   const rawResources = isRecord(value.resources) ? value.resources : undefined;
@@ -521,7 +713,9 @@ function fromV3(v3: BleachWtmV3SheetData): BleachWtmV4SheetData {
       orderIndex: index,
       mechanicId: null,
     })),
+    abilityFolders: [],
     effects: v3.effects.map((entry) => ({ ...entry })),
+    presets: [],
   };
 }
 

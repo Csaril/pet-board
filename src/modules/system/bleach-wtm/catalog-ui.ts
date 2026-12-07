@@ -125,6 +125,8 @@ function tabsForScope(scope: BleachCatalogScope): BleachCatalogTab[] {
 export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogUi {
   let overlay: HTMLDialogElement | undefined;
   let contentHost: HTMLElement | undefined;
+  let hierarchyHost: HTMLElement | undefined;
+  let navHost: HTMLElement | undefined;
   let noticeHost: HTMLElement | undefined;
   let openKind: CatalogOpenKind | undefined;
   let openSheetId: string | undefined;
@@ -136,6 +138,45 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
   let pendingDelete: PendingDelete | undefined;
   let notice = '';
   let busy = false;
+  let savedScroll = { content: 0, hierarchy: 0, navTop: 0, navLeft: 0 };
+
+  function resetScroll(): void {
+    savedScroll = { content: 0, hierarchy: 0, navTop: 0, navLeft: 0 };
+  }
+
+  function captureScroll(): void {
+    if (!contentHost) return;
+    savedScroll = {
+      content: contentHost.scrollTop,
+      hierarchy: hierarchyHost?.scrollTop ?? 0,
+      navTop: navHost?.scrollTop ?? 0,
+      navLeft: navHost?.scrollLeft ?? 0,
+    };
+  }
+
+  function restoreScroll(): void {
+    if (!contentHost) return;
+    contentHost.scrollTop = savedScroll.content;
+    if (hierarchyHost) hierarchyHost.scrollTop = savedScroll.hierarchy;
+    if (navHost) {
+      navHost.scrollTop = savedScroll.navTop;
+      navHost.scrollLeft = savedScroll.navLeft;
+    }
+  }
+
+  function syncNoticeAndBusy(): void {
+    if (noticeHost) {
+      noticeHost.textContent = notice;
+      noticeHost.classList.toggle('is-error', Boolean(notice && !notice.endsWith('.')));
+    }
+    if (contentHost) {
+      for (const button of contentHost.querySelectorAll<HTMLButtonElement>(
+        '.bleach-catalog-entry-actions button, .bleach-catalog-form-actions button',
+      )) {
+        button.disabled = busy;
+      }
+    }
+  }
 
   const services = (): SystemClientServices => host.services();
   const identity = () => services().getIdentity();
@@ -173,10 +214,19 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       && sheet.assignedPlayerId === identity().participantId;
   }
 
-  async function run(type: string, data: Record<string, unknown>, success: string): Promise<void> {
+  async function run(
+    type: string,
+    data: Record<string, unknown>,
+    success: string,
+    options: { preserveDom?: boolean } = {},
+  ): Promise<void> {
     busy = true;
     notice = '';
-    render();
+    if (options.preserveDom && overlay && contentHost) {
+      syncNoticeAndBusy();
+    } else {
+      render();
+    }
     try {
       const result = await services().commandResult(type, data);
       if (result === undefined) {
@@ -189,7 +239,11 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     } finally {
       busy = false;
       services().renderSheet();
-      render();
+      if (options.preserveDom && overlay && contentHost) {
+        syncNoticeAndBusy();
+      } else {
+        render();
+      }
     }
   }
 
@@ -200,6 +254,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       'sheet:bleach:catalog:add',
       { sheetId: sheet.id, entries: [{ presetId: entry.id }] },
       `«${entry.name}» добавлена в лист.`,
+      { preserveDom: true },
     );
   }
 
@@ -212,6 +267,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
+    resetScroll();
     if (isGm() && nextKind === 'sheet' && sheet?.kind === 'token') {
       scope = 'npc';
       activeTab = 'races';
@@ -226,16 +282,17 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     const node = overlay;
     overlay = undefined;
     contentHost = undefined;
+    hierarchyHost = undefined;
+    navHost = undefined;
     noticeHost = undefined;
     openKind = undefined;
     openSheetId = undefined;
     form = undefined;
     categoryForm = undefined;
     selectedCategoryId = undefined;
-    categoryForm = undefined;
-    selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
+    resetScroll();
     if (node) {
       if (node.open) node.close();
       node.remove();
@@ -250,6 +307,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
+    resetScroll();
     render();
   }
 
@@ -260,6 +318,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     selectedCategoryId = undefined;
     pendingDelete = undefined;
     notice = '';
+    resetScroll();
     render();
   }
 
@@ -494,6 +553,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       node.showModal();
     }
     if (!contentHost || !noticeHost) return;
+    captureScroll();
     contentHost.replaceChildren();
     noticeHost.replaceChildren();
     noticeHost.textContent = notice;
@@ -501,12 +561,15 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
 
     const data = catalog();
     if (!data) {
+      hierarchyHost = undefined;
+      navHost = undefined;
       contentHost.append(el('p', 'panel-note', 'Каталог Bleach-WTM доступен только в комнате версии 1.3.0.'));
       return;
     }
 
     const layout = el('div', 'bleach-catalog-layout');
     const nav = el('nav', 'bleach-catalog-nav');
+    navHost = nav;
     nav.setAttribute('aria-label', 'Разделы каталога Bleach-WTM');
 
     if (isGm()) {
@@ -527,6 +590,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     layout.append(nav);
 
     const view = el('div', 'bleach-catalog-hierarchy');
+    hierarchyHost = view;
     const branchId: Record<BleachCatalogTab, string> = {
       personal: 'bleach-cat-personal',
       general: 'bleach-cat-general',
@@ -582,6 +646,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
           selectedCategoryId = parent.id;
           form = undefined;
           categoryForm = undefined;
+          resetScroll();
           render();
         });
         toolbar.append(back);
@@ -628,6 +693,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
             selectedCategoryId = child.id;
             form = undefined;
             categoryForm = undefined;
+            resetScroll();
             render();
           });
           const count = entries().filter((entry) =>
@@ -685,6 +751,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     layout.append(view);
     contentHost.append(layout);
     noticeHost.classList.toggle('is-error', Boolean(notice && !notice.endsWith('.')));
+    restoreScroll();
   }
 
   return {

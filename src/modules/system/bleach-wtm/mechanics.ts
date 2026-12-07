@@ -1,4 +1,5 @@
 import type { BleachCatalogEntry, BleachCatalogScope, BleachCatalogSectionId, BleachCatalogTier } from '../../../shared/bleach-catalog.js';
+import { BLEACH_WTM_LIMITS } from './schema-1.2.0.js';
 
 /**
  * Stable identifiers for every code-backed Bleach-WTM mechanic.
@@ -167,6 +168,101 @@ export function bleachWtmHasMechanic(
   id: BleachWtmMechanicId,
 ): boolean {
   return carriers.some((carrier) => carrier.mechanicId === id);
+}
+
+/**
+ * Declarative source of truth for optional roll-menu entries. Both the normal
+ * attack menu and the preset editor read availability and field metadata from
+ * here; the server re-checks the same mechanic ids before every roll.
+ */
+export interface BleachWtmRollOptionToggleField {
+  key: 'hadoEnabled';
+  label: string;
+  kind: 'toggle';
+  defaultValue: boolean;
+}
+
+export interface BleachWtmRollOptionNumberField {
+  key: 'hadoDamage' | 'heiligPfeil';
+  label: string;
+  kind: 'integer';
+  min: number;
+  max: number;
+  defaultValue: number;
+  enabledBy?: 'hadoEnabled';
+  maxFromSkill?: 'reiatsuControl';
+  hint?: string;
+}
+
+export type BleachWtmRollOptionField =
+  | BleachWtmRollOptionToggleField
+  | BleachWtmRollOptionNumberField;
+
+export interface BleachWtmRollOptionDefinition {
+  id: 'hado' | 'heiligPfeil';
+  label: string;
+  /** Only attack rolls expose these mechanics today. */
+  context: 'attack';
+  mechanicId: BleachWtmMechanicId;
+  fields: readonly BleachWtmRollOptionField[];
+}
+
+export const BLEACH_WTM_ROLL_OPTION_DEFINITIONS: readonly BleachWtmRollOptionDefinition[] = [
+  {
+    id: 'hado',
+    label: 'Хадо',
+    context: 'attack',
+    mechanicId: BLEACH_WTM_MECHANIC_IDS.hado,
+    fields: [
+      { key: 'hadoEnabled', label: 'Хадо', kind: 'toggle', defaultValue: false },
+      {
+        key: 'hadoDamage',
+        label: 'Урон Хадо',
+        kind: 'integer',
+        min: BLEACH_WTM_LIMITS.modifierMin,
+        max: BLEACH_WTM_LIMITS.modifierMax,
+        defaultValue: 0,
+        enabledBy: 'hadoEnabled',
+      },
+    ],
+  },
+  {
+    id: 'heiligPfeil',
+    label: 'Heilig Pfeil',
+    context: 'attack',
+    mechanicId: BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen,
+    fields: [
+      {
+        key: 'heiligPfeil',
+        label: 'Heilig Pfeil',
+        kind: 'integer',
+        min: 0,
+        max: BLEACH_WTM_LIMITS.statMax,
+        defaultValue: 0,
+        maxFromSkill: 'reiatsuControl',
+        hint: 'Расход Реяцу. Не больше Контроля Реяцу и текущего запаса Реяцу.',
+      },
+    ],
+  },
+];
+
+export function bleachWtmRollOptions(
+  carriers: readonly MechanicCarrier[],
+): BleachWtmRollOptionDefinition[] {
+  return BLEACH_WTM_ROLL_OPTION_DEFINITIONS.filter((definition) =>
+    bleachWtmHasMechanic(carriers, definition.mechanicId));
+}
+
+/** Backwards-compatible named availability used by the existing attack menu. */
+export function bleachWtmRollOptionAvailability(carriers: readonly MechanicCarrier[]): {
+  hado: boolean;
+  heiligPfeil: boolean;
+} {
+  const available = bleachWtmRollOptions(carriers);
+  return {
+    hado: available.some((definition) => definition.id === 'hado'),
+    heiligPfeil: available.some((definition) => definition.id === 'heiligPfeil'),
+  };
 }
 
 export function bleachWtmActiveMechanicIds(carriers: readonly MechanicCarrier[]): BleachWtmMechanicId[] {

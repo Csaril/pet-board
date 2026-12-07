@@ -29,6 +29,8 @@ import {
   BLEACH_WTM_V4_SHEET_SCHEMA_VERSION,
 } from '../../../src/modules/system/bleach-wtm/module.js';
 import {
+  BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT,
+  BLEACH_WTM_ABILITY_FOLDERS_MAX,
   BLEACH_WTM_LIMITS,
   BleachWtmSheetSchemaError,
   calculateBleachWtmDerived,
@@ -40,8 +42,12 @@ import {
   isBleachWtmSkillKey,
   migrateBleachWtmToV4,
   parseBleachWtmV4SheetData,
+  defaultBleachWtmRollPresetOptions,
   type BleachWtmAbility,
+  type BleachWtmAbilityFolder,
   type BleachWtmExperienceExpense,
+  type BleachWtmRollPreset,
+  type BleachWtmRollPresetOptions,
   type BleachWtmSpecialEffect,
   type BleachWtmV4SheetData,
 } from '../../../src/modules/system/bleach-wtm/schema-1.3.0.js';
@@ -51,7 +57,9 @@ import {
   bleachWtmFinalizeIncomingDamage,
   bleachWtmHasMechanic,
   bleachWtmOnEncounterStart,
+  bleachWtmRollOptions,
   BLEACH_WTM_MECHANIC_IDS,
+  BLEACH_WTM_ROLL_OPTION_DEFINITIONS,
 } from '../../../src/modules/system/bleach-wtm/mechanics.js';
 import { resolveBleachCatalogAdditions } from '../../bleach-catalog.js';
 import {
@@ -197,6 +205,227 @@ function findAbility(data: BleachWtmV4SheetData, idValue: unknown): BleachWtmAbi
   const ability = data.abilities.find((entry) => entry.id === id);
   if (!ability) throw new BoardCommandError('Способность не найдена.');
   return ability;
+}
+
+function findAbilityFolder(data: BleachWtmV4SheetData, idValue: unknown): BleachWtmAbilityFolder {
+  const id = text(idValue, 'ID папки', 64, false);
+  const folder = (data.abilityFolders ?? []).find((entry) => entry.id === id);
+  if (!folder) throw new BoardCommandError('Папка не найдена.');
+  return folder;
+}
+
+function bleachAbilityReference(sheet: CharacterSheet, ability: BleachWtmAbility): SheetReferenceSnapshot {
+  return {
+    type: 'ability',
+    imageAssetId: ability.imageAssetId,
+    name: ability.name || 'Способность',
+    source: sheet.characterName || null,
+    timing: null,
+    cost: null,
+    range: null,
+    target: null,
+    fetter: null,
+    madness: null,
+    madnessSpent: null,
+    description: ability.description,
+    sheetId: sheet.id,
+    itemId: ability.id,
+  };
+}
+
+function findPreset(data: BleachWtmV4SheetData, idValue: unknown): BleachWtmRollPreset {
+  const id = text(idValue, 'ID пресета', 64, false);
+  const preset = (data.presets ?? []).find((entry) => entry.id === id);
+  if (!preset) throw new BoardCommandError('Пресет не найден.');
+  return preset;
+}
+
+function readPresetSelection(data: BleachWtmV4SheetData, value: unknown): BleachStatRef[] {
+  const selection = parseSelection(value).map((entry) => ({ ...entry }));
+  const validation = validateBleachRollSelection(selection, data);
+  if (!validation.ok) {
+    throw new BoardCommandError(validation.error || 'Недопустимая комбинация показателей пресета.');
+  }
+  return selection;
+}
+
+function readPresetRollType(value: unknown): 'check' | 'attack' {
+  if (value === 'check' || value === 'attack') return value;
+  throw new BoardCommandError('Тип броска пресета должен быть check или attack.');
+}
+
+function readPresetOptions(
+  data: BleachWtmV4SheetData,
+  rollType: 'check' | 'attack',
+  value: unknown,
+  base: BleachWtmRollPresetOptions = defaultBleachWtmRollPresetOptions(),
+): BleachWtmRollPresetOptions {
+  const next = { ...base };
+  const options = value === undefined ? {} : objectValue(value, 'Опции пресета');
+  const allowed = new Set(['diceModifier', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil']);
+  if (Object.keys(options).some((key) => !allowed.has(key))) {
+    throw new BoardCommandError('Опции пресета содержат недопустимые поля.');
+  }
+
+  if (owns(options, 'diceModifier')) {
+    next.diceModifier = integer(
+      options.diceModifier,
+      'модификатор количества кубиков',
+      -BLEACH_DICE_MODIFIER_LIMIT,
+      BLEACH_DICE_MODIFIER_LIMIT,
+    );
+  }
+  if (owns(options, 'attackDamageModifier')) {
+    next.attackDamageModifier = integer(
+      options.attackDamageModifier,
+      'модификатор урона оружия',
+      BLEACH_WTM_LIMITS.modifierMin,
+      BLEACH_WTM_LIMITS.modifierMax,
+    );
+  }
+
+  const availableIds = new Set(bleachWtmRollOptions(data.abilities).map((definition) => definition.id));
+  const fieldDefinitions = new Map(
+    BLEACH_WTM_ROLL_OPTION_DEFINITIONS.flatMap((definition) =>
+      definition.fields.map((field) => [field.key, { definition, field }] as const)),
+  );
+  for (const key of ['hadoEnabled', 'hadoDamage', 'heiligPfeil'] as const) {
+    if (!owns(options, key)) continue;
+    const entry = fieldDefinitions.get(key);
+    if (!entry) throw new BoardCommandError('Опция пресета содержит недопустимое поле.');
+    const raw = options[key];
+    const active = typeof raw === 'boolean' ? raw : raw !== 0;
+    if (active && !availableIds.has(entry.definition.id)) {
+      throw new BoardCommandError(`Опция «${entry.definition.label}» недоступна на листе.`);
+    }
+    if (entry.field.kind === 'toggle') {
+      if (typeof raw !== 'boolean') throw new BoardCommandError('Недопустимое значение флажка Хадо.');
+      next.hadoEnabled = raw;
+      continue;
+    }
+    const max = entry.field.maxFromSkill
+      ? Math.min(entry.field.max, data.skills[entry.field.maxFromSkill])
+      : entry.field.max;
+    const parsed = integer(raw, entry.field.label, entry.field.min, max);
+    if (key === 'hadoDamage') next.hadoDamage = parsed;
+    else next.heiligPfeil = parsed;
+  }
+
+  if (rollType !== 'attack') {
+    const explicitAttackOption = (
+      (owns(options, 'attackDamageModifier') && next.attackDamageModifier !== 0)
+      || (owns(options, 'hadoEnabled') && next.hadoEnabled)
+      || (owns(options, 'hadoDamage') && next.hadoDamage !== 0)
+      || (owns(options, 'heiligPfeil') && next.heiligPfeil !== 0)
+    );
+    if (explicitAttackOption) {
+      throw new BoardCommandError('Параметры атаки доступны только для типа броска «Атака».');
+    }
+    next.attackDamageModifier = 0;
+    next.hadoEnabled = false;
+    next.hadoDamage = 0;
+    next.heiligPfeil = 0;
+  } else {
+    if (!next.hadoEnabled) {
+      if (owns(options, 'hadoDamage') && next.hadoDamage !== 0) {
+        throw new BoardCommandError('Урон Хадо указывается только при включённом Хадо.');
+      }
+      next.hadoDamage = 0;
+    }
+    if (next.heiligPfeil > 0 && !availableIds.has('heiligPfeil')) {
+      throw new BoardCommandError('Опция «Heilig Pfeil» недоступна на листе.');
+    }
+  }
+  return next;
+}
+
+function readPresetAbilityId(data: BleachWtmV4SheetData, value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const id = text(value, 'ID основной способности', 64, false);
+  if (!data.abilities.some((entry) => entry.id === id)) {
+    throw new BoardCommandError('Основная способность пресета не найдена.');
+  }
+  return id;
+}
+
+function presetAbilityIds(preset: BleachWtmRollPreset): string[] {
+  if (preset.abilityIds?.length) return preset.abilityIds;
+  return preset.abilityId ? [preset.abilityId] : [];
+}
+
+function readPresetAbilityIds(data: BleachWtmV4SheetData, value: unknown): string[] {
+  if (!Array.isArray(value)) throw new BoardCommandError('Способности для чата должны быть списком.');
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const id = text(entry, 'ID способности для чата', 64, false);
+    if (seen.has(id)) throw new BoardCommandError('Способности для чата не должны повторяться.');
+    if (!data.abilities.some((ability) => ability.id === id)) {
+      throw new BoardCommandError('Способность для чата не найдена.');
+    }
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
+function readPresetChatAbilityIds(
+  data: BleachWtmV4SheetData,
+  command: Record<string, unknown>,
+): string[] {
+  if (command.abilityIds !== undefined) {
+    const ids = readPresetAbilityIds(data, command.abilityIds);
+    if (command.abilityId !== undefined && command.abilityId !== null) {
+      const legacy = readPresetAbilityId(data, command.abilityId);
+      if (legacy && ids[0] !== legacy) {
+        throw new BoardCommandError('Основная способность должна быть первой в списке способностей для чата.');
+      }
+    }
+    return ids;
+  }
+  const legacy = readPresetAbilityId(data, command.abilityId);
+  return legacy ? [legacy] : [];
+}
+
+function readLinkedAbilityIds(
+  data: BleachWtmV4SheetData,
+  abilityId: string,
+  value: unknown,
+): string[] {
+  if (!Array.isArray(value)) throw new BoardCommandError('Связанные способности должны быть списком.');
+  if (value.length > BLEACH_WTM_LIMITS.maxLinkedAbilities) {
+    throw new BoardCommandError(`Можно связать не более ${BLEACH_WTM_LIMITS.maxLinkedAbilities} способностей.`);
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const id = text(entry, 'ID связанной способности', 64, false);
+    if (id === abilityId) throw new BoardCommandError('Способность не может ссылаться на саму себя.');
+    if (seen.has(id)) throw new BoardCommandError('Связанные способности не должны повторяться.');
+    if (!data.abilities.some((ability) => ability.id === id)) {
+      throw new BoardCommandError('Связанная способность не найдена.');
+    }
+    seen.add(id);
+    result.push(id);
+  }
+
+  // A new cycle can only appear through the edited ability's outgoing links.
+  const graph = new Map<string, string[]>();
+  for (const ability of data.abilities) {
+    graph.set(ability.id, ability.id === abilityId ? result : (ability.linkedAbilityIds ?? []));
+  }
+  const visiting = new Set<string>();
+  const visit = (id: string): boolean => {
+    if (visiting.has(id)) return true;
+    visiting.add(id);
+    for (const next of graph.get(id) ?? []) {
+      if (visit(next)) return true;
+    }
+    visiting.delete(id);
+    return false;
+  };
+  if (visit(abilityId)) throw new BoardCommandError('Связанные способности образуют цикл.');
+  return result;
 }
 
 function findExpense(data: BleachWtmV4SheetData, idValue: unknown): BleachWtmExperienceExpense {
@@ -563,8 +792,86 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       return true;
     }
 
+    case 'sheet:bleach:preset:create': {
+      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options'], 'Команда создания пресета');
+      const data = readSheetData(sheet);
+      const presets = data.presets ?? [];
+      if (presets.length >= BLEACH_WTM_LIMITS.maxPresets) {
+        throw new BoardCommandError(`Достигнут лимит пресетов (${BLEACH_WTM_LIMITS.maxPresets}).`);
+      }
+      const rollType = readPresetRollType(command.rollType);
+      const abilityIds = readPresetChatAbilityIds(data, command);
+      const preset: BleachWtmRollPreset = {
+        id: randomUUID(),
+        name: text(command.name, 'Название пресета', BLEACH_WTM_LIMITS.presetName, false),
+        abilityIds,
+        abilityId: abilityIds[0] ?? null,
+        mode: 'components',
+        selection: readPresetSelection(data, command.selection),
+        rollType,
+        options: readPresetOptions(data, rollType, command.options),
+        orderIndex: presets.reduce((max, entry) => Math.max(max, entry.orderIndex), -1) + 1,
+      };
+      data.presets = [...presets, preset];
+      saveData(store, sheet.id, data);
+      context.result = { id: preset.id };
+      return true;
+    }
+
+    case 'sheet:bleach:preset:update': {
+      assertKeys(command, ['id', 'changes'], 'Команда обновления пресета');
+      const data = readSheetData(sheet);
+      const preset = findPreset(data, command.id);
+      const changes = objectValue(command.changes, 'Изменения пресета');
+      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options']);
+      if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
+        throw new BoardCommandError('Изменения пресета содержат недопустимые поля.');
+      }
+      if (owns(changes, 'name')) {
+        preset.name = text(changes.name, 'Название пресета', BLEACH_WTM_LIMITS.presetName, false);
+      }
+      if (owns(changes, 'abilityIds')) {
+        const abilityIds = readPresetChatAbilityIds(data, changes);
+        preset.abilityIds = abilityIds;
+        preset.abilityId = abilityIds[0] ?? null;
+      } else if (owns(changes, 'abilityId')) {
+        const legacy = readPresetAbilityId(data, changes.abilityId);
+        preset.abilityIds = legacy ? [legacy] : [];
+        preset.abilityId = legacy;
+      }
+      if (owns(changes, 'rollType')) {
+        preset.rollType = readPresetRollType(changes.rollType);
+        if (preset.rollType !== 'attack') {
+          preset.options = {
+            ...preset.options,
+            attackDamageModifier: 0,
+            hadoEnabled: false,
+            hadoDamage: 0,
+            heiligPfeil: 0,
+          };
+        }
+      }
+      if (owns(changes, 'selection')) {
+        preset.selection = readPresetSelection(data, changes.selection);
+      }
+      if (owns(changes, 'options')) {
+        preset.options = readPresetOptions(data, preset.rollType, changes.options, preset.options);
+      }
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:preset:delete': {
+      assertKeys(command, ['id'], 'Команда удаления пресета');
+      const data = readSheetData(sheet);
+      const preset = findPreset(data, command.id);
+      data.presets = (data.presets ?? []).filter((entry) => entry.id !== preset.id);
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
     case 'sheet:bleach:ability:create': {
-      assertKeys(command, ['name', 'description', 'imageAssetId'], 'Команда создания способности');
+      assertKeys(command, ['name', 'description', 'imageAssetId', 'linkedAbilityIds'], 'Команда создания способности');
       const data = readSheetData(sheet);
       if (data.abilities.length >= BLEACH_WTM_LIMITS.maxAbilities) {
         throw new BoardCommandError(`Достигнут лимит способностей (${BLEACH_WTM_LIMITS.maxAbilities}).`);
@@ -580,6 +887,9 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         orderIndex: data.abilities.length,
         mechanicId: null,
       };
+      if (command.linkedAbilityIds !== undefined) {
+        ability.linkedAbilityIds = readLinkedAbilityIds(data, ability.id, command.linkedAbilityIds);
+      }
       data.abilities.push(ability);
       saveData(store, sheet.id, data);
       context.result = { id: ability.id };
@@ -591,13 +901,16 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const data = readSheetData(sheet);
       const ability = findAbility(data, command.id);
       const changes = objectValue(command.changes, 'Изменения способности');
-      const allowed = new Set(['name', 'description', 'imageAssetId']);
+      const allowed = new Set(['name', 'description', 'imageAssetId', 'linkedAbilityIds']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения способности содержат недопустимые поля.');
       }
       if (owns(changes, 'name')) ability.name = text(changes.name, 'Название способности', BLEACH_WTM_LIMITS.abilityName, false);
       if (owns(changes, 'description')) ability.description = text(changes.description, 'Описание способности', BLEACH_WTM_LIMITS.abilityDescription, true);
       if (owns(changes, 'imageAssetId')) ability.imageAssetId = accessibleAssetId(changes.imageAssetId, store, identity, 'Изображение способности');
+      if (owns(changes, 'linkedAbilityIds')) {
+        ability.linkedAbilityIds = readLinkedAbilityIds(data, ability.id, changes.linkedAbilityIds);
+      }
       saveData(store, sheet.id, data);
       return true;
     }
@@ -606,10 +919,83 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       assertKeys(command, ['id'], 'Команда удаления способности');
       const data = readSheetData(sheet);
       const ability = findAbility(data, command.id);
-      data.abilities = data.abilities.filter((entry) => entry.id !== ability.id);
+      data.abilities = data.abilities
+        .filter((entry) => entry.id !== ability.id)
+        .map((entry) => entry.linkedAbilityIds
+          ? { ...entry, linkedAbilityIds: entry.linkedAbilityIds.filter((id) => id !== ability.id) }
+          : entry);
+      if (data.presets?.some((preset) => presetAbilityIds(preset).includes(ability.id))) {
+        data.presets = data.presets.map((preset) => {
+          const abilityIds = presetAbilityIds(preset).filter((id) => id !== ability.id);
+          return {
+            ...preset,
+            abilityIds,
+            abilityId: abilityIds[0] ?? null,
+          };
+        });
+      }
       // Removing Mighty Physique lowers max HP; removing Revancha removes the
       // counter entirely. Both current values must follow the new maximum.
       clampBleachWtmResources(data);
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:ability-folder:create': {
+      assertKeys(command, ['name'], 'Команда создания папки');
+      const data = readSheetData(sheet);
+      const folders = [...(data.abilityFolders ?? [])];
+      if (folders.length >= BLEACH_WTM_ABILITY_FOLDERS_MAX) {
+        throw new BoardCommandError(`Достигнут лимит папок (${BLEACH_WTM_ABILITY_FOLDERS_MAX}).`);
+      }
+      const nextOrder = folders.reduce((max, entry) => Math.max(max, entry.orderIndex + 1), 0);
+      const folder: BleachWtmAbilityFolder = {
+        id: randomUUID(),
+        name: text(command.name, 'Название папки', BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT, false),
+        orderIndex: nextOrder,
+      };
+      folders.push(folder);
+      data.abilityFolders = folders;
+      saveData(store, sheet.id, data);
+      context.result = { id: folder.id };
+      return true;
+    }
+
+    case 'sheet:bleach:ability-folder:rename': {
+      assertKeys(command, ['id', 'name'], 'Команда переименования папки');
+      const data = readSheetData(sheet);
+      const folder = findAbilityFolder(data, command.id);
+      folder.name = text(command.name, 'Название папки', BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT, false);
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:ability-folder:delete': {
+      assertKeys(command, ['id'], 'Команда удаления папки');
+      const data = readSheetData(sheet);
+      const folder = findAbilityFolder(data, command.id);
+      data.abilityFolders = (data.abilityFolders ?? []).filter((entry) => entry.id !== folder.id);
+      // Deleting a folder always preserves every ability and returns it to unsorted.
+      data.abilities = data.abilities.map((entry) => {
+        if (entry.folderId !== folder.id) return entry;
+        const next = { ...entry };
+        delete next.folderId;
+        return next;
+      });
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:ability:move': {
+      assertKeys(command, ['id', 'folderId'], 'Команда перемещения способности');
+      const data = readSheetData(sheet);
+      const ability = findAbility(data, command.id);
+      if (command.folderId === null) {
+        delete ability.folderId;
+      } else {
+        const folder = findAbilityFolder(data, command.folderId);
+        ability.folderId = folder.id;
+      }
       saveData(store, sheet.id, data);
       return true;
     }
@@ -618,22 +1004,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       assertKeys(command, ['id'], 'Команда ссылки на способность');
       const data = readSheetData(sheet);
       const ability = findAbility(data, command.id);
-      const reference: SheetReferenceSnapshot = {
-        type: 'ability',
-        imageAssetId: ability.imageAssetId,
-        name: ability.name || 'Способность',
-        source: sheet.characterName || null,
-        timing: null,
-        cost: null,
-        range: null,
-        target: null,
-        fetter: null,
-        madness: null,
-        madnessSpent: null,
-        description: ability.description,
-        sheetId: sheet.id,
-        itemId: ability.id,
-      };
+      const reference = bleachAbilityReference(sheet, ability);
       const actor = sheet.assignedPlayerId ? store.getParticipant(sheet.assignedPlayerId) : undefined;
       store.saveDiceRoll({
         id: randomUUID(),
@@ -1016,7 +1387,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (command.type !== 'dice:bleach') {
     throw new BoardCommandError('Неизвестная команда броска Bleach-WTM.');
   }
-  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil']);
+  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil', 'presetId']);
   if (Object.keys(command).some((key) => !allowedKeys.has(key))) {
     throw new BoardCommandError('Некорректная команда броска Bleach-WTM.');
   }
@@ -1025,12 +1396,36 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     const existing = store.findDiceRollByRequestId(requestId);
     if (existing) return existing;
   }
-  const rollType = command.rollType === undefined || command.rollType === 'check'
+  const presetId = command.presetId === undefined
+    ? undefined
+    : text(command.presetId, 'ID пресета', 64, false);
+  if (presetId) {
+    // The saved preset owns the whole user-configured roll. A client may only
+    // provide the request id and token; every other value comes from storage.
+    for (const key of [
+      'selection',
+      'rollType',
+      'mode',
+      'count',
+      'reiryokuLevel',
+      'diceModifier',
+      'attackDamageModifier',
+      'hadoEnabled',
+      'hadoDamage',
+      'heiligPfeil',
+    ]) {
+      if (owns(command, key)) {
+        throw new BoardCommandError('Пресет сам задаёт комбинацию, тип и сохранённые параметры броска.');
+      }
+    }
+  }
+  let rollType: 'check' | 'attack' = command.rollType === undefined || command.rollType === 'check'
     ? 'check'
     : command.rollType === 'attack' ? 'attack' : (() => {
       throw new BoardCommandError('Неизвестный тип броска.');
     })();
-  const mode = command.mode === 'components' ? 'components' : command.mode === 'custom' ? 'custom' : (() => {
+  let mode: 'components' | 'custom' = command.mode === 'components' ? 'components' : command.mode === 'custom' ? 'custom' : (() => {
+    if (presetId) return 'components' as const;
     throw new BoardCommandError('Укажите режим броска (components или custom).');
   })();
   if (rollType === 'attack' && mode !== 'components') {
@@ -1070,16 +1465,32 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     throw new BoardCommandError('Для броска по характеристикам нужен лист персонажа.');
   }
 
-  const diceModifier = command.diceModifier === undefined
-    ? 0
-    : integer(command.diceModifier, 'модификатор количества кубиков', -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT);
-  const attackDamageModifier = command.attackDamageModifier === undefined
-    ? 0
-    : integer(command.attackDamageModifier, 'модификатор урона оружия', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
+  let preset: BleachWtmRollPreset | undefined;
+  if (presetId) {
+    preset = (data?.presets ?? []).find((entry) => entry.id === presetId);
+    if (!preset) throw new BoardCommandError('Пресет не найден.');
+    rollType = preset.rollType;
+    mode = 'components';
+  }
+
+  const diceModifier = preset
+    ? integer(preset.options.diceModifier, 'модификатор количества кубиков', -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT)
+    : command.diceModifier === undefined
+      ? 0
+      : integer(command.diceModifier, 'модификатор количества кубиков', -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT);
+  const attackDamageModifier = preset
+    ? rollType === 'attack'
+      ? integer(preset.options.attackDamageModifier, 'модификатор урона оружия', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax)
+      : 0
+    : command.attackDamageModifier === undefined
+      ? 0
+      : integer(command.attackDamageModifier, 'модификатор урона оружия', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
   if (rollType !== 'attack' && attackDamageModifier !== 0) {
     throw new BoardCommandError('Модификатор урона оружия доступен только для атаки.');
   }
-  const hadoEnabled = command.hadoEnabled === undefined ? false : command.hadoEnabled;
+  const hadoEnabled = preset
+    ? preset.options.hadoEnabled
+    : command.hadoEnabled === undefined ? false : command.hadoEnabled;
   if (typeof hadoEnabled !== 'boolean') throw new BoardCommandError('Недопустимое значение флажка Хадо.');
   if (hadoEnabled && rollType !== 'attack') throw new BoardCommandError('Хадо доступно только для атаки.');
   let hadoDamage = 0;
@@ -1087,13 +1498,20 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     if (!bleachWtmHasMechanic(data?.abilities ?? [], BLEACH_WTM_MECHANIC_IDS.hado)) {
       throw new BoardCommandError('Способность «Применение Хадо» отсутствует на листе.');
     }
-    hadoDamage = integer(command.hadoDamage, 'урон Хадо', BLEACH_WTM_LIMITS.modifierMin, BLEACH_WTM_LIMITS.modifierMax);
-  } else if (command.hadoDamage !== undefined) {
+    hadoDamage = integer(
+      preset ? preset.options.hadoDamage : command.hadoDamage,
+      'урон Хадо',
+      BLEACH_WTM_LIMITS.modifierMin,
+      BLEACH_WTM_LIMITS.modifierMax,
+    );
+  } else if (!preset && command.hadoDamage !== undefined) {
     throw new BoardCommandError('Урон Хадо указывается только при включённом Хадо.');
   }
-  const heiligPfeil = command.heiligPfeil === undefined
-    ? 0
-    : integer(command.heiligPfeil, 'Heilig Pfeil', 0, BLEACH_WTM_LIMITS.statMax);
+  const heiligPfeil = preset
+    ? integer(preset.options.heiligPfeil, 'Heilig Pfeil', 0, BLEACH_WTM_LIMITS.statMax)
+    : command.heiligPfeil === undefined
+      ? 0
+      : integer(command.heiligPfeil, 'Heilig Pfeil', 0, BLEACH_WTM_LIMITS.statMax);
   if (heiligPfeil > 0) {
     if (rollType !== 'attack') throw new BoardCommandError('Heilig Pfeil доступен только для атаки.');
     if (!bleachWtmHasMechanic(data?.abilities ?? [], BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen)) {
@@ -1112,7 +1530,9 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   let components: ReturnType<typeof validateBleachRollSelection>['components'] = [];
 
   if (mode === 'components') {
-    const selection = parseSelection(command.selection);
+    const selection = preset
+      ? preset.selection.map((entry) => ({ ...entry }))
+      : parseSelection(command.selection);
     const validation = validateBleachRollSelection(selection, data!);
     if (!validation.ok) throw new BoardCommandError(validation.error || 'Недопустимая комбинация показателей.');
     baseDiceCount = validation.baseDiceCount;
@@ -1193,6 +1613,35 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     saveData(store, sheet.id, data!);
   }
 
+  let reference: SheetReferenceSnapshot | null = null;
+  let linkedAbilities: Array<{ id: string; name: string }> | undefined;
+  let presetName: string | undefined;
+  if (preset && sheet) {
+    presetName = preset.name;
+    const selected = presetAbilityIds(preset)
+      .map((id) => data!.abilities.find((entry) => entry.id === id))
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+    const main = selected[0];
+    if (main) {
+      reference = bleachAbilityReference(sheet, main);
+      const links: Array<{ id: string; name: string }> = [];
+      const seen = new Set<string>([main.id]);
+      for (const linked of [...selected.slice(1), ...(main.linkedAbilityIds ?? [])
+        .map((id) => data!.abilities.find((entry) => entry.id === id))
+        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))]) {
+        if (seen.has(linked.id)) continue;
+        seen.add(linked.id);
+        links.push({ id: linked.id, name: linked.name || 'Способность' });
+      }
+      if (links.length) linkedAbilities = links;
+    }
+  }
+  const bleachRoll = {
+    ...details,
+    ...(presetName ? { presetName } : {}),
+    ...(linkedAbilities ? { linkedAbilities } : {}),
+  };
+
   return {
     id: randomUUID(),
     authorId: identity.participantId,
@@ -1225,8 +1674,8 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     abilitySummary: null,
     abilityDescription: null,
     abilityFontFamily: null,
-    reference: null,
-    bleachRoll: details,
+    reference,
+    bleachRoll,
     requestId,
     bleachAttack,
   };
@@ -1348,12 +1797,53 @@ export const systemServerModule: SystemServerModule = {
 
   duplicateSheetData(value: unknown): unknown {
     const data = parseBleachWtmV4SheetData(value);
+    const folderIds = new Map<string, string>();
+    const abilityFolders = (data.abilityFolders ?? []).map((entry) => {
+      const id = randomUUID();
+      folderIds.set(entry.id, id);
+      return { ...entry, id };
+    });
+    const abilityIds = new Map<string, string>();
+    const abilities = data.abilities.map((entry) => {
+      const id = randomUUID();
+      abilityIds.set(entry.id, id);
+      return { ...entry, id };
+    });
+    const remappedAbilities = abilities.map((entry) => {
+      const mappedFolderId = entry.folderId ? folderIds.get(entry.folderId) : undefined;
+      const next: BleachWtmAbility = {
+        ...entry,
+        ...(entry.linkedAbilityIds
+          ? {
+              linkedAbilityIds: entry.linkedAbilityIds
+                .map((id) => abilityIds.get(id))
+                .filter((id): id is string => Boolean(id)),
+            }
+          : {}),
+      };
+      if (mappedFolderId) next.folderId = mappedFolderId;
+      else delete next.folderId;
+      return next;
+    });
+    const presets = (data.presets ?? []).map((preset) => {
+      const remapped = presetAbilityIds(preset)
+        .map((id) => abilityIds.get(id))
+        .filter((id): id is string => Boolean(id));
+      return {
+        ...preset,
+        id: randomUUID(),
+        abilityIds: remapped,
+        abilityId: remapped[0] ?? null,
+      };
+    });
     return {
       ...data,
       images: data.images.map((entry) => ({ ...entry, id: randomUUID() })),
-      abilities: data.abilities.map((entry) => ({ ...entry, id: randomUUID() })),
+      abilities: remappedAbilities,
+      abilityFolders,
       experienceExpenses: data.experienceExpenses.map((entry) => ({ ...entry, id: randomUUID() })),
       effects: data.effects.map((entry) => ({ ...entry, id: randomUUID() })),
+      presets,
     } satisfies BleachWtmV4SheetData;
   },
 

@@ -14,8 +14,17 @@ import type {
 } from '../../client-contract.js';
 import { makeSheetPortrait, renderBleachRollCard } from '../../../client/sheet-dom.js';
 import { bleachWtmSelectedAssetId, type BleachWtmImage } from './schema.js';
-import { BLEACH_WTM_MECHANIC_IDS, bleachWtmHasMechanic } from './mechanics.js';
 import {
+  BLEACH_WTM_MECHANIC_IDS,
+  bleachWtmHasMechanic,
+  bleachWtmRollOptionAvailability,
+  bleachWtmRollOptions,
+  BLEACH_WTM_ROLL_OPTION_DEFINITIONS,
+  type BleachWtmRollOptionDefinition,
+  type BleachWtmRollOptionField,
+} from './mechanics.js';
+import {
+  BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT,
   BLEACH_WTM_ATTRIBUTE_DEFINITIONS,
   BLEACH_WTM_CATEGORY_KEYS,
   BLEACH_WTM_CATEGORY_LABELS,
@@ -29,6 +38,11 @@ import {
   calculateBleachWtmDerived,
   effectiveBleachWtmV4Gallery,
   parseBleachWtmV4SheetData,
+  defaultBleachWtmRollPresetOptions,
+  type BleachWtmAbility,
+  type BleachWtmAbilityFolder,
+  type BleachWtmRollPreset,
+  type BleachWtmRollPresetOptions,
   type BleachWtmV4SheetData,
 } from './schema-1.3.0.js';
 import { createBleachCatalogUi } from './catalog-ui.js';
@@ -108,7 +122,20 @@ export function createClientModule(): SystemClientModule {
   let selectionNotice = '';
   let focusedAbilityId: string | undefined;
   const expandedAbilities = new Set<string>();
-  let abilityEditor: { id?: string; name: string; description: string; imageAssetId: string | null } | undefined;
+  const expandedFolders = new Set<string>();
+  let abilitySearchQuery = '';
+  let folderEditor: { id?: string; name: string } | undefined;
+  let pendingFolderDeleteId: string | undefined;
+  let abilityEditor: { id?: string; name: string; description: string; imageAssetId: string | null; linkedAbilityIds: string[] } | undefined;
+  let presetEditor: {
+    id?: string;
+    name: string;
+    abilityIds: string[];
+    selection: BleachStatRef[];
+    rollType: 'check' | 'attack';
+    options: BleachWtmRollPresetOptions;
+  } | undefined;
+  let presetDialog: HTMLDialogElement | undefined;
   let expenseEditor: { id?: string; name: string; description: string; amount: number } | undefined;
   let effectEditor: { id?: string; name: string; description: string; source: string } | undefined;
   let showEffectForm = false;
@@ -482,15 +509,18 @@ export function createClientModule(): SystemClientModule {
     data: BleachWtmV4SheetData,
     options: SystemSheetRenderOptions,
     initialSelection: readonly BleachStatRef[],
+    preset?: BleachWtmRollPreset,
   ): void {
-    if (componentRollController) {
+    const presetMode = Boolean(preset);
+    if (componentRollController && !presetMode) {
       componentRollController.setSelection(initialSelection);
       componentRollController.update(data, options);
       return;
     }
-    let selection = initialSelection.map((entry) => ({ ...entry }));
+    if (presetMode) closeComponentRollPopover();
+    let selection = (preset ? preset.selection : initialSelection).map((entry) => ({ ...entry }));
     let check = validateBleachRollSelection(selection, data);
-    let rollType: 'check' | 'attack' = 'check';
+    let rollType: 'check' | 'attack' = preset?.rollType ?? 'check';
     if (!check.ok || !currentSheet) return;
 
     const overlay = el('div', 'bleach-wtm-roll-overlay');
@@ -501,8 +531,8 @@ export function createClientModule(): SystemClientModule {
     const head = el('div', 'bleach-wtm-roll-popover-head');
     const headings = el('div', 'bleach-wtm-roll-popover-headings');
     headings.append(
-      el('strong', '', 'Бросок по характеристикам'),
-      el('span', 'bleach-wtm-roll-popover-hint', 'Рейреку не расходует Реяцу'),
+      el('strong', '', preset ? `Пресет: ${preset.name}` : 'Бросок по характеристикам'),
+      el('span', 'bleach-wtm-roll-popover-hint', preset ? 'Настройки сохранены в пресете' : 'Рейреку не расходует Реяцу'),
     );
     const closeButton = el('button', 'icon-button bleach-wtm-roll-popover-close', '×');
     closeButton.type = 'button';
@@ -530,6 +560,7 @@ export function createClientModule(): SystemClientModule {
     attackButton.setAttribute('aria-pressed', 'false');
     typeSwitch.append(checkButton, attackButton);
     typeRow.append(typeLabel, typeSwitch);
+    typeRow.hidden = presetMode;
     popover.append(typeRow);
 
     const base = el('div', 'bleach-wtm-roll-popover-base');
@@ -561,14 +592,17 @@ export function createClientModule(): SystemClientModule {
     attackDamagePreview.hidden = true;
     popover.append(attackDamageField, attackDamagePreview);
 
-    const hasHado = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.hado);
-    if (!hasHado) {
+    const optionAvailability = bleachWtmRollOptionAvailability(data.abilities);
+    const hasHado = optionAvailability.hado;
+    const presetHado = preset?.options.hadoEnabled === true;
+    if (!hasHado && !presetMode) {
       componentHadoEnabled = false;
       componentHadoDamage = 0;
     }
     const hadoCheckbox = el('input');
     hadoCheckbox.type = 'checkbox';
-    hadoCheckbox.checked = componentHadoEnabled;
+    hadoCheckbox.checked = presetMode ? presetHado : componentHadoEnabled;
+    hadoCheckbox.disabled = presetMode;
     const hadoRow = el('label', 'bleach-wtm-hado-toggle');
     hadoRow.append(el('span', '', 'Хадо'), hadoCheckbox);
     hadoRow.hidden = !hasHado;
@@ -583,7 +617,7 @@ export function createClientModule(): SystemClientModule {
     hadoField.hidden = true;
     popover.append(hadoRow, hadoField);
 
-    const hasHeiligBogen = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen);
+    const hasHeiligBogen = optionAvailability.heiligPfeil;
     const heiligInput = el('input', 'bleach-wtm-roll-popover-modifier');
     heiligInput.type = 'number';
     heiligInput.min = '0';
@@ -612,6 +646,7 @@ export function createClientModule(): SystemClientModule {
     const actions = el('div', 'bleach-wtm-roll-popover-actions');
     const clearButton = el('button', 'secondary bleach-wtm-roll-popover-clear', 'Снять выбор');
     clearButton.type = 'button';
+    clearButton.hidden = presetMode;
     const submit = el('button', 'bleach-wtm-roll-popover-submit', 'Бросить d10');
     submit.type = 'button';
     actions.append(clearButton, submit);
@@ -699,6 +734,14 @@ export function createClientModule(): SystemClientModule {
       heiligField.hidden = !attackMode || !hasHeiligBogen;
       reiryokuValue.textContent = String(data.reiryokuLevel);
       reiryokuHint.textContent = `Доступно бонусных единиц: ${data.reiryokuLevel}`;
+      if (presetMode && attackMode && presetHado && !hasHado) {
+        total.textContent = 'Хадо недоступно';
+        error.textContent = 'Способность «Применение Хадо» отсутствует на листе. Отключите Хадо в пресете.';
+        error.hidden = false;
+        submit.textContent = 'Бросить d10';
+        submit.disabled = true;
+        return;
+      }
       if (!check.ok) {
         comboValue.textContent = 'Комбинация не выбрана';
         base.hidden = true;
@@ -740,12 +783,14 @@ export function createClientModule(): SystemClientModule {
             submit.disabled = true;
             return;
           }
-          componentHadoEnabled = true;
-          componentHadoDamage = hado.value;
+          if (!presetMode) {
+            componentHadoEnabled = true;
+            componentHadoDamage = hado.value;
+          }
           attackDamagePreview.classList.remove('is-error');
           attackDamagePreview.textContent = `Хадо заменяет базовый урон оружия: ${hado.value}${componentHeiligPfeil ? ` + Heilig Pfeil ${componentHeiligPfeil}` : ''} + мод. оружия ${data.weaponDamageModifier} = ${hado.value + componentHeiligPfeil + data.weaponDamageModifier}`;
         } else {
-          componentHadoEnabled = false;
+          if (!presetMode) componentHadoEnabled = false;
         if (hasHeiligBogen) {
           const attackDamage = readAttackDamageModifier();
           if (!attackDamage.ok) {
@@ -822,6 +867,7 @@ export function createClientModule(): SystemClientModule {
     modifierInput.addEventListener('input', sync);
     attackDamageInput.addEventListener('input', sync);
     hadoCheckbox.addEventListener('change', () => {
+      if (presetMode) return;
       componentHadoEnabled = hadoCheckbox.checked;
       sync();
     });
@@ -871,8 +917,8 @@ export function createClientModule(): SystemClientModule {
           return;
         }
         attackDamage = attackDamageCheck.value;
-        componentAttackDamageModifier = attackDamage;
-        hadoEnabled = hasHado && hadoCheckbox.checked;
+        if (!presetMode) componentAttackDamageModifier = attackDamage;
+        hadoEnabled = presetMode ? presetHado : hasHado && hadoCheckbox.checked;
         if (hadoEnabled) {
           const hadoCheck = readHadoDamage();
           if (!hadoCheck.ok) {
@@ -890,25 +936,32 @@ export function createClientModule(): SystemClientModule {
             return;
           }
           heiligPfeil = heiligCheck.value;
-          componentHeiligPfeil = heiligPfeil;
+          if (!presetMode) componentHeiligPfeil = heiligPfeil;
         }
       }
       const sheetId = currentSheet.id;
-      componentRollModifier = modifier.value;
+      if (!presetMode) componentRollModifier = modifier.value;
       submitting = true;
       submit.disabled = true;
       submit.textContent = 'Бросок…';
-      const command: Record<string, unknown> = {
-        sheetId,
-        mode: 'components',
-        selection: [...selection],
-        diceModifier: modifier.value,
-        rollType,
-        tokenId: resolveOpenSheetToken(sheetId)?.id,
-      };
-      if (rollType === 'attack') command.attackDamageModifier = attackDamage;
+      const command: Record<string, unknown> = presetMode
+        ? {
+            sheetId,
+            presetId: preset!.id,
+            diceModifier: modifier.value,
+            tokenId: resolveOpenSheetToken(sheetId)?.id,
+          }
+        : {
+            sheetId,
+            mode: 'components',
+            selection: [...selection],
+            diceModifier: modifier.value,
+            rollType,
+            tokenId: resolveOpenSheetToken(sheetId)?.id,
+          };
       if (rollType === 'attack') {
-        command.hadoEnabled = hadoEnabled;
+        command.attackDamageModifier = attackDamage;
+        if (!presetMode) command.hadoEnabled = hadoEnabled;
         if (hadoEnabled) command.hadoDamage = hadoDamage;
         if (hasHeiligBogen) command.heiligPfeil = heiligPfeil;
       }
@@ -1746,16 +1799,612 @@ export function createClientModule(): SystemClientModule {
     return section;
   }
 
-  function renderTechniquesTab(): HTMLElement {
+  function presetSelectionLabel(data: BleachWtmV4SheetData, selection: readonly BleachStatRef[]): string {
+    return selection.map((entry) => {
+      if (entry.kind === 'attribute') {
+        return BLEACH_WTM_ATTRIBUTE_DEFINITIONS.find((item) => item.key === entry.key)?.label ?? entry.key;
+      }
+      return BLEACH_WTM_SKILL_DEFINITIONS.find((item) => item.key === entry.key)?.label ?? entry.key;
+    }).join(' + ');
+  }
+
+  function resetPresetOptionField(options: BleachWtmRollPresetOptions, field: BleachWtmRollOptionField): void {
+    if (field.kind === 'toggle') options.hadoEnabled = field.defaultValue;
+    else if (field.key === 'hadoDamage') options.hadoDamage = field.defaultValue;
+    else options.heiligPfeil = field.defaultValue;
+  }
+
+  function sanitizePresetOptions(data: BleachWtmV4SheetData, editor: NonNullable<typeof presetEditor>): void {
+    const available = new Set(bleachWtmRollOptions(data.abilities).map((definition) => definition.id));
+    for (const definition of BLEACH_WTM_ROLL_OPTION_DEFINITIONS) {
+      if (available.has(definition.id)) continue;
+      for (const field of definition.fields) resetPresetOptionField(editor.options, field);
+    }
+    if (editor.rollType !== 'attack') {
+      editor.options.attackDamageModifier = 0;
+      editor.options.hadoEnabled = false;
+      editor.options.hadoDamage = 0;
+      editor.options.heiligPfeil = 0;
+    }
+    if (!editor.options.hadoEnabled) editor.options.hadoDamage = 0;
+    editor.options.heiligPfeil = Math.min(editor.options.heiligPfeil, data.skills.reiatsuControl);
+  }
+
+  function presetStatKey(ref: BleachStatRef): string {
+    return `${ref.kind}:${ref.key}`;
+  }
+
+  function presetStatFromKey(value: string): BleachStatRef | null {
+    const separator = value.indexOf(':');
+    if (separator < 0) return null;
+    const kind = value.slice(0, separator);
+    const key = value.slice(separator + 1);
+    if ((kind !== 'attribute' && kind !== 'skill') || !key) return null;
+    return { kind, key };
+  }
+
+  function presetSelectionAt(selection: readonly BleachStatRef[], index: number): BleachStatRef | undefined {
+    return selection[index];
+  }
+
+  function buildPresetStatSelect(
+    data: BleachWtmV4SheetData,
+    editor: NonNullable<typeof presetEditor>,
+    index: 0 | 1,
+    refresh: () => void,
+  ): HTMLSelectElement {
+    const select = document.createElement('select');
+    select.className = 'bleach-wtm-preset-stat-select';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Выберите параметр';
+    select.append(placeholder);
+    const current = presetSelectionAt(editor.selection, index);
+    const other = presetSelectionAt(editor.selection, index === 0 ? 1 : 0);
+    for (const kind of ['attribute', 'skill'] as const) {
+      const definitions = kind === 'attribute' ? BLEACH_WTM_ATTRIBUTE_DEFINITIONS : BLEACH_WTM_SKILL_DEFINITIONS;
+      const group = document.createElement('optgroup');
+      group.label = kind === 'attribute' ? 'Атрибуты' : 'Навыки';
+      for (const definition of definitions) {
+        const ref: BleachStatRef = { kind, key: definition.key };
+        const option = document.createElement('option');
+        option.value = presetStatKey(ref);
+        option.textContent = definition.label;
+        option.title = definition.label;
+        option.disabled = Boolean(other && !validateBleachRollSelection([ref, other], data).ok);
+        option.selected = Boolean(current && current.kind === kind && current.key === definition.key);
+        group.append(option);
+      }
+      select.append(group);
+    }
+    select.value = current ? presetStatKey(current) : '';
+    select.title = current
+      ? (current.kind === 'attribute'
+        ? BLEACH_WTM_ATTRIBUTE_DEFINITIONS.find((definition) => definition.key === current.key)?.label
+        : BLEACH_WTM_SKILL_DEFINITIONS.find((definition) => definition.key === current.key)?.label) ?? ''
+      : 'Выберите параметр';
+    if (index === 1) select.disabled = !presetSelectionAt(editor.selection, 0);
+    select.addEventListener('change', () => {
+      const next = [...editor.selection];
+      const ref = presetStatFromKey(select.value);
+      if (index === 0) {
+        if (ref) next[0] = ref;
+        else next.shift();
+        if (next.length > 1 && !validateBleachRollSelection([next[0]!, next[1]!], data).ok) next.pop();
+      } else if (ref) {
+        if (next.length) next[1] = ref;
+        else next.push(ref);
+      } else {
+        next.splice(1, 1);
+      }
+      editor.selection = next;
+      refresh();
+    });
+    return select;
+  }
+
+  function buildPresetNumberInput(
+    value: number,
+    min: number,
+    max: number,
+    onChange: (value: number) => void,
+  ): HTMLInputElement {
+    const input = el('input');
+    input.type = 'number';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = '1';
+    input.value = String(value);
+    input.addEventListener('input', () => {
+      const raw = input.value.trim();
+      if (!raw) {
+        onChange(0);
+        return;
+      }
+      const parsed = Number(raw);
+      if (Number.isSafeInteger(parsed)) onChange(parsed);
+    });
+    return input;
+  }
+
+  function renderPresetEditor(
+    data: BleachWtmV4SheetData,
+    refresh: () => void,
+  ): HTMLElement {
+    const editor = presetEditor!;
+    editor.abilityIds = editor.abilityIds.filter((id) => !id || data.abilities.some((ability) => ability.id === id));
+    sanitizePresetOptions(data, editor);
+
+    const form = el('div', 'bleach-wtm-preset-editor-form');
+
+    const nameInput = el('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = BLEACH_WTM_LIMITS.presetName;
+    nameInput.value = editor.name;
+    nameInput.placeholder = 'Название пресета';
+    nameInput.addEventListener('input', () => { editor.name = nameInput.value; });
+
+    const typeSelect = document.createElement('select');
+    for (const [value, label] of [['check', 'Проверка'], ['attack', 'Атака']] as const) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      typeSelect.append(option);
+    }
+    typeSelect.value = editor.rollType;
+    typeSelect.addEventListener('change', () => {
+      editor.rollType = typeSelect.value === 'attack' ? 'attack' : 'check';
+      sanitizePresetOptions(data, editor);
+      refresh();
+    });
+
+    const fields = el('div', 'bleach-wtm-preset-fields');
+    fields.append(labeled('Название пресета', nameInput), labeled('Тип броска', typeSelect));
+
+    const selectionBox = el('div', 'bleach-wtm-preset-selection');
+    selectionBox.append(el('span', 'bleach-wtm-field-label', 'Параметры броска'));
+    const statRow = el('div', 'bleach-wtm-preset-stat-selects');
+    statRow.append(
+      labeled('Первый параметр', buildPresetStatSelect(data, editor, 0, refresh)),
+      labeled('Второй параметр', buildPresetStatSelect(data, editor, 1, refresh)),
+    );
+    selectionBox.append(statRow);
+    const validation = validateBleachRollSelection(editor.selection, data);
+    const selectionHint = el('p', 'bleach-wtm-preset-stat-hint');
+    selectionHint.setAttribute('aria-live', 'polite');
+    if (editor.selection.length && !validation.ok) {
+      const message = validation.error ?? 'Некорректная комбинация.';
+      selectionHint.textContent = message;
+      selectionHint.title = message;
+      selectionHint.classList.add('is-visible');
+    }
+    selectionBox.append(selectionHint);
+
+    const modifierBox = el('div', 'bleach-wtm-preset-modifiers');
+    modifierBox.append(el('span', 'bleach-wtm-field-label', 'Модификаторы'));
+    const modifierGrid = el('div', 'bleach-wtm-preset-modifier-grid');
+    const diceModifierInput = buildPresetNumberInput(
+      editor.options.diceModifier,
+      -BLEACH_DICE_MODIFIER_LIMIT,
+      BLEACH_DICE_MODIFIER_LIMIT,
+      (value) => { editor.options.diceModifier = value; },
+    );
+    modifierGrid.append(labeled('Модификатор кубиков', diceModifierInput));
+    if (editor.rollType === 'attack') {
+      const attackDamageInput = buildPresetNumberInput(
+        editor.options.attackDamageModifier,
+        BLEACH_WTM_LIMITS.modifierMin,
+        BLEACH_WTM_LIMITS.modifierMax,
+        (value) => { editor.options.attackDamageModifier = value; },
+      );
+      modifierGrid.append(labeled('Модификатор урона оружия', attackDamageInput));
+    }
+    modifierBox.append(modifierGrid);
+
+    const mechanicDefinitions = bleachWtmRollOptions(data.abilities)
+      .filter((definition) => definition.context === editor.rollType);
+    let mechanicsBox: HTMLElement | null = null;
+    if (mechanicDefinitions.length) {
+      mechanicsBox = el('div', 'bleach-wtm-preset-mechanics');
+      mechanicsBox.append(el('span', 'bleach-wtm-field-label', 'Дополнительные игровые механики'));
+      const mechanicsScroll = el('div', 'bleach-wtm-preset-mechanics-scroll');
+      for (const definition of mechanicDefinitions) {
+        const block = el('div', 'bleach-wtm-preset-option');
+        for (const field of definition.fields) {
+          if (field.kind === 'toggle') {
+            const checkbox = el('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = editor.options.hadoEnabled;
+            checkbox.addEventListener('change', () => {
+              editor.options.hadoEnabled = checkbox.checked;
+              if (!checkbox.checked) editor.options.hadoDamage = 0;
+              refresh();
+            });
+            const row = el('label', 'bleach-wtm-hado-toggle bleach-wtm-preset-option-toggle');
+            row.append(el('span', '', field.label), checkbox);
+            block.append(row);
+            continue;
+          }
+          if (field.enabledBy === 'hadoEnabled' && !editor.options.hadoEnabled) continue;
+          const max = field.maxFromSkill
+            ? Math.min(field.max, data.skills[field.maxFromSkill])
+            : field.max;
+          const value = field.key === 'hadoDamage' ? editor.options.hadoDamage : editor.options.heiligPfeil;
+          const input = buildPresetNumberInput(value, field.min, max, (next) => {
+            if (field.key === 'hadoDamage') editor.options.hadoDamage = next;
+            else editor.options.heiligPfeil = next;
+          });
+          const fieldBox = labeled(field.label, input);
+          if (field.hint) fieldBox.append(el('span', 'bleach-wtm-preset-option-hint', field.hint));
+          if (field.key === 'heiligPfeil') {
+            fieldBox.append(el(
+              'span',
+              'bleach-wtm-preset-option-hint',
+              `Максимум по Контролю Реяцу: ${data.skills.reiatsuControl}. Сейчас доступно Реяцу: ${data.resources.reiatsu}.`,
+            ));
+          }
+          block.append(fieldBox);
+        }
+        if (block.childElementCount) mechanicsScroll.append(block);
+      }
+      if (mechanicsScroll.childElementCount) mechanicsBox.append(mechanicsScroll);
+      else mechanicsBox = null;
+    }
+
+    const abilityBox = el('div', 'bleach-wtm-preset-abilities');
+    abilityBox.append(el('span', 'bleach-wtm-field-label', 'Способности для чата'));
+    abilityBox.append(el('p', 'panel-note', 'Попадут в карточку броска. На расчёт броска не влияют.'));
+    if (!data.abilities.length) {
+      abilityBox.append(el('p', 'panel-note', 'На листе пока нет способностей.'));
+    } else {
+      const slots = el('div', 'bleach-wtm-preset-ability-slots');
+      editor.abilityIds.forEach((id, index) => {
+        const row = el('div', 'bleach-wtm-preset-ability-slot');
+        const select = document.createElement('select');
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Выбрать способность';
+        select.append(placeholder);
+        for (const ability of data.abilities) {
+          if (ability.id !== id && editor.abilityIds.includes(ability.id)) continue;
+          const option = document.createElement('option');
+          option.value = ability.id;
+          option.textContent = ability.name || 'Способность';
+          option.title = ability.name || 'Способность';
+          option.selected = ability.id === id;
+          select.append(option);
+        }
+        select.value = id;
+        select.title = data.abilities.find((ability) => ability.id === id)?.name || 'Выбрать способность';
+        select.addEventListener('change', () => {
+          editor.abilityIds[index] = select.value;
+          refresh();
+        });
+        const remove = el('button', 'bleach-wtm-preset-ability-slot-remove', '×');
+        remove.type = 'button';
+        remove.title = 'Удалить слот';
+        remove.setAttribute('aria-label', 'Удалить слот способности');
+        remove.addEventListener('click', () => {
+          editor.abilityIds.splice(index, 1);
+          refresh();
+        });
+        row.append(select, remove);
+        slots.append(row);
+      });
+      abilityBox.append(slots);
+      const add = el('button', 'secondary bleach-wtm-preset-ability-add', '＋ Добавить способность');
+      add.type = 'button';
+      add.disabled = editor.abilityIds.length >= data.abilities.length;
+      add.addEventListener('click', () => {
+        if (editor.abilityIds.length >= data.abilities.length) return;
+        editor.abilityIds.push('');
+        refresh();
+      });
+      abilityBox.append(add);
+    }
+
+    form.append(fields, selectionBox, modifierBox);
+    if (mechanicsBox) form.append(mechanicsBox);
+    form.append(abilityBox);
+    return form;
+  }
+
+  function presetOptionsForSave(
+    data: BleachWtmV4SheetData,
+    editor: NonNullable<typeof presetEditor>,
+  ): BleachWtmRollPresetOptions | null {
+    sanitizePresetOptions(data, editor);
+    const options = editor.options;
+    if (
+      !Number.isSafeInteger(options.diceModifier)
+      || Math.abs(options.diceModifier) > BLEACH_DICE_MODIFIER_LIMIT
+    ) {
+      services().message(`Модификатор кубиков должен быть целым числом в пределах ±${BLEACH_DICE_MODIFIER_LIMIT}.`, true);
+      return null;
+    }
+    if (editor.rollType === 'attack') {
+      if (
+        !Number.isSafeInteger(options.attackDamageModifier)
+        || options.attackDamageModifier < BLEACH_WTM_LIMITS.modifierMin
+        || options.attackDamageModifier > BLEACH_WTM_LIMITS.modifierMax
+      ) {
+        services().message(
+          `Модификатор урона должен быть в пределах от ${BLEACH_WTM_LIMITS.modifierMin} до ${BLEACH_WTM_LIMITS.modifierMax}.`,
+          true,
+        );
+        return null;
+      }
+      if (options.hadoEnabled && (
+        !Number.isSafeInteger(options.hadoDamage)
+        || options.hadoDamage < BLEACH_WTM_LIMITS.modifierMin
+        || options.hadoDamage > BLEACH_WTM_LIMITS.modifierMax
+      )) {
+        services().message('Укажите корректный урон Хадо.', true);
+        return null;
+      }
+      if (
+        !Number.isSafeInteger(options.heiligPfeil)
+        || options.heiligPfeil < 0
+        || options.heiligPfeil > data.skills.reiatsuControl
+      ) {
+        services().message(`Heilig Pfeil не может превышать Контроль Реяцу (${data.skills.reiatsuControl}).`, true);
+        return null;
+      }
+    }
+    return { ...options };
+  }
+
+  async function savePresetEditor(data: BleachWtmV4SheetData): Promise<boolean> {
+    const editor = presetEditor;
+    if (!editor) return false;
+    const name = editor.name.trim();
+    if (!name) {
+      services().message('Введите название пресета.', true);
+      return false;
+    }
+    const current = validateBleachRollSelection(editor.selection, data);
+    if (!current.ok) {
+      services().message(current.error ?? 'Выберите корректную комбинацию.', true);
+      return false;
+    }
+    const options = presetOptionsForSave(data, editor);
+    if (!options) return false;
+    const abilityIds = editor.abilityIds.filter((id) => data.abilities.some((ability) => ability.id === id));
+    const payload = {
+      name,
+      abilityIds,
+      selection: editor.selection.map((entry) => ({ ...entry })),
+      rollType: editor.rollType,
+      options,
+    };
+    const ok = editor.id
+      ? await sendSheetCommand('sheet:bleach:preset:update', { id: editor.id, changes: payload })
+      : await sendSheetCommand('sheet:bleach:preset:create', payload);
+    return ok;
+  }
+
+  function closePresetDialog(): void {
+    const dialog = presetDialog;
+    presetDialog = undefined;
+    presetEditor = undefined;
+    if (dialog) {
+      if (dialog.open) dialog.close();
+      dialog.remove();
+    }
+  }
+
+  function openPresetDialog(data: BleachWtmV4SheetData, preset?: BleachWtmRollPreset): void {
+    closePresetDialog();
+    presetEditor = preset
+      ? {
+          id: preset.id,
+          name: preset.name,
+          abilityIds: preset.abilityIds?.length
+            ? [...preset.abilityIds]
+            : preset.abilityId ? [preset.abilityId] : [],
+          selection: preset.selection.map((entry) => ({ ...entry })),
+          rollType: preset.rollType,
+          options: { ...defaultBleachWtmRollPresetOptions(), ...preset.options },
+        }
+      : {
+          name: '',
+          abilityIds: [],
+          selection: [],
+          rollType: 'check',
+          options: defaultBleachWtmRollPresetOptions(),
+        };
+    sanitizePresetOptions(data, presetEditor);
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'bleach-wtm-preset-dialog';
+    const head = el('div', 'bleach-wtm-preset-dialog-head');
+    const titles = el('div', 'bleach-wtm-preset-dialog-titles');
+    titles.append(
+      el('p', 'eyebrow', 'Bleach-WTM'),
+      el('h2', '', preset ? 'Редактировать пресет' : 'Новый пресет'),
+      el('p', 'panel-note', 'Готовое действие: комбинация, модификаторы и способности сохраняются вместе.'),
+    );
+    const close = el('button', 'icon-button', '×');
+    close.type = 'button';
+    close.title = 'Закрыть';
+    close.setAttribute('aria-label', 'Закрыть редактор пресета');
+    close.addEventListener('click', closePresetDialog);
+    head.append(titles, close);
+
+    const body = el('div', 'bleach-wtm-preset-dialog-body');
+    const footer = el('div', 'bleach-wtm-preset-dialog-actions');
+    const cancel = el('button', 'secondary', 'Отмена');
+    cancel.type = 'button';
+    cancel.addEventListener('click', closePresetDialog);
+    const save = el('button', '', preset ? 'Сохранить' : 'Создать пресет');
+    save.type = 'button';
+    footer.append(cancel, save);
+
+    const refresh = (): void => {
+      const top = body.scrollTop;
+      const mechanicsTop = body.querySelector<HTMLElement>('.bleach-wtm-preset-mechanics-scroll')?.scrollTop ?? 0;
+      const abilitiesTop = body.querySelector<HTMLElement>('.bleach-wtm-preset-ability-slots')?.scrollTop ?? 0;
+      body.replaceChildren(renderPresetEditor(data, refresh));
+      body.scrollTop = top;
+      const mechanics = body.querySelector<HTMLElement>('.bleach-wtm-preset-mechanics-scroll');
+      if (mechanics) mechanics.scrollTop = mechanicsTop;
+      const abilities = body.querySelector<HTMLElement>('.bleach-wtm-preset-ability-slots');
+      if (abilities) abilities.scrollTop = abilitiesTop;
+    };
+    refresh();
+
+    let saving = false;
+    save.addEventListener('click', () => {
+      if (saving) return;
+      saving = true;
+      save.disabled = true;
+      void savePresetEditor(data).then((ok) => {
+        saving = false;
+        if (!ok) {
+          save.disabled = false;
+          return;
+        }
+        closePresetDialog();
+        rerender();
+      });
+    });
+
+    dialog.append(head, body, footer);
+    dialog.addEventListener('close', () => {
+      if (presetDialog !== dialog) return;
+      presetDialog = undefined;
+      presetEditor = undefined;
+      dialog.remove();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) closePresetDialog();
+    });
+    document.body.append(dialog);
+    presetDialog = dialog;
+    dialog.showModal();
+  }
+
+  function renderPresetCard(
+    data: BleachWtmV4SheetData,
+    options: SystemSheetRenderOptions,
+    preset: BleachWtmRollPreset,
+  ): HTMLElement {
+    const card = el('article', 'bleach-wtm-preset-card');
+    const head = el('div', 'bleach-wtm-preset-head');
+    const titleWrap = el('div', 'bleach-wtm-preset-title');
+    titleWrap.append(el('strong', 'bleach-wtm-preset-name', preset.name || 'Без названия'));
+    const badges = el('div', 'bleach-wtm-preset-badges');
+    badges.append(el('span', `bleach-wtm-preset-type is-${preset.rollType}`, preset.rollType === 'attack' ? 'Атака' : 'Проверка'));
+    if (preset.options.diceModifier) {
+      badges.append(el('span', 'bleach-wtm-preset-option-badge', `Кубики ${preset.options.diceModifier > 0 ? '+' : ''}${preset.options.diceModifier}`));
+    }
+    if (preset.rollType === 'attack' && preset.options.attackDamageModifier) {
+      badges.append(el(
+        'span',
+        'bleach-wtm-preset-option-badge',
+        `Урон ${preset.options.attackDamageModifier > 0 ? '+' : ''}${preset.options.attackDamageModifier}`,
+      ));
+    }
+    if (preset.rollType === 'attack' && preset.options.hadoEnabled) {
+      badges.append(el('span', 'bleach-wtm-preset-hado-badge', preset.options.hadoDamage
+        ? `Хадо ${preset.options.hadoDamage}`
+        : 'Хадо'));
+    }
+    if (preset.rollType === 'attack' && preset.options.heiligPfeil) {
+      badges.append(el('span', 'bleach-wtm-preset-option-badge', `Heilig Pfeil ${preset.options.heiligPfeil}`));
+    }
+    titleWrap.append(badges);
+    head.append(titleWrap);
+
+    const actions = el('div', 'bleach-wtm-preset-actions');
+    const runBtn = el('button', 'bleach-wtm-preset-run', 'Бросок');
+    runBtn.type = 'button';
+    runBtn.disabled = !options.canRoll;
+    let running = false;
+    runBtn.addEventListener('click', () => {
+      if (running || !currentSheet || !options.canRoll) return;
+      running = true;
+      runBtn.disabled = true;
+      runBtn.textContent = 'Бросок…';
+      const sheetId = currentSheet.id;
+      void services().command('dice:bleach', {
+        sheetId,
+        presetId: preset.id,
+        tokenId: resolveOpenSheetToken(sheetId)?.id,
+      }).then((ok) => {
+        running = false;
+        runBtn.disabled = !options.canRoll;
+        runBtn.textContent = 'Бросок';
+        if (!ok) services().message('Не удалось выполнить пресет. Проверьте актуальность его параметров.', true);
+      });
+    });
+    actions.append(runBtn);
+    if (options.editing && options.canEdit) {
+      const editBtn = el('button', 'secondary', 'Изм.');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => openPresetDialog(data, preset));
+      const delBtn = el('button', 'secondary danger-text', '×');
+      delBtn.type = 'button';
+      delBtn.title = 'Удалить пресет';
+      delBtn.addEventListener('click', () => {
+        void sendSheetCommand('sheet:bleach:preset:delete', { id: preset.id });
+      });
+      actions.append(editBtn, delBtn);
+    }
+    head.append(actions);
+    card.append(head);
+
+    const formula = el('div', 'bleach-wtm-preset-formula');
+    formula.textContent = presetSelectionLabel(data, preset.selection);
+    card.append(formula);
+
+    const abilityIds = preset.abilityIds?.length
+      ? preset.abilityIds
+      : preset.abilityId ? [preset.abilityId] : [];
+    const abilities = [...new Set(abilityIds)]
+      .map((id) => data.abilities.find((entry) => entry.id === id))
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+    if (abilities.length) {
+      const main = el('div', 'bleach-wtm-preset-main-ability');
+      main.append(el('span', 'bleach-wtm-preset-main-label', 'Способности для чата'));
+      const names = el('div', 'bleach-wtm-preset-ability-names');
+      for (const ability of abilities) {
+        names.append(el('span', 'bleach-wtm-preset-ability-name', ability.name || 'Способность'));
+      }
+      main.append(names);
+      card.append(main);
+    }
+    return card;
+  }
+
+  function renderTechniquesTab(data: BleachWtmV4SheetData, options: SystemSheetRenderOptions): HTMLElement {
     const wrap = el('div', 'bleach-wtm-techniques');
 
-    const reserved = el('section', 'bleach-wtm-reserved-area');
-    reserved.append(
-      el('h3', '', 'Готовые приёмы и пресеты'),
-      el('p', 'panel-note', 'Раздел зарезервирован для будущих пресетов бросков, шорткатов характеристик и быстрых действий.'),
+    const head = el('div', 'bleach-wtm-techniques-head');
+    const headings = el('div', 'bleach-wtm-techniques-headings');
+    headings.append(
+      el('h3', '', 'Готовые приёмы'),
+      el('p', 'panel-note', 'Сохранённый способ запуска обычного броска. Все значения пересчитываются по текущему листу.'),
     );
-    wrap.append(reserved);
+    head.append(headings);
+    if (options.editing && options.canEdit) {
+      const addBtn = el('button', 'bleach-wtm-preset-add', '＋ Пресет');
+      addBtn.type = 'button';
+      addBtn.addEventListener('click', () => openPresetDialog(data));
+      head.append(addBtn);
+    }
+    wrap.append(head);
 
+    const presets = [...(data.presets ?? [])].sort((left, right) => left.orderIndex - right.orderIndex);
+    if (!presets.length) {
+      wrap.append(el('p', 'panel-note', options.editing && options.canEdit
+        ? 'Пресетов пока нет. Нажмите «＋ Пресет», чтобы сохранить комбинацию.'
+        : 'Пресетов пока нет.'));
+      return wrap;
+    }
+    const list = el('div', 'bleach-wtm-presets-list');
+    for (const preset of presets) list.append(renderPresetCard(data, options, preset));
+    wrap.append(list);
     return wrap;
   }
 
@@ -1884,6 +2533,9 @@ export function createClientModule(): SystemClientModule {
 
   function renderAbilitiesTab(data: BleachWtmV4SheetData, options: SystemSheetRenderOptions): HTMLElement {
     const wrap = el('div', 'bleach-wtm-abilities-tab');
+    const folders: readonly BleachWtmAbilityFolder[] = data.abilityFolders ?? [];
+    const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+
     const toolbar = el('div', 'bleach-wtm-toolbar');
     if (options.editing && options.canEdit) {
       toolbar.append(catalogUi.button());
@@ -1894,12 +2546,64 @@ export function createClientModule(): SystemClientModule {
       addBtn.addEventListener('click', () => {
         abilityEditor = abilityEditor && !abilityEditor.id
           ? undefined
-          : { name: '', description: '', imageAssetId: null };
+          : { name: '', description: '', imageAssetId: null, linkedAbilityIds: [] };
         rerender();
       });
       toolbar.append(addBtn);
     }
+    if (options.canEdit) {
+      const addFolderBtn = el('button', 'secondary', folderEditor && !folderEditor.id ? 'Скрыть папку' : '＋ Папка');
+      addFolderBtn.type = 'button';
+      addFolderBtn.addEventListener('click', () => {
+        folderEditor = folderEditor && !folderEditor.id ? undefined : { name: '' };
+        pendingFolderDeleteId = undefined;
+        rerender();
+      });
+      toolbar.append(addFolderBtn);
+    }
     if (toolbar.children.length) wrap.append(toolbar);
+
+    if (options.canEdit && folderEditor) {
+      const fEditor = folderEditor;
+      const form = el('div', 'bleach-wtm-editor-card bleach-wtm-folder-editor');
+      form.append(el('h3', '', fEditor.id ? 'Переименовать папку' : 'Новая папка'));
+      const nameInput = el('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT;
+      nameInput.value = fEditor.name;
+      nameInput.placeholder = 'Название папки';
+      nameInput.dataset.bleachField = 'ability-folder-name';
+      nameInput.addEventListener('input', () => { fEditor.name = nameInput.value; });
+
+      const actions = el('div', 'bleach-wtm-editor-actions');
+      const saveBtn = el('button', '', fEditor.id ? 'Сохранить' : 'Создать');
+      saveBtn.type = 'button';
+      saveBtn.addEventListener('click', () => {
+        const trimmed = fEditor.name.trim();
+        if (!trimmed) {
+          services().message('Введите название папки.', true);
+          return;
+        }
+        const promise = fEditor.id
+          ? sendSheetCommand('sheet:bleach:ability-folder:rename', { id: fEditor.id, name: trimmed })
+          : sendSheetCommand('sheet:bleach:ability-folder:create', { name: trimmed });
+        void promise.then((ok) => {
+          if (ok) {
+            folderEditor = undefined;
+            rerender();
+          }
+        });
+      });
+      const cancelBtn = el('button', 'secondary', 'Отмена');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        folderEditor = undefined;
+        rerender();
+      });
+      actions.append(saveBtn, cancelBtn);
+      form.append(labeled('Название папки', nameInput), actions);
+      wrap.append(form);
+    }
 
     if (options.editing && abilityEditor) {
       const editor = abilityEditor;
@@ -1944,6 +2648,34 @@ export function createClientModule(): SystemClientModule {
         imageRow.append(clearImg);
       }
 
+      const linkedBox = el('div', 'bleach-wtm-ability-links');
+      linkedBox.append(el('span', 'bleach-wtm-field-label', 'Связанные способности'));
+      const candidates = data.abilities.filter((entry) => entry.id !== editor.id);
+      if (!candidates.length) {
+        linkedBox.append(el('p', 'panel-note', 'На листе пока нет других способностей для связи.'));
+      } else {
+        const linkedGrid = el('div', 'bleach-wtm-ability-links-grid');
+        for (const candidate of candidates) {
+          const row = el('label', 'bleach-wtm-ability-link');
+          const checkbox = el('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = editor.linkedAbilityIds.includes(candidate.id);
+          checkbox.addEventListener('change', () => {
+            if (checkbox.checked) {
+              if (!editor.linkedAbilityIds.includes(candidate.id)) {
+                editor.linkedAbilityIds.push(candidate.id);
+              }
+            } else {
+              editor.linkedAbilityIds = editor.linkedAbilityIds.filter((id) => id !== candidate.id);
+            }
+          });
+          row.append(checkbox, el('span', '', candidate.name || 'Способность'));
+          linkedGrid.append(row);
+        }
+        linkedBox.append(linkedGrid);
+        linkedBox.append(el('p', 'panel-note', 'Связи показываются вместе с броском пресета и не запускают отдельные механики.'));
+      }
+
       const actions = el('div', 'bleach-wtm-editor-actions');
       const saveBtn = el('button', '', editor.id ? 'Сохранить' : 'Добавить');
       saveBtn.type = 'button';
@@ -1956,12 +2688,18 @@ export function createClientModule(): SystemClientModule {
         const promise = editor.id
           ? sendSheetCommand('sheet:bleach:ability:update', {
               id: editor.id,
-              changes: { name: trimmedName, description: editor.description, imageAssetId: editor.imageAssetId },
+              changes: {
+                name: trimmedName,
+                description: editor.description,
+                imageAssetId: editor.imageAssetId,
+                linkedAbilityIds: [...editor.linkedAbilityIds],
+              },
             })
           : sendSheetCommand('sheet:bleach:ability:create', {
               name: trimmedName,
               description: editor.description,
               imageAssetId: editor.imageAssetId,
+              linkedAbilityIds: [...editor.linkedAbilityIds],
             });
         void promise.then((ok) => {
           if (ok) {
@@ -1982,7 +2720,7 @@ export function createClientModule(): SystemClientModule {
     }
 
     const focusId = focusedAbilityId;
-    if (!data.abilities.length) {
+    if (!data.abilities.length && !folders.length) {
       if (focusId) {
         focusedAbilityId = undefined;
         services().message('Способность не найдена. Возможно, она была удалена.', true);
@@ -1991,9 +2729,32 @@ export function createClientModule(): SystemClientModule {
       return wrap;
     }
 
-    const list = el('div', 'bleach-wtm-abilities-list');
+    if (focusId) {
+      const target = data.abilities.find((entry) => entry.id === focusId);
+      if (target?.folderId && folderById.has(target.folderId)) {
+        expandedFolders.add(target.folderId);
+      }
+    }
+
+    const searchRow = el('div', 'bleach-wtm-ability-search-row');
+    const searchInput = el('input', 'bleach-wtm-ability-search');
+    searchInput.type = 'search';
+    searchInput.placeholder = 'Поиск способностей…';
+    searchInput.value = abilitySearchQuery;
+    searchInput.dataset.bleachField = 'ability-search';
+    searchInput.setAttribute('aria-label', 'Поиск способностей');
+    const clearSearchBtn = el('button', 'secondary bleach-wtm-ability-search-clear', 'Очистить');
+    clearSearchBtn.type = 'button';
+    clearSearchBtn.hidden = !abilitySearchQuery.trim();
+    searchRow.append(searchInput, clearSearchBtn);
+    wrap.append(searchRow);
+
+    const resultsHost = el('div', 'bleach-wtm-abilities-results');
+    wrap.append(resultsHost);
+
     let focusFound = false;
-    for (const ability of data.abilities) {
+
+    const renderAbilityCard = (ability: BleachWtmAbility, folderBadgeName?: string): HTMLElement => {
       const card = el('article', 'bleach-wtm-ability-card');
       card.dataset.abilityId = ability.id;
       if (ability.id === focusId) {
@@ -2013,10 +2774,32 @@ export function createClientModule(): SystemClientModule {
       if (ability.mechanicId) {
         badges.append(el('span', 'bleach-wtm-mechanic-badge', 'Игромех'));
       }
+      if (folderBadgeName) {
+        badges.append(el('span', 'bleach-wtm-ability-folder-badge', `Папка: ${folderBadgeName}`));
+      }
       if (badges.children.length) titleWrap.append(badges);
       head.append(titleWrap);
 
       const headActions = el('div', 'bleach-wtm-ability-actions');
+      if (options.canEdit && (folders.length > 0 || ability.folderId)) {
+        const folderSelect = el('select', 'bleach-wtm-ability-folder-select');
+        folderSelect.setAttribute('aria-label', `Папка для ${ability.name}`);
+        folderSelect.title = 'Переместить в папку';
+        const unsortedOpt = el('option', '', 'Несортированные');
+        unsortedOpt.value = '';
+        folderSelect.append(unsortedOpt);
+        for (const folder of folders) {
+          const opt = el('option', '', folder.name);
+          opt.value = folder.id;
+          folderSelect.append(opt);
+        }
+        folderSelect.value = ability.folderId && folderById.has(ability.folderId) ? ability.folderId : '';
+        folderSelect.addEventListener('change', () => {
+          const nextFolderId = folderSelect.value || null;
+          void sendSheetCommand('sheet:bleach:ability:move', { id: ability.id, folderId: nextFolderId });
+        });
+        headActions.append(folderSelect);
+      }
       if (options.canEdit) {
         const refBtn = el('button', 'secondary', 'Ссылка');
         refBtn.type = 'button';
@@ -2035,6 +2818,7 @@ export function createClientModule(): SystemClientModule {
             name: ability.name,
             description: ability.description,
             imageAssetId: ability.imageAssetId,
+            linkedAbilityIds: [...(ability.linkedAbilityIds ?? [])],
           };
           rerender();
         });
@@ -2049,6 +2833,15 @@ export function createClientModule(): SystemClientModule {
       head.append(headActions);
       card.append(head);
 
+      const linkedNames = (ability.linkedAbilityIds ?? [])
+        .map((id) => data.abilities.find((entry) => entry.id === id)?.name)
+        .filter((name): name is string => Boolean(name));
+      if (linkedNames.length) {
+        const linked = el('div', 'bleach-wtm-ability-linked');
+        linked.append(el('span', 'bleach-wtm-ability-linked-label', 'Связанные:'), el('span', '', linkedNames.join(' · ')));
+        card.append(linked);
+      }
+
       const descText = ability.description.trim();
       const expanded = expandedAbilities.has(ability.id);
       const desc = el('div', `bleach-wtm-ability-desc${expanded ? ' is-expanded' : ''}`, descText || 'Описание отсутствует.');
@@ -2060,14 +2853,149 @@ export function createClientModule(): SystemClientModule {
         toggle.addEventListener('click', () => {
           if (expanded) expandedAbilities.delete(ability.id);
           else expandedAbilities.add(ability.id);
-          rerender();
+          renderAbilityResults();
         });
         card.append(toggle);
       }
+      return card;
+    };
 
-      list.append(card);
-    }
-    wrap.append(list);
+    const renderAbilityResults = (): void => {
+      resultsHost.replaceChildren();
+      focusFound = false;
+      const query = abilitySearchQuery.trim().toLowerCase();
+      clearSearchBtn.hidden = !query;
+
+      if (query) {
+        const matched = data.abilities.filter((ability) =>
+          ability.name.toLowerCase().includes(query) || ability.description.toLowerCase().includes(query));
+        if (!matched.length) {
+          resultsHost.append(el('p', 'panel-note', `Ничего не найдено по запросу «${abilitySearchQuery.trim()}».`));
+          return;
+        }
+        const list = el('div', 'bleach-wtm-abilities-list');
+        for (const ability of matched) {
+          const folderName = ability.folderId ? folderById.get(ability.folderId)?.name : undefined;
+          list.append(renderAbilityCard(ability, folderName));
+        }
+        resultsHost.append(list);
+        return;
+      }
+
+      const unsorted = data.abilities.filter((ability) => !ability.folderId || !folderById.has(ability.folderId));
+      const unsortedSection = el('section', 'bleach-wtm-ability-group');
+      const unsortedHead = el('div', 'bleach-wtm-ability-group-head');
+      unsortedHead.append(
+        el('h4', '', 'Несортированные'),
+        el('span', 'bleach-wtm-ability-group-count', String(unsorted.length)),
+      );
+      unsortedSection.append(unsortedHead);
+      if (!unsorted.length) {
+        unsortedSection.append(el('p', 'panel-note', folders.length ? 'Нет несортированных способностей.' : 'Способности пока не добавлены.'));
+      } else {
+        const list = el('div', 'bleach-wtm-abilities-list');
+        for (const ability of unsorted) list.append(renderAbilityCard(ability));
+        unsortedSection.append(list);
+      }
+      resultsHost.append(unsortedSection);
+
+      if (folders.length) {
+        const foldersSection = el('section', 'bleach-wtm-ability-folders');
+        foldersSection.append(el('h4', 'bleach-wtm-ability-folders-title', 'Папки'));
+        for (const folder of folders) {
+          const folderAbilities = data.abilities.filter((ability) => ability.folderId === folder.id);
+          const isOpen = expandedFolders.has(folder.id);
+          const folderCard = el('section', `bleach-wtm-folder${isOpen ? ' is-open' : ''}`);
+          folderCard.dataset.folderId = folder.id;
+
+          const head = el('div', 'bleach-wtm-folder-head');
+          const toggleBtn = el('button', 'bleach-wtm-folder-toggle');
+          toggleBtn.type = 'button';
+          toggleBtn.setAttribute('aria-expanded', String(isOpen));
+          toggleBtn.append(
+            el('span', 'bleach-wtm-folder-caret', isOpen ? '▾' : '▸'),
+            el('span', 'bleach-wtm-folder-name', folder.name),
+            el('span', 'bleach-wtm-ability-group-count', String(folderAbilities.length)),
+          );
+          toggleBtn.addEventListener('click', () => {
+            if (expandedFolders.has(folder.id)) expandedFolders.delete(folder.id);
+            else expandedFolders.add(folder.id);
+            renderAbilityResults();
+          });
+          head.append(toggleBtn);
+
+          if (options.canEdit) {
+            const folderActions = el('div', 'bleach-wtm-folder-actions');
+            const renameBtn = el('button', 'secondary', 'Изм.');
+            renameBtn.type = 'button';
+            renameBtn.title = 'Переименовать папку';
+            renameBtn.addEventListener('click', () => {
+              folderEditor = { id: folder.id, name: folder.name };
+              pendingFolderDeleteId = undefined;
+              rerender();
+            });
+            const deleteBtn = el('button', 'secondary danger-text', '×');
+            deleteBtn.type = 'button';
+            deleteBtn.title = 'Удалить папку';
+            deleteBtn.addEventListener('click', () => {
+              pendingFolderDeleteId = pendingFolderDeleteId === folder.id ? undefined : folder.id;
+              renderAbilityResults();
+            });
+            folderActions.append(renameBtn, deleteBtn);
+            head.append(folderActions);
+          }
+          folderCard.append(head);
+
+          if (options.canEdit && pendingFolderDeleteId === folder.id) {
+            const confirm = el('div', 'bleach-wtm-folder-confirm');
+            confirm.append(el('span', '', `Удалить папку «${folder.name}»? Способности вернутся в несортированные.`));
+            const yes = el('button', 'danger-text', 'Удалить');
+            yes.type = 'button';
+            yes.addEventListener('click', () => {
+              pendingFolderDeleteId = undefined;
+              expandedFolders.delete(folder.id);
+              void sendSheetCommand('sheet:bleach:ability-folder:delete', { id: folder.id });
+            });
+            const no = el('button', 'secondary', 'Отмена');
+            no.type = 'button';
+            no.addEventListener('click', () => {
+              pendingFolderDeleteId = undefined;
+              renderAbilityResults();
+            });
+            confirm.append(yes, no);
+            folderCard.append(confirm);
+          }
+
+          if (isOpen) {
+            const body = el('div', 'bleach-wtm-folder-body');
+            if (!folderAbilities.length) {
+              body.append(el('p', 'panel-note', 'В этой папке пока нет способностей.'));
+            } else {
+              const list = el('div', 'bleach-wtm-abilities-list');
+              for (const ability of folderAbilities) list.append(renderAbilityCard(ability));
+              body.append(list);
+            }
+            folderCard.append(body);
+          }
+
+          foldersSection.append(folderCard);
+        }
+        resultsHost.append(foldersSection);
+      }
+    };
+
+    searchInput.addEventListener('input', () => {
+      abilitySearchQuery = searchInput.value;
+      renderAbilityResults();
+    });
+    clearSearchBtn.addEventListener('click', () => {
+      abilitySearchQuery = '';
+      searchInput.value = '';
+      renderAbilityResults();
+      searchInput.focus();
+    });
+
+    renderAbilityResults();
 
     if (focusId) {
       focusedAbilityId = undefined;
@@ -2075,7 +3003,7 @@ export function createClientModule(): SystemClientModule {
         services().message('Способность не найдена. Возможно, она была удалена.', true);
       } else {
         requestAnimationFrame(() => {
-          list.querySelector<HTMLElement>(`.bleach-wtm-ability-card[data-ability-id="${CSS.escape(focusId)}"]`)
+          resultsHost.querySelector<HTMLElement>(`.bleach-wtm-ability-card[data-ability-id="${CSS.escape(focusId)}"]`)
             ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
         });
       }
@@ -2660,6 +3588,7 @@ export function createClientModule(): SystemClientModule {
     }
     if (currentSheet?.id !== sheet.id) {
       closeComponentRollPopover();
+      closePresetDialog();
       selectedComponents = [];
       componentRollModifier = 0;
       componentAttackDamageModifier = 0;
@@ -2670,6 +3599,10 @@ export function createClientModule(): SystemClientModule {
       showEffectForm = false;
       focusedAbilityId = undefined;
       expandedAbilities.clear();
+      expandedFolders.clear();
+      abilitySearchQuery = '';
+      folderEditor = undefined;
+      pendingFolderDeleteId = undefined;
       savedFieldFocus = undefined;
     }
     if (options.focus?.collection === 'abilities') {
@@ -2725,7 +3658,7 @@ export function createClientModule(): SystemClientModule {
     tabBody.addEventListener('scroll', () => {
       if (currentSheet) tabScrollPositions.set(scrollKey(currentSheet.id, bodyTab), tabBody.scrollTop);
     });
-    if (activeTab === 'Приёмы') tabBody.append(renderTechniquesTab());
+    if (activeTab === 'Приёмы') tabBody.append(renderTechniquesTab(data, options));
     else if (activeTab === 'Характеристики') tabBody.append(renderStatsTab(data, options));
     else if (activeTab === 'Способности') tabBody.append(renderAbilitiesTab(data, options));
     else tabBody.append(renderNotesTab(data, options));
@@ -2766,6 +3699,7 @@ export function createClientModule(): SystemClientModule {
 
     dispose() {
       closeComponentRollPopover();
+      closePresetDialog();
       catalogUi.dispose();
       detachSheetTracking();
       removeHeaderGalleryButton();
@@ -2784,10 +3718,15 @@ export function createClientModule(): SystemClientModule {
       effectEditor = undefined;
       focusedAbilityId = undefined;
       expandedAbilities.clear();
+      expandedFolders.clear();
+      abilitySearchQuery = '';
+      folderEditor = undefined;
+      pendingFolderDeleteId = undefined;
     },
 
     closeTransientUi() {
       closeComponentRollPopover();
+      closePresetDialog();
     },
 
     renderRollControls() {

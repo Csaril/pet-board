@@ -113,6 +113,24 @@ export function renderBleachRollCard(details: BleachRollDetails): HTMLElement {
   head.append(title, successes);
   box.append(head);
 
+  if (details.presetName || details.linkedAbilities?.length) {
+    const context = document.createElement('div');
+    context.className = 'bleach-roll-context';
+    if (details.presetName) {
+      const preset = document.createElement('span');
+      preset.className = 'bleach-roll-context-preset';
+      preset.textContent = `Пресет: ${details.presetName}`;
+      context.append(preset);
+    }
+    if (details.linkedAbilities?.length) {
+      const linked = document.createElement('span');
+      linked.className = 'bleach-roll-context-linked';
+      linked.textContent = `Связанные способности: ${details.linkedAbilities.map((entry) => entry.name).join(' · ')}`;
+      context.append(linked);
+    }
+    box.append(context);
+  }
+
   const diceList = document.createElement('div');
   diceList.className = 'bleach-roll-dice-list';
   for (const die of details.dice) {
