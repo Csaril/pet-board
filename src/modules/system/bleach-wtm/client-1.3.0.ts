@@ -2551,7 +2551,7 @@ export function createClientModule(): SystemClientModule {
       });
       toolbar.append(addBtn);
     }
-    if (options.canEdit) {
+    if (options.editing && options.canEdit) {
       const addFolderBtn = el('button', 'secondary', folderEditor && !folderEditor.id ? 'Скрыть папку' : '＋ Папка');
       addFolderBtn.type = 'button';
       addFolderBtn.addEventListener('click', () => {
@@ -2563,7 +2563,7 @@ export function createClientModule(): SystemClientModule {
     }
     if (toolbar.children.length) wrap.append(toolbar);
 
-    if (options.canEdit && folderEditor) {
+    if (options.editing && options.canEdit && folderEditor) {
       const fEditor = folderEditor;
       const form = el('div', 'bleach-wtm-editor-card bleach-wtm-folder-editor');
       form.append(el('h3', '', fEditor.id ? 'Переименовать папку' : 'Новая папка'));
@@ -2781,7 +2781,7 @@ export function createClientModule(): SystemClientModule {
       head.append(titleWrap);
 
       const headActions = el('div', 'bleach-wtm-ability-actions');
-      if (options.canEdit && (folders.length > 0 || ability.folderId)) {
+      if (options.editing && options.canEdit && (folders.length > 0 || ability.folderId)) {
         const folderSelect = el('select', 'bleach-wtm-ability-folder-select');
         folderSelect.setAttribute('aria-label', `Папка для ${ability.name}`);
         folderSelect.title = 'Переместить в папку';
@@ -2886,8 +2886,7 @@ export function createClientModule(): SystemClientModule {
       const unsortedSection = el('section', 'bleach-wtm-ability-group');
       const unsortedHead = el('div', 'bleach-wtm-ability-group-head');
       unsortedHead.append(
-        el('h4', '', 'Несортированные'),
-        el('span', 'bleach-wtm-ability-group-count', String(unsorted.length)),
+        el('h4', '', 'Несортированные способности'),
       );
       unsortedSection.append(unsortedHead);
       if (!unsorted.length) {
@@ -2901,7 +2900,6 @@ export function createClientModule(): SystemClientModule {
 
       if (folders.length) {
         const foldersSection = el('section', 'bleach-wtm-ability-folders');
-        foldersSection.append(el('h4', 'bleach-wtm-ability-folders-title', 'Папки'));
         for (const folder of folders) {
           const folderAbilities = data.abilities.filter((ability) => ability.folderId === folder.id);
           const isOpen = expandedFolders.has(folder.id);
@@ -2915,7 +2913,6 @@ export function createClientModule(): SystemClientModule {
           toggleBtn.append(
             el('span', 'bleach-wtm-folder-caret', isOpen ? '▾' : '▸'),
             el('span', 'bleach-wtm-folder-name', folder.name),
-            el('span', 'bleach-wtm-ability-group-count', String(folderAbilities.length)),
           );
           toggleBtn.addEventListener('click', () => {
             if (expandedFolders.has(folder.id)) expandedFolders.delete(folder.id);
@@ -2924,7 +2921,7 @@ export function createClientModule(): SystemClientModule {
           });
           head.append(toggleBtn);
 
-          if (options.canEdit) {
+          if (options.editing && options.canEdit) {
             const folderActions = el('div', 'bleach-wtm-folder-actions');
             const renameBtn = el('button', 'secondary', 'Изм.');
             renameBtn.type = 'button';
@@ -2946,7 +2943,7 @@ export function createClientModule(): SystemClientModule {
           }
           folderCard.append(head);
 
-          if (options.canEdit && pendingFolderDeleteId === folder.id) {
+          if (options.editing && options.canEdit && pendingFolderDeleteId === folder.id) {
             const confirm = el('div', 'bleach-wtm-folder-confirm');
             confirm.append(el('span', '', `Удалить папку «${folder.name}»? Способности вернутся в несортированные.`));
             const yes = el('button', 'danger-text', 'Удалить');

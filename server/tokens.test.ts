@@ -671,6 +671,23 @@ test('system-specific token overviews keep Bleach GM editing and player view res
   assert.match(styles, /\.floating-sheet-panel\.is-compact-sheet #sheet-owner,\s*\.floating-sheet-panel\.is-compact-sheet #sheet-system \{ display: none; \}/);
 });
 
+test('Bleach ability folders are compact, responsive sections with edit-only controls', () => {
+  const client = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
+  const styles = readFileSync('src/styles/global.css', 'utf8');
+  const abilitiesTab = client.slice(client.indexOf('function renderAbilitiesTab'), client.indexOf('function renderNotesTab'));
+
+  assert.match(abilitiesTab, /el\('h4', '', 'Несортированные способности'\)/);
+  assert.match(abilitiesTab, /el\('span', 'bleach-wtm-folder-name', folder\.name\)/);
+  assert.doesNotMatch(abilitiesTab, /bleach-wtm-ability-group-count/);
+  assert.match(abilitiesTab, /options\.editing && options\.canEdit && folderEditor/);
+  assert.match(abilitiesTab, /options\.editing && options\.canEdit && \(folders\.length > 0 \|\| ability\.folderId\)/);
+  assert.match(abilitiesTab, /options\.editing && options\.canEdit\) \{\s*const folderActions/);
+  assert.match(styles, /\.bleach-wtm-folder-head \{[^}]*flex-wrap: nowrap/);
+  assert.match(styles, /\.bleach-wtm-folder-name \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
+  assert.match(styles, /\.bleach-wtm-folder-actions \{[^}]*flex-wrap: nowrap/);
+  assert.match(styles, /@media \(max-width: 480px\) \{\s*\.bleach-wtm-abilities-results/);
+});
+
 test('special effects stack vertically in the full Bleach sheet and visibility stays in token library', () => {
   const client = readFileSync('src/client/app.ts', 'utf8');
   const styles = readFileSync('src/styles/global.css', 'utf8');

@@ -4137,3 +4137,171 @@ button.secondary.bleach-wtm-effects-add:hover {
   .floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .bleach-wtm-tab { height: 25px; }
   .floating-sheet-panel.bleach-theme:not(.is-compact-sheet) .bleach-wtm-tab-body { padding-top: 6px; }
 }
+
+.bleach-wtm-abilities-tab,
+.bleach-wtm-abilities-results,
+.bleach-wtm-ability-group,
+.bleach-wtm-ability-folders {
+  min-width: 0;
+}
+.bleach-wtm-abilities-results {
+  display: grid;
+  gap: 12px;
+  overflow-x: clip;
+}
+.bleach-wtm-ability-group {
+  display: grid;
+  gap: 9px;
+}
+.bleach-wtm-ability-group-head,
+.bleach-wtm-folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+}
+.bleach-wtm-ability-group-head h4 {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-label);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.bleach-wtm-ability-folders {
+  display: grid;
+  gap: 8px;
+}
+.bleach-wtm-folder {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--content-surface);
+  box-shadow: 0 1px 2px var(--shadow-control);
+}
+.bleach-wtm-folder-head {
+  flex-wrap: nowrap;
+  padding: 5px 7px 5px 9px;
+  border: 0;
+  border-left: 2px solid var(--accent-border);
+  border-radius: 0;
+  background: var(--surface-secondary);
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.bleach-wtm-folder.is-open > .bleach-wtm-folder-head {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+.bleach-wtm-folder-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  gap: 8px;
+  min-width: 0;
+  width: auto;
+  height: 32px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+.bleach-wtm-folder-toggle:hover,
+.bleach-wtm-folder-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 65%, transparent);
+}
+.bleach-wtm-folder-caret {
+  flex: 0 0 10px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+}
+.bleach-wtm-folder-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bleach-wtm-folder-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+}
+.bleach-wtm-folder-actions button {
+  flex: 0 0 auto;
+  width: 28px;
+  min-width: 28px;
+  height: 26px;
+  margin: 0;
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.bleach-wtm-folder-actions button:first-child {
+  width: 34px;
+  min-width: 34px;
+}
+.bleach-wtm-folder-actions button:hover {
+  border-color: var(--border);
+  background: var(--content-surface);
+  color: var(--text-primary);
+}
+.bleach-wtm-folder-body {
+  min-width: 0;
+  margin: 0 9px 9px 17px;
+  padding: 9px 0 0 11px;
+  border-top: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--accent-border);
+}
+.bleach-wtm-folder-body > .panel-note { margin: 0; }
+.bleach-wtm-folder-body .bleach-wtm-abilities-list { gap: 7px; }
+.bleach-wtm-folder-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.bleach-wtm-folder-confirm span { flex: 1 1 180px; min-width: 0; }
+.bleach-wtm-folder-confirm button {
+  flex: 0 0 auto;
+  width: auto;
+  height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 10px;
+}
+@media (max-width: 480px) {
+  .bleach-wtm-abilities-results { gap: 9px; }
+  .bleach-wtm-ability-folders { gap: 6px; }
+  .bleach-wtm-folder-head { gap: 4px; padding-inline: 6px; }
+  .bleach-wtm-folder-toggle { gap: 6px; padding-inline: 2px; }
+  .bleach-wtm-folder-name { font-size: 11px; }
+  .bleach-wtm-folder-actions { gap: 2px; }
+  .bleach-wtm-folder-actions button:first-child { width: 31px; min-width: 31px; }
+  .bleach-wtm-folder-actions button:last-child { width: 24px; min-width: 24px; }
+  .bleach-wtm-folder-body { margin-left: 12px; padding-left: 8px; }
+}
