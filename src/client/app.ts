@@ -60,6 +60,7 @@ const noteDialog = select<HTMLDialogElement>('#note-dialog');
 const assetPickerDialog = select<HTMLDialogElement>('#asset-picker-dialog');
 const sheetGalleryDialog = select<HTMLDialogElement>('#sheet-gallery-dialog');
 const assetDeleteDialog = select<HTMLDialogElement>('#asset-delete-dialog');
+const leaveDialog = select<HTMLDialogElement>('#leave-dialog');
 const stickerCreateDialog = select<HTMLDialogElement>('#sticker-create-dialog');
 const noteImageDropZone = select<HTMLElement>('#note-image-drop-zone');
 const noteImageUploadStatus = select<HTMLUListElement>('#note-image-upload-status');
@@ -4646,6 +4647,7 @@ function closeWorkspace(message: string) {
   sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   uiPreferencesParticipantId = undefined;
   sheetsPanel.hidden = true;
+  if (leaveDialog.open) leaveDialog.close();
   workspace.hidden = true; loginShell.hidden = false;
   form.reset();
   gmField.hidden = true;
@@ -4674,7 +4676,8 @@ form.addEventListener('submit', async (event) => {
   } catch (error) { loginMessage.textContent = error instanceof Error ? error.message : 'Не удалось подключиться.'; }
 });
 
-select<HTMLButtonElement>('#leave').addEventListener('click', async () => {
+async function leaveRoom(): Promise<void> {
+  if (leaving) return;
   leaving = true;
   window.clearTimeout(reconnectTimer);
   socket?.close();
@@ -4682,6 +4685,19 @@ select<HTMLButtonElement>('#leave').addEventListener('click', async () => {
   closeWorkspace('Вы вышли из комнаты.');
   currentRoomId = undefined;
   history.replaceState(null, '', '/');
+}
+
+select<HTMLButtonElement>('#leave').addEventListener('click', () => {
+  if (!leaveDialog.open) leaveDialog.showModal();
+});
+select<HTMLButtonElement>('#leave-dialog-cancel').addEventListener('click', () => leaveDialog.close());
+select<HTMLButtonElement>('#leave-dialog-close').addEventListener('click', () => leaveDialog.close());
+select<HTMLButtonElement>('#leave-dialog-confirm').addEventListener('click', () => {
+  leaveDialog.close();
+  void leaveRoom();
+});
+leaveDialog.addEventListener('click', (event) => {
+  if (event.target === leaveDialog) leaveDialog.close();
 });
 
 select<HTMLButtonElement>('#dice-tools-toggle').addEventListener('click', () => setFloatingPanelOpen(diceToolsPanel, 'dice-tools', diceToolsPanel.hidden));

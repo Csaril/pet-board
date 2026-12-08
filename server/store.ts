@@ -11,6 +11,14 @@ import { projectBleachSheetForViewer } from './bleach-visibility.js';
 import { ensureNechronicaCatalogSchema, getNechronicaCatalogFor, isNechronicaCatalogAssetReadable } from './nechronica-catalog.js';
 import { ensureBleachCatalogSchema, getBleachCatalogFor, isBleachCatalogAssetReadable } from './bleach-catalog.js';
 
+/**
+ * Number of recent dice rolls kept in history. Bleach-WTM keeps twice as many
+ * entries; every other system keeps the original limit.
+ */
+const DICE_HISTORY_LIMIT = 10;
+const BLEACH_DICE_HISTORY_LIMIT = 20;
+const BLEACH_SYSTEM_ID = 'bleach-wtm';
+
 export type Role = 'gm' | 'player';
 export interface Identity { participantId: string; name: string; role: Role }
 export type NewIdentity = Omit<Identity, 'participantId'>;
@@ -1219,15 +1227,27 @@ export class RoomStore {
       // Reactions must outlive the recent-history window so they can still be
       // read and cancelled; attacks referenced by reactions are kept too.
       this.db.exec(`DELETE FROM dice_rolls
-        WHERE id NOT IN (SELECT id FROM dice_rolls ORDER BY created_at DESC, rowid DESC LIMIT 10)
+        WHERE id IN (
+          SELECT id FROM (
+            SELECT id, system_id,
+              ROW_NUMBER() OVER (PARTITION BY CASE WHEN system_id = '${BLEACH_SYSTEM_ID}' THEN 1 ELSE 0 END ORDER BY created_at DESC, rowid DESC) AS position
+            FROM dice_rolls
+          )
+          WHERE position > CASE WHEN system_id = '${BLEACH_SYSTEM_ID}' THEN ${BLEACH_DICE_HISTORY_LIMIT} ELSE ${DICE_HISTORY_LIMIT} END
+        )
           AND id NOT IN (SELECT reaction_attack_id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL)
           AND id NOT IN (SELECT id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL)`);
     })();
   }
   getDiceRolls(): DiceRollEntry[] {
     const rows = this.db.prepare(`
-      WITH recent AS (
-        SELECT id FROM dice_rolls ORDER BY created_at DESC, rowid DESC LIMIT 10
+      WITH ranked AS (
+        SELECT id, system_id,
+          ROW_NUMBER() OVER (PARTITION BY CASE WHEN system_id = '${BLEACH_SYSTEM_ID}' THEN 1 ELSE 0 END ORDER BY created_at DESC, rowid DESC) AS position
+        FROM dice_rolls
+      ), recent AS (
+        SELECT id FROM ranked
+        WHERE position <= CASE WHEN system_id = '${BLEACH_SYSTEM_ID}' THEN ${BLEACH_DICE_HISTORY_LIMIT} ELSE ${DICE_HISTORY_LIMIT} END
       ), related AS (
         SELECT id FROM dice_rolls WHERE reaction_attack_id IS NOT NULL
         UNION

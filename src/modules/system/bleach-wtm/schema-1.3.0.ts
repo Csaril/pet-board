@@ -132,6 +132,11 @@ export interface BleachWtmRollPreset {
   selection: BleachStatRef[];
   rollType: BleachWtmRollType;
   options: BleachWtmRollPresetOptions;
+  /**
+   * Reiatsu spent when the preset is executed. Absent in legacy saves and
+   * defaults to zero so old presets keep working unchanged.
+   */
+  reiatsuCost?: number;
   orderIndex: number;
 }
 
@@ -514,6 +519,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
       selection,
       rollType,
       options: parsePresetOptions(entry.options),
+      reiatsuCost: clampInt(entry.reiatsuCost, 0, 0, BLEACH_WTM_LIMITS.statMax),
       orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
     });
     if (list.length >= BLEACH_WTM_LIMITS.maxPresets) break;

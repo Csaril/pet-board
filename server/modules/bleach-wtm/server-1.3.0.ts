@@ -254,6 +254,11 @@ function readPresetRollType(value: unknown): 'check' | 'attack' {
   throw new BoardCommandError('Тип броска пресета должен быть check или attack.');
 }
 
+function readPresetReiatsuCost(value: unknown): number {
+  if (value === undefined) return 0;
+  return integer(value, 'стоимость Реяцу', 0, BLEACH_WTM_LIMITS.statMax);
+}
+
 function readPresetOptions(
   data: BleachWtmV4SheetData,
   rollType: 'check' | 'attack',
@@ -793,7 +798,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:preset:create': {
-      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options'], 'Команда создания пресета');
+      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost'], 'Команда создания пресета');
       const data = readSheetData(sheet);
       const presets = data.presets ?? [];
       if (presets.length >= BLEACH_WTM_LIMITS.maxPresets) {
@@ -810,6 +815,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         selection: readPresetSelection(data, command.selection),
         rollType,
         options: readPresetOptions(data, rollType, command.options),
+        reiatsuCost: readPresetReiatsuCost(command.reiatsuCost),
         orderIndex: presets.reduce((max, entry) => Math.max(max, entry.orderIndex), -1) + 1,
       };
       data.presets = [...presets, preset];
@@ -823,7 +829,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const data = readSheetData(sheet);
       const preset = findPreset(data, command.id);
       const changes = objectValue(command.changes, 'Изменения пресета');
-      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options']);
+      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения пресета содержат недопустимые поля.');
       }
@@ -856,6 +862,9 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       if (owns(changes, 'options')) {
         preset.options = readPresetOptions(data, preset.rollType, changes.options, preset.options);
+      }
+      if (owns(changes, 'reiatsuCost')) {
+        preset.reiatsuCost = readPresetReiatsuCost(changes.reiatsuCost);
       }
       saveData(store, sheet.id, data);
       return true;
@@ -1512,6 +1521,8 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     : command.heiligPfeil === undefined
       ? 0
       : integer(command.heiligPfeil, 'Heilig Pfeil', 0, BLEACH_WTM_LIMITS.statMax);
+  const presetReiatsuCost = preset ? Math.max(0, Math.trunc(preset.reiatsuCost ?? 0)) : 0;
+  const totalReiatsuCost = presetReiatsuCost + heiligPfeil;
   if (heiligPfeil > 0) {
     if (rollType !== 'attack') throw new BoardCommandError('Heilig Pfeil доступен только для атаки.');
     if (!bleachWtmHasMechanic(data?.abilities ?? [], BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen)) {
@@ -1523,6 +1534,9 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     if (heiligPfeil > data!.resources.reiatsu) {
       throw new BoardCommandError('Недостаточно текущего Реяцу для Heilig Pfeil. Уменьшите значение.');
     }
+  }
+  if (totalReiatsuCost > 0 && data && totalReiatsuCost > data.resources.reiatsu) {
+    throw new BoardCommandError(`Недостаточно текущего Реяцу для применения пресета (требуется ${totalReiatsuCost}).`);
   }
 
   let baseDiceCount: number;
@@ -1608,8 +1622,8 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     };
   }
 
-  if (heiligPfeil > 0 && sheet) {
-    data!.resources.reiatsu = Math.max(BLEACH_WTM_LIMITS.resourceMin, data!.resources.reiatsu - heiligPfeil);
+  if (totalReiatsuCost > 0 && sheet) {
+    data!.resources.reiatsu = Math.max(BLEACH_WTM_LIMITS.resourceMin, data!.resources.reiatsu - totalReiatsuCost);
     saveData(store, sheet.id, data!);
   }
 

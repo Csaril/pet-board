@@ -135,6 +135,7 @@ export function createClientModule(): SystemClientModule {
     selection: BleachStatRef[];
     rollType: 'check' | 'attack';
     options: BleachWtmRollPresetOptions;
+    reiatsuCost: number;
   } | undefined;
   let presetDialog: HTMLDialogElement | undefined;
   let expenseEditor: { id?: string; name: string; description: string; amount: number } | undefined;
@@ -2032,8 +2033,21 @@ export function createClientModule(): SystemClientModule {
       refresh();
     });
 
+    const reiatsuCostInput = buildPresetNumberInput(
+      editor.reiatsuCost,
+      0,
+      BLEACH_WTM_LIMITS.statMax,
+      (value) => { editor.reiatsuCost = value; },
+    );
+    const reiatsuCostField = labeled('Стоимость Реяцу', reiatsuCostInput);
+    reiatsuCostField.title = 'Списывается при использовании пресета. 0 — без затрат.';
+
     const fields = el('div', 'bleach-wtm-preset-fields');
-    fields.append(labeled('Название пресета', nameInput), labeled('Тип броска', typeSelect));
+    fields.append(
+      labeled('Название пресета', nameInput),
+      labeled('Тип броска', typeSelect),
+      reiatsuCostField,
+    );
 
     const selectionBox = el('div', 'bleach-wtm-preset-selection');
     selectionBox.append(el('span', 'bleach-wtm-field-label', 'Параметры броска'));
@@ -2243,6 +2257,14 @@ export function createClientModule(): SystemClientModule {
     }
     const options = presetOptionsForSave(data, editor);
     if (!options) return false;
+    if (
+      !Number.isSafeInteger(editor.reiatsuCost)
+      || editor.reiatsuCost < 0
+      || editor.reiatsuCost > BLEACH_WTM_LIMITS.statMax
+    ) {
+      services().message('Стоимость Реяцу должна быть целым неотрицательным числом.', true);
+      return false;
+    }
     const abilityIds = editor.abilityIds.filter((id) => data.abilities.some((ability) => ability.id === id));
     const payload = {
       name,
@@ -2250,6 +2272,7 @@ export function createClientModule(): SystemClientModule {
       selection: editor.selection.map((entry) => ({ ...entry })),
       rollType: editor.rollType,
       options,
+      reiatsuCost: editor.reiatsuCost,
     };
     const ok = editor.id
       ? await sendSheetCommand('sheet:bleach:preset:update', { id: editor.id, changes: payload })
@@ -2279,6 +2302,7 @@ export function createClientModule(): SystemClientModule {
           selection: preset.selection.map((entry) => ({ ...entry })),
           rollType: preset.rollType,
           options: { ...defaultBleachWtmRollPresetOptions(), ...preset.options },
+          reiatsuCost: preset.reiatsuCost ?? 0,
         }
       : {
           name: '',
@@ -2286,6 +2310,7 @@ export function createClientModule(): SystemClientModule {
           selection: [],
           rollType: 'check',
           options: defaultBleachWtmRollPresetOptions(),
+          reiatsuCost: 0,
         };
     sanitizePresetOptions(data, presetEditor);
 
@@ -2369,6 +2394,9 @@ export function createClientModule(): SystemClientModule {
     titleWrap.append(el('strong', 'bleach-wtm-preset-name', preset.name || 'Без названия'));
     const badges = el('div', 'bleach-wtm-preset-badges');
     badges.append(el('span', `bleach-wtm-preset-type is-${preset.rollType}`, preset.rollType === 'attack' ? 'Атака' : 'Проверка'));
+    if ((preset.reiatsuCost ?? 0) > 0) {
+      badges.append(el('span', 'bleach-wtm-preset-option-badge', `Реяцу ${preset.reiatsuCost}`));
+    }
     if (preset.options.diceModifier) {
       badges.append(el('span', 'bleach-wtm-preset-option-badge', `Кубики ${preset.options.diceModifier > 0 ? '+' : ''}${preset.options.diceModifier}`));
     }
@@ -2537,7 +2565,7 @@ export function createClientModule(): SystemClientModule {
       kind: 'attribute' | 'skill',
       itemsByCategory: Record<'physical' | 'social' | 'mental', ReadonlyArray<{ key: string; label: string; value: number }>>,
     ): HTMLElement => {
-      const section = el('section', 'bleach-wtm-stats-section');
+      const section = el('section', `bleach-wtm-stats-section is-${kind === 'attribute' ? 'attributes' : 'skills'}`);
       section.append(el('h3', '', heading));
       const columns = el('div', 'bleach-wtm-category-columns');
       for (const category of BLEACH_WTM_CATEGORY_KEYS) {

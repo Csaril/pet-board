@@ -278,6 +278,12 @@ import '../styles/global.css';
         <p id="asset-delete-message" class="message" role="status" aria-live="polite"></p>
       </dialog>
 
+      <dialog id="leave-dialog" class="compact-dialog leave-dialog">
+        <div class="note-dialog-heading"><div><p class="eyebrow">Игровая комната</p><h2>Вы хотите выйти из комнаты?</h2></div><button id="leave-dialog-close" class="icon-button" type="button" aria-label="Закрыть подтверждение">×</button></div>
+        <p class="panel-note">Подключение к комнате будет завершено. Состояние комнаты и персонажа не изменится.</p>
+        <div class="note-dialog-actions"><button id="leave-dialog-cancel" class="secondary" type="button">Нет</button><button id="leave-dialog-confirm" class="danger" type="button">Да</button></div>
+      </dialog>
+
       <aside id="notes-panel" class="library-panel notes-panel" data-manual-visibility="true" hidden>
         <div class="panel-heading"><div><p class="eyebrow">Подготовка игры</p><h2>Заметки</h2></div><button id="notes-close" class="icon-button" type="button" aria-label="Закрыть заметки">×</button></div>
         <div id="notes-modes" class="notes-modes" role="group" aria-label="Раздел заметок" hidden>

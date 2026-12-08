@@ -326,6 +326,9 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .asset-delete-dialog button.danger { background: var(--danger-strong); color: #fff; }
 .asset-delete-dialog button.danger:hover { background: var(--danger-hover); }
 .asset-delete-dialog button.danger:disabled { background: var(--danger-disabled-bg); color: var(--danger-disabled-text); cursor: default; }
+.leave-dialog { width: min(420px, calc(100vw - 28px)); }
+.leave-dialog button.danger { background: var(--danger-strong); color: #fff; }
+.leave-dialog button.danger:hover { background: var(--danger-hover); }
 .object-tools { position: absolute; z-index: 2; bottom: 48px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; max-width: calc(100% - 36px); padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--surface) 93%, transparent); box-shadow: 0 5px 20px var(--shadow-control); }
 .object-tools button { height: 29px; padding: 0 8px; font-size: 10px; }
 .object-tools button.danger { border-color: var(--danger-border); color: var(--danger-text); }
@@ -2029,6 +2032,23 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   font-size: 11px;
 }
 .bleach-wtm-stats-section { display: grid; gap: 8px; }
+/* Attributes read as the primary group: a quiet tinted surface and the accent
+   heading marker. Skills stay on the plain surface and are separated by a
+   hairline, so the two categories read as distinct without new colors. */
+.bleach-wtm-stats-section.is-attributes .bleach-wtm-category-col {
+  border-color: var(--border-strong);
+  background: var(--surface-secondary);
+}
+.bleach-wtm-stats-section.is-attributes h3 { color: var(--accent-text); }
+.bleach-wtm-stats-section.is-attributes h3::before { background: var(--accent); }
+.bleach-wtm-stats-section.is-skills {
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
+}
+.bleach-wtm-stats-section.is-skills .bleach-wtm-category-col {
+  border-color: var(--border-subtle);
+  background: var(--content-surface);
+}
 .bleach-wtm-category-columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

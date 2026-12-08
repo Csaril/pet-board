@@ -155,6 +155,20 @@ test('старый лист без пресетов парсится, мигра
   assert.equal(migrated.abilities[0]?.linkedAbilityIds, undefined);
 });
 
+test('старые пресеты без стоимости Реяцу читаются как нулевые, некорректные значения зажимаются', () => {
+  const raw = createDefaultBleachWtmV4SheetData() as unknown as Record<string, unknown>;
+  const base = preset('legacy-cost') as unknown as Record<string, unknown>;
+  delete base.reiatsuCost;
+  raw.presets = [base];
+  assert.equal(parseBleachWtmV4SheetData(raw).presets?.[0]?.reiatsuCost, 0);
+
+  raw.presets = [{ ...base, id: 'negative-cost', reiatsuCost: -5 }];
+  assert.equal(parseBleachWtmV4SheetData(raw).presets?.[0]?.reiatsuCost, 0);
+
+  raw.presets = [{ ...base, id: 'huge-cost', reiatsuCost: BLEACH_WTM_LIMITS.statMax + 1 }];
+  assert.equal(parseBleachWtmV4SheetData(raw).presets?.[0]?.reiatsuCost, BLEACH_WTM_LIMITS.statMax);
+});
+
 test('пресет сохраняется, переживает правку других разделов, редактируется и удаляется', () =>
   withStore('crud', async (store) => {
     const sheetId = await createCharacter(store, player, 'Круз');
@@ -165,6 +179,7 @@ test('пресет сохраняется, переживает правку д�
       name: 'Сокрушение',
       abilityId,
       rollType: 'attack',
+      reiatsuCost: 2,
       options: {
         diceModifier: 2,
         attackDamageModifier: 3,
@@ -180,6 +195,7 @@ test('пресет сохраняется, переживает правку д�
     assert.deepEqual(data.presets?.[0]?.abilityIds, [abilityId], 'legacy abilityId нормализуется в abilityIds');
     assert.deepEqual(data.presets?.[0]?.selection, strengthMelee);
     assert.equal(data.presets?.[0]?.orderIndex, 0);
+    assert.equal(data.presets?.[0]?.reiatsuCost, 2, 'стоимость Реяцу сохраняется вместе с пресетом');
     assert.deepEqual(data.presets?.[0]?.options, {
       diceModifier: 2,
       attackDamageModifier: 3,
@@ -202,13 +218,29 @@ test('пресет сохраняется, переживает правку д�
       type: 'sheet:bleach:preset:update',
       sheetId,
       id: presetId,
-      changes: { name: 'Новое имя', options: { diceModifier: 4 } },
+      changes: { name: 'Новое имя', options: { diceModifier: 4 }, reiatsuCost: 5 },
     });
     data = dataOf(store, sheetId);
     assert.equal(data.presets?.[0]?.name, 'Новое имя');
     assert.equal(data.presets?.[0]?.rollType, 'attack');
     assert.equal(data.presets?.[0]?.options.diceModifier, 4, 'частичное обновление меняет только переданное поле');
     assert.equal(data.presets?.[0]?.options.attackDamageModifier, 3, 'остальные сохранённые опции не теряются');
+    assert.equal(data.presets?.[0]?.reiatsuCost, 5, 'стоимость Реяцу редактируется');
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:update',
+      sheetId,
+      id: presetId,
+      changes: { reiatsuCost: -1 },
+    }), /стоимость Реяцу/);
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:create',
+      sheetId,
+      name: 'Отрицательная стоимость',
+      selection: strengthMelee,
+      rollType: 'check',
+      reiatsuCost: 1.5,
+    }), /стоимость Реяцу/);
 
     await executeSheetCommand(store, player, {
       type: 'sheet:bleach:preset:update',
@@ -735,6 +767,152 @@ test('Heilig Pfeil через пресет проверяет Реяцу и не
         presetId,
       },
     }), /Heilig Bogen|Heilig Pfeil/);
+  }));
+
+/* ---------- Reiatsu cost ---------- */
+
+test('пресет списывает Реяцу только при использовании, один раз и без частичного выполнения', () =>
+  withStore('preset-cost', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Реяцу');
+    const data = rollData();
+    data.attributes.wits = 5;
+    storeData(store, sheetId, data);
+    const freeId = await createPreset(store, player, sheetId, { name: 'Бесплатный' });
+    const paidId = await createPreset(store, player, sheetId, { name: 'Платный', reiatsuCost: 3 });
+
+    const free = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId: freeId },
+    });
+    assert.equal(free.bleachRoll?.presetName, 'Бесплатный');
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 8, 'нулевая стоимость не расходует Реяцу');
+
+    const paid = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId: paidId, requestId: 'preset-cost-1' },
+    });
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 5, 'стоимость списывается сервером при броске');
+    store.saveDiceRoll(paid);
+
+    const repeated = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId: paidId, requestId: 'preset-cost-1' },
+    });
+    assert.equal(repeated.id, paid.id);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 5, 'повторный requestId не списывает Реяцу дважды');
+
+    const low = dataOf(store, sheetId);
+    low.resources.reiatsu = 2;
+    storeData(store, sheetId, low);
+    assert.throws(() => bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId: paidId },
+    }), /Недостаточно текущего Реяцу/);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 2, 'при нехватке Реяцу лист не меняется');
+
+    // A later edit of the cost is used by subsequent rolls.
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:update',
+      sheetId,
+      id: paidId,
+      changes: { reiatsuCost: 1 },
+    });
+    const afterEdit = dataOf(store, sheetId);
+    afterEdit.resources.reiatsu = 4;
+    storeData(store, sheetId, afterEdit);
+    bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId: paidId },
+    });
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 3, 'используется обновлённая стоимость пресета');
+  }));
+
+test('стоимость пресета складывается с Heilig Pfeil и проверяется до броска', () =>
+  withStore('preset-cost-heilig', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Сумма');
+    const data = rollData();
+    data.abilities = [mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen)];
+    data.skills.ranged = 1;
+    data.attributes.wits = 5;
+    storeData(store, sheetId, data);
+    const presetId = await createPreset(store, player, sheetId, {
+      selection: [
+        { kind: 'attribute', key: 'strength' },
+        { kind: 'skill', key: 'ranged' },
+      ],
+      rollType: 'attack',
+      reiatsuCost: 4,
+      options: { heiligPfeil: 3 },
+    });
+
+    const roll = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId },
+    });
+    assert.equal(roll.bleachAttack?.heiligPfeil, 3);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 1, 'списывается суммарная стоимость 4 + 3');
+
+    const low = dataOf(store, sheetId);
+    low.resources.reiatsu = 6;
+    storeData(store, sheetId, low);
+    assert.throws(() => bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId },
+    }), /Недостаточно текущего Реяцу/);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 6, 'Heilig Pfeil не списывается, если не хватает на всю стоимость');
+  }));
+
+/* ---------- Roll history ---------- */
+
+test('история Bleach-WTM хранит 20 последних бросков и удаляет самый старый 21-й', () =>
+  withStore('history-20', async (store) => {
+    const sheetId = await createCharacter(store, player, 'История');
+    storeData(store, sheetId, rollData());
+    const presetId = await createPreset(store, player, sheetId, { name: 'История' });
+    const ids: string[] = [];
+    for (let index = 0; index < 21; index += 1) {
+      const roll = bleachV4.createRoll!({
+        store,
+        identity: player,
+        activeSystem,
+        randomInt: (min: number) => min,
+        command: {
+          type: 'dice:bleach',
+          sheetId,
+          presetId,
+          requestId: `history-20-${index}`,
+        },
+      });
+      store.saveDiceRoll(roll);
+      ids.push(roll.id);
+    }
+
+    const history = store.getDiceRolls();
+    assert.equal(history.length, 20, 'Bleach-WTM сохраняет 20 записей');
+    assert.equal(history[0]?.id, ids[20], 'самый новый бросок остаётся первым');
+    assert.equal(history.some((entry) => entry.id === ids[0]), false, 'самый старый бросок удалён');
+    assert.equal(history.some((entry) => entry.id === ids[1]), true, 'предыдущие записи сохраняются');
   }));
 
 /* ---------- Linked abilities ---------- */
