@@ -146,8 +146,13 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
     }
     default: {
       if (command.type && ADVANCED_COMMAND.test(command.type)) {
+        // Load the module before reading the sheet. The dynamic import is the
+        // only suspension point in this path; once it resolves, the sheet is
+        // read and written synchronously, so two concurrent commands can no
+        // longer overwrite each other with stale system_data_json copies.
+        const loaded = await loadSystemServer(active.id, active.version);
         const sheet = editableSheet(store, identity, command.sheetId);
-        const module = requireAdvanced(await loadSystemServer(active.id, active.version), active);
+        const module = requireAdvanced(loaded, active);
         const context: SystemSheetCommandContext = { store, identity, command, sheet };
         if (!module.executeSheetCommand || !module.executeSheetCommand(context)) {
           throw new BoardCommandError('Неизвестная команда листа персонажа.');

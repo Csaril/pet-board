@@ -165,7 +165,28 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   await app.register(rateLimit, { global: false });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
   await app.register(multipart, { limits: { fileSize: config.maxUploadBytes, files: 1, fields: 0 } });
-  await app.register(fastifyStatic, { root: distDir, prefix: '/', wildcard: false });
+  await app.register(fastifyStatic, {
+    root: distDir,
+    prefix: '/',
+    wildcard: false,
+    /**
+     * Hashed build chunks never change under the same URL, so they can be
+     * cached for a year without revalidation. index.html must always be
+     * revalidated; otherwise a new deployment keeps loading old chunk names.
+     * Fonts are not hashed, but they are shipped with the build and rarely
+     * change, so a month is a safe compromise.
+     */
+    setHeaders(reply, filePath) {
+      const normalized = filePath.replaceAll('\\', '/');
+      if (normalized.includes('/_astro/')) {
+        reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (normalized.includes('/fonts/')) {
+        reply.header('Cache-Control', 'public, max-age=2592000');
+      } else {
+        reply.header('Cache-Control', 'no-cache');
+      }
+    },
+  });
 
   const cookieOptions = { path: COOKIE_PATH, httpOnly: true, sameSite: 'strict' as const, secure: config.cookieSecure };
   const requestIsSecure = (request: { headers: Record<string, string | string[] | undefined>; protocol: string }): boolean => {
@@ -266,7 +287,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:profile:update',
     'sheet:bleach:notes:update',
     'sheet:bleach:effect:create',
+    'sheet:bleach:effect:update',
     'sheet:bleach:effect:delete',
+    'sheet:bleach:images:set',
     'sheet:bleach:preset:create',
     'sheet:bleach:preset:update',
     'sheet:bleach:preset:delete',

@@ -6,7 +6,9 @@ import { deflateSync } from 'node:zlib';
 import test from 'node:test';
 import { saveImageAsset } from './assets.js';
 import { inspectImage, UnsupportedImageError } from './images.js';
+import { buildServer } from './index.js';
 import { RoomStore } from './store.js';
+import { configFor } from './test-helpers.js';
 
 function crc32(bytes: Buffer): number {
   let crc = 0xffffffff;
@@ -73,4 +75,54 @@ test('asset upload deduplicates by content and MIME, not by file name', async ()
     store.updateObject('crop-check', { crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } });
     assert.deepEqual(readFileSync(join(dataDir, 'assets', first.asset.id)), firstBytes);
   } finally { store.close(); rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('asset downloads use an ETag and immutable private caching, and revalidate with 304', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-assets-cache-'));
+  const config = configFor(dataDir);
+  const store = new RoomStore(dataDir, config.roomName);
+  store.initializeSystem('pbta-2d6', '1.0.0');
+  const app = await buildServer({ config, store, logger: false });
+  try {
+    const bytes = png(2, 2, 90);
+    const saved = await saveImageAsset(store, store.assetsDir, bytes, 'image/png', 'cached.png', 1024 * 1024);
+
+    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
+    const { host } = new URL(baseUrl);
+    const origin = `http://${host}`;
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/session',
+      headers: { origin, host },
+      payload: { name: 'Keeper', role: 'gm', roomCode: config.roomCode, gmPassword: config.gmPassword },
+    });
+    assert.equal(login.statusCode, 200);
+    const cookie = (login.headers['set-cookie'] as string).split(';')[0]!;
+
+    const first = await app.inject({
+      method: 'GET',
+      url: `/api/assets/${saved.asset.id}`,
+      headers: { origin, host, cookie },
+    });
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.headers['content-type'], 'image/png');
+    assert.equal(first.headers['x-content-type-options'], 'nosniff');
+    assert.equal(first.headers['cache-control'], 'private, max-age=86400, immutable');
+    const etag = first.headers.etag;
+    assert.ok(typeof etag === 'string' && etag.startsWith('"'));
+    assert.deepEqual(first.rawPayload, bytes);
+
+    const revalidated = await app.inject({
+      method: 'GET',
+      url: `/api/assets/${saved.asset.id}`,
+      headers: { origin, host, cookie, 'if-none-match': etag as string },
+    });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(revalidated.headers.etag, etag);
+    assert.equal(revalidated.rawPayload.length, 0);
+  } finally {
+    await app.close();
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

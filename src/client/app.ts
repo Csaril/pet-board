@@ -14,6 +14,8 @@ import { loadSystemClient } from '../modules/client-registry.js';
 import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } from '../modules/manifest.js';
 import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerRequest, SheetGalleryRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
 import { makeSheetPortrait, renderBleachRollCard, sheetInitial, sheetSection } from './sheet-dom.js';
+import { BoardRevision, mergeBoardSnapshot, applySheetUpdate } from './room-sync.js';
+import { rejectAllPending } from './pending-commands.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
 
 const select = <T extends HTMLElement>(selector: string): T => {
@@ -166,6 +168,31 @@ interface PendingCommand {
   resolve: (result: unknown) => void;
   reject: (reason: Error) => void;
   timeout: number;
+  /** Command type, used to distinguish atomic sheet edits from other errors. */
+  type: string;
+}
+
+/** Error details that change how a failed command is recovered. */
+interface CommandError extends Error {
+  /** The server answered `ok: false`, so the command was not applied. */
+  definitive?: boolean;
+  /** The connection already failed; do not show a second transient message. */
+  silent?: boolean;
+}
+
+function commandError(message: string, options: { definitive?: boolean; silent?: boolean } = {}): CommandError {
+  const error = new Error(message) as CommandError;
+  error.definitive = options.definitive === true;
+  error.silent = options.silent === true;
+  return error;
+}
+
+/**
+ * Sheet commands are atomic validate-then-save operations. A definite server
+ * rejection therefore needs no full board reload; only an unknown result does.
+ */
+function isAtomicSheetCommand(type: string): boolean {
+  return type.startsWith('sheet:bleach:');
 }
 interface RenderedObject {
   group: Konva.Group;
@@ -292,6 +319,8 @@ const renderedMarkers = new Map<string, RenderedMarker>();
 const renderedTokens = new Map<string, RenderedToken>();
 const renderedShapes = new Map<string, RenderedShape>();
 const pendingCommands = new Map<string, PendingCommand>();
+/** Revision of authoritative WebSocket frames, used to reject stale HTTP snapshots. */
+const boardRevision = new BoardRevision();
 
 function showConnection(label: string, state: 'online' | 'reconnecting' | 'offline') {
   connectionStatus.className = `status ${state}`;
@@ -556,8 +585,11 @@ function connect() {
         pendingCommands.delete(message.requestId);
         if (message.ok) pending.resolve(message.result);
         else {
-          pending.reject(new Error(message.error || 'Не удалось применить изменение.'));
-          void refreshBoard();
+          // `ok: false` is a definite answer: the server rejected the command
+          // before applying it. Only commands that can leave partial state or
+          // have an unknown outcome need a full resync.
+          pending.reject(commandError(message.error || 'Не удалось применить изменение.', { definitive: true }));
+          if (!isAtomicSheetCommand(pending.type)) void refreshBoard();
         }
       }
       if (!message.ok && !pending) showCanvasMessage(message.error || 'Не удалось применить изменение.', true);
@@ -579,14 +611,29 @@ function connect() {
     if (message.type === 'sheet:updated' && message.sheet && typeof message.sheet === 'object') {
       if (!roomState || !roomState.sheets) return;
       const updated = message.sheet as CharacterSheet;
-      const index = roomState.sheets.findIndex((entry) => entry.id === updated.id);
-      if (index >= 0) roomState.sheets[index] = updated;
-      else roomState.sheets.push(updated);
+      // Any later HTTP snapshot is older than this frame and must be dropped.
+      boardRevision.bump();
+      const outcome = applySheetUpdate(roomState, updated);
+      // A player's token overview is a sheet snapshot of its own; refresh it so
+      // the open NPC panel reflects the update without a full room reload.
+      if (openSheetOverride?.id === updated.id) openSheetOverride = updated;
       renderSheetsCatalog();
+      if (outcome.linkedTokenChanged) {
+        renderTokensLibrary();
+        drawObjects();
+        if (tokenDialog.open) {
+          const linkedSheet = tokenDialogGallerySheet();
+          if (linkedSheet) {
+            selectedTokenAssetId = linkedSheet.portraitAssetId ?? linkedSheet.tokenAssetId ?? undefined;
+            updateTokenDialogPreview();
+          }
+        }
+      }
       if (openSheetId === updated.id) renderSheetPanel();
       return;
     }
     if (message.type !== 'room:state' || !message.identity) return;
+    boardRevision.bump();
     roomState = message as unknown as RoomMessage;
     identity = message.identity;
     roomName.textContent = typeof message.roomName === 'string' ? message.roomName : 'Игровая комната';
@@ -595,6 +642,14 @@ function connect() {
     updateBoard(message as unknown as RoomMessage);
   });
   connection.addEventListener('close', (event) => {
+    // A closed socket can never deliver these results. Settle every pending
+    // promise now; otherwise they would hang until the eight-second timeout
+    // and keep optimistic draft values alive across a reconnect.
+    rejectAllPending(
+      pendingCommands,
+      commandError('Соединение с сервером потеряно.', { silent: true }),
+      (handle) => window.clearTimeout(handle),
+    );
     if (leaving) return;
     if (event.code === 1008) {
       showConnection('Сессия недействительна', 'offline');
@@ -612,14 +667,17 @@ function sendCommand(type: string, data: Record<string, unknown> = {}): Promise<
 }
 
 function sendCommandWithResult<T = unknown>(type: string, data: Record<string, unknown> = {}): Promise<T> {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error('Нет соединения с сервером.'));
+  if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.reject(commandError('Нет соединения с сервером.'));
   const requestId = crypto.randomUUID();
   return new Promise<T>((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       pendingCommands.delete(requestId);
-      reject(new Error('Сервер не ответил на команду.'));
+      // The server may have applied the command and only the reply was lost.
+      // Re-read authoritative state through a guarded HTTP snapshot.
+      reject(commandError('Сервер не ответил на команду.'));
+      void refreshBoard();
     }, 8000);
-    pendingCommands.set(requestId, { resolve: resolve as (result: unknown) => void, reject, timeout });
+    pendingCommands.set(requestId, { resolve: resolve as (result: unknown) => void, reject, timeout, type });
     socket!.send(JSON.stringify({ type, requestId, ...withCommandScene(type, data) }));
   });
 }
@@ -639,14 +697,24 @@ function withCommandScene(type: string, data: Record<string, unknown>): Record<s
   return { ...data, scene };
 }
 
+function isSilentCommandError(error: unknown): boolean {
+  return error instanceof Error && (error as CommandError).silent === true;
+}
+
 async function runCommand(type: string, data: Record<string, unknown> = {}): Promise<boolean> {
   try { await sendCommand(type, data); return true; }
-  catch (error) { showCanvasMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true); return false; }
+  catch (error) {
+    if (!isSilentCommandError(error)) showCanvasMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true);
+    return false;
+  }
 }
 
 async function runCommandWithResult<T = unknown>(type: string, data: Record<string, unknown> = {}): Promise<T | undefined> {
   try { return await sendCommandWithResult<T>(type, data); }
-  catch (error) { showCanvasMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true); return undefined; }
+  catch (error) {
+    if (!isSilentCommandError(error)) showCanvasMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true);
+    return undefined;
+  }
 }
 
 /** Compact runtime view of the room system; implementations never read globals. */
@@ -800,12 +868,18 @@ function syncSystemModule(): Promise<void> {
 }
 
 async function refreshBoard() {
+  // An HTTP snapshot can be older than a WebSocket frame that arrives while
+  // the request is in flight. Capture the revision and drop the snapshot when
+  // a newer authoritative frame has landed in the meantime.
+  const revisionToken = boardRevision.snapshot();
   try {
     const response = await fetch(apiUrl('/api/board'), { cache: 'no-store' });
     if (!response.ok) return;
     const snapshot = await response.json() as BoardSnapshot;
     if (!roomState || !identity) return;
-    updateBoard({ ...roomState, ...snapshot });
+    const merged = mergeBoardSnapshot(roomState, snapshot as Partial<RoomMessage>, revisionToken, boardRevision);
+    if (!merged) return;
+    updateBoard(merged);
   } catch { /* Reconnect status covers temporary network failure. */ }
 }
 

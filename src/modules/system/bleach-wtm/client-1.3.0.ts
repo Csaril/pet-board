@@ -36,7 +36,6 @@ import {
   bleachWtmHasGinto,
   bleachWtmHasRevancha,
   calculateBleachWtmDerived,
-  clampBleachWtmResources,
   effectiveBleachWtmV4Gallery,
   parseBleachWtmV4SheetData,
   defaultBleachWtmRollPresetOptions,
@@ -47,6 +46,7 @@ import {
   type BleachWtmV4SheetData,
 } from './schema-1.3.0.js';
 import { createBleachCatalogUi } from './catalog-ui.js';
+import { BleachOptimisticSheets } from './optimistic-sheet.js';
 import {
   BLEACH_DICE_MODIFIER_LIMIT,
   BLEACH_MAX_DICE_COUNT,
@@ -295,12 +295,7 @@ export function createClientModule(): SystemClientModule {
     return identity.role === 'gm' || sheet.assignedPlayerId === identity.participantId;
   };
 
-  interface OptimisticSheetEntry {
-    data: BleachWtmV4SheetData;
-    inFlight: number;
-    lastServerSystemData: unknown;
-  }
-  const optimisticSheets = new Map<string, OptimisticSheetEntry>();
+  const optimisticSheets = new BleachOptimisticSheets();
 
   const sendSheetCommand = (type: string, payload: Record<string, unknown>): Promise<boolean> => {
     if (!currentSheet) return Promise.resolve(false);
@@ -314,34 +309,36 @@ export function createClientModule(): SystemClientModule {
   ): Promise<boolean> => {
     const sheet = currentSheet;
     if (!sheet) return Promise.resolve(false);
-    const existing = optimisticSheets.get(sheet.id);
-    let base: BleachWtmV4SheetData;
-    try {
-      base = existing ? structuredClone(existing.data) : parseBleachWtmV4SheetData(sheet.systemData);
-    } catch {
-      return sendSheetCommand(type, payload);
-    }
-    mutate(base);
-    const clamped = clampBleachWtmResources(base);
-    optimisticSheets.set(sheet.id, {
-      data: clamped,
-      inFlight: (existing?.inFlight ?? 0) + 1,
-      lastServerSystemData: existing ? existing.lastServerSystemData : sheet.systemData,
-    });
+    const mutationId = optimisticSheets.begin(sheet.id, sheet.systemData, mutate);
+    if (mutationId === undefined) return sendSheetCommand(type, payload);
     rerender();
-    return services().command(type, { sheetId: sheet.id, ...payload }).then((ok) => {
-      const entry = optimisticSheets.get(sheet.id);
-      if (!entry) return ok;
-      entry.inFlight = Math.max(0, entry.inFlight - 1);
-      if (!ok) {
-        optimisticSheets.delete(sheet.id);
+
+    const settle = (ok: boolean): boolean => {
+      if (ok) {
+        // The acknowledged value stays visible until `sheet:updated`, which
+        // the server sends after `command:result` on the same socket.
+        optimisticSheets.confirm(sheet.id, mutationId);
+      } else {
+        // Drop only this command's mutation; every other in-flight change is
+        // rebuilt on top of the last authoritative payload.
+        optimisticSheets.reject(sheet.id, mutationId);
         if (currentSheet?.id === sheet.id) rerender();
-      } else if (entry.inFlight === 0 && currentSheet?.id === sheet.id && currentSheet.systemData !== entry.lastServerSystemData) {
-        optimisticSheets.delete(sheet.id);
-        rerender();
       }
       return ok;
-    });
+    };
+
+    let command: Promise<boolean>;
+    try {
+      command = services().command(type, { sheetId: sheet.id, ...payload });
+    } catch {
+      return Promise.resolve(settle(false));
+    }
+    // The command contract never rejects, but settling through both handlers
+    // keeps the overlay correct if that contract ever changes.
+    return command.then(
+      (ok) => settle(ok),
+      () => settle(false),
+    );
   };
 
   const saveGallery = async (
@@ -3705,14 +3702,9 @@ export function createClientModule(): SystemClientModule {
     removeSheetNodes();
 
     let data: BleachWtmV4SheetData;
-    const optimistic = optimisticSheets.get(sheet.id);
-    if (optimistic && sheet.systemData !== optimistic.lastServerSystemData) {
-      optimistic.lastServerSystemData = sheet.systemData;
-      if (optimistic.inFlight === 0) optimisticSheets.delete(sheet.id);
-    }
-    const activeOptimistic = optimisticSheets.get(sheet.id);
+    optimisticSheets.syncServer(sheet.id, sheet.systemData);
     try {
-      data = activeOptimistic ? activeOptimistic.data : parseBleachWtmV4SheetData(sheet.systemData);
+      data = optimisticSheets.display(sheet.id) ?? parseBleachWtmV4SheetData(sheet.systemData);
     } catch (error) {
       closeComponentRollPopover();
       removeHeaderGalleryButton();

@@ -682,7 +682,8 @@ test('Bleach ability folders are compact, responsive sections with edit-only con
   assert.match(abilitiesTab, /options\.editing && options\.canEdit && folderEditor/);
   assert.match(abilitiesTab, /options\.editing && options\.canEdit && \(folders\.length > 0 \|\| ability\.folderId\)/);
   assert.match(abilitiesTab, /options\.editing && options\.canEdit\) \{\s*const folderActions/);
-  assert.match(styles, /\.bleach-wtm-folder-head \{[^}]*flex-wrap: nowrap/);
+  assert.match(styles, /\.bleach-wtm-folder-head \{[^}]*display: flex;[^}]*min-width: 0/);
+  assert.doesNotMatch(styles, /\.bleach-wtm-folder-head \{[^}]*flex-wrap: wrap/);
   assert.match(styles, /\.bleach-wtm-folder-name \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
   assert.match(styles, /\.bleach-wtm-folder-actions \{[^}]*flex-wrap: nowrap/);
   assert.match(styles, /@media \(max-width: 480px\) \{\s*\.bleach-wtm-abilities-results/);

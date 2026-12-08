@@ -182,11 +182,11 @@ test('batch hydration uses one counters and one abilities query regardless of sh
     const originalPrepare = database.prepare;
     let counterQueries = 0;
     let abilityQueries = 0;
-    const instrumented: typeof store.db.prepare = function (this: typeof store.db, sql: string) {
+    const instrumented = ((sql: string) => {
       if (sql.includes('FROM character_counters')) counterQueries += 1;
       if (sql.includes('FROM character_abilities')) abilityQueries += 1;
-      return originalPrepare.call(this, sql);
-    };
+      return originalPrepare.call(database, sql);
+    }) as typeof store.db.prepare;
     database.prepare = instrumented;
     try {
       const reset = () => { counterQueries = 0; abilityQueries = 0; };
