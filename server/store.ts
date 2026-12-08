@@ -2086,6 +2086,17 @@ export class RoomStore {
     const row = this.db.prepare('SELECT * FROM character_sheets WHERE id = ?').get(id) as SheetRow | undefined;
     return row ? this.hydrateSheet(row) : undefined;
   }
+  getSheetForViewer(id: string, identity: Identity, visibleTokenSheetIds?: ReadonlySet<string>): CharacterSheet | undefined {
+    const active = this.fixedSystem;
+    if (!active) return undefined;
+    const sheet = this.getSheet(id);
+    if (!sheet || sheet.systemId !== active.id || sheet.systemVersion !== active.version) return undefined;
+    if (identity.role === 'gm') return sheet;
+    const visible = (sheet.kind === 'character' && sheet.assignedPlayerId !== null)
+      || (visibleTokenSheetIds ? visibleTokenSheetIds.has(sheet.id) : this.playerVisibleTokenSheetIds().includes(sheet.id));
+    if (!visible) return undefined;
+    return projectBleachSheetForViewer(projectSheetForViewer(sheet, identity.role), identity.role);
+  }
   /**
    * Sheet ids reachable by a player through a visible board token. A token
    * placement points either at a GM token (and through it at its sheet) or at

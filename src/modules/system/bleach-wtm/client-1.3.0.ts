@@ -36,6 +36,7 @@ import {
   bleachWtmHasGinto,
   bleachWtmHasRevancha,
   calculateBleachWtmDerived,
+  clampBleachWtmResources,
   effectiveBleachWtmV4Gallery,
   parseBleachWtmV4SheetData,
   defaultBleachWtmRollPresetOptions,
@@ -294,9 +295,53 @@ export function createClientModule(): SystemClientModule {
     return identity.role === 'gm' || sheet.assignedPlayerId === identity.participantId;
   };
 
+  interface OptimisticSheetEntry {
+    data: BleachWtmV4SheetData;
+    inFlight: number;
+    lastServerSystemData: unknown;
+  }
+  const optimisticSheets = new Map<string, OptimisticSheetEntry>();
+
   const sendSheetCommand = (type: string, payload: Record<string, unknown>): Promise<boolean> => {
     if (!currentSheet) return Promise.resolve(false);
     return services().command(type, { sheetId: currentSheet.id, ...payload });
+  };
+
+  const sendOptimisticSheetCommand = (
+    type: string,
+    payload: Record<string, unknown>,
+    mutate: (draft: BleachWtmV4SheetData) => void,
+  ): Promise<boolean> => {
+    const sheet = currentSheet;
+    if (!sheet) return Promise.resolve(false);
+    const existing = optimisticSheets.get(sheet.id);
+    let base: BleachWtmV4SheetData;
+    try {
+      base = existing ? structuredClone(existing.data) : parseBleachWtmV4SheetData(sheet.systemData);
+    } catch {
+      return sendSheetCommand(type, payload);
+    }
+    mutate(base);
+    const clamped = clampBleachWtmResources(base);
+    optimisticSheets.set(sheet.id, {
+      data: clamped,
+      inFlight: (existing?.inFlight ?? 0) + 1,
+      lastServerSystemData: existing ? existing.lastServerSystemData : sheet.systemData,
+    });
+    rerender();
+    return services().command(type, { sheetId: sheet.id, ...payload }).then((ok) => {
+      const entry = optimisticSheets.get(sheet.id);
+      if (!entry) return ok;
+      entry.inFlight = Math.max(0, entry.inFlight - 1);
+      if (!ok) {
+        optimisticSheets.delete(sheet.id);
+        if (currentSheet?.id === sheet.id) rerender();
+      } else if (entry.inFlight === 0 && currentSheet?.id === sheet.id && currentSheet.systemData !== entry.lastServerSystemData) {
+        optimisticSheets.delete(sheet.id);
+        rerender();
+      }
+      return ok;
+    });
   };
 
   const saveGallery = async (
@@ -1199,7 +1244,10 @@ export function createClientModule(): SystemClientModule {
     row.append(el('span', 'bleach-wtm-revancha-ratio', String(data.resources.ginto)));
     if (!options.canEdit) return row;
     const commit = (value: number): void => {
-      void sendSheetCommand('sheet:bleach:resource:set', { ginto: Math.max(0, value) });
+      const next = Math.max(0, value);
+      void sendOptimisticSheetCommand('sheet:bleach:resource:set', { ginto: next }, (draft) => {
+        draft.resources.ginto = next;
+      });
     };
     const controls = el('div', 'bleach-wtm-revancha-controls');
     const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
@@ -1232,7 +1280,10 @@ export function createClientModule(): SystemClientModule {
     if (!options.canEdit) return row;
 
     const commit = (value: number): void => {
-      void sendSheetCommand('sheet:bleach:resource:set', { dragonScales: Math.max(0, value) });
+      const next = Math.max(0, value);
+      void sendOptimisticSheetCommand('sheet:bleach:resource:set', { dragonScales: next }, (draft) => {
+        draft.resources.dragonScales = next;
+      });
     };
     const controls = el('div', 'bleach-wtm-revancha-controls');
     const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
@@ -1285,7 +1336,10 @@ export function createClientModule(): SystemClientModule {
       input.title = item.label;
       label.title = item.label;
       input.addEventListener('change', () => {
-        void sendSheetCommand('sheet:bleach:resource:set', { [item.field]: input.checked });
+        const checked = input.checked;
+        void sendOptimisticSheetCommand('sheet:bleach:resource:set', { [item.field]: checked }, (draft) => {
+          draft.resources[item.field] = checked;
+        });
       });
       label.append(input);
       row.append(label);
@@ -1306,7 +1360,10 @@ export function createClientModule(): SystemClientModule {
     if (!options.canEdit) return row;
 
     const commit = (value: number): void => {
-      void sendSheetCommand('sheet:bleach:resource:set', { combo: Math.max(0, Math.min(4, value)) });
+      const next = Math.max(0, Math.min(4, value));
+      void sendOptimisticSheetCommand('sheet:bleach:resource:set', { combo: next }, (draft) => {
+        draft.resources.combo = next;
+      });
     };
     const controls = el('div', 'bleach-wtm-revancha-controls');
     const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
@@ -1348,7 +1405,9 @@ export function createClientModule(): SystemClientModule {
 
     const commit = (value: number): void => {
       const next = Math.max(0, Math.min(derived.maxReiatsu, value));
-      void sendSheetCommand('sheet:bleach:resource:set', { revancha: next });
+      void sendOptimisticSheetCommand('sheet:bleach:resource:set', { revancha: next }, (draft) => {
+        draft.resources.revancha = next;
+      });
     };
 
     const controls = el('div', 'bleach-wtm-revancha-controls');
@@ -1423,8 +1482,16 @@ export function createClientModule(): SystemClientModule {
       min: 0,
       step: hpStep,
       onStepChange: (next) => { hpStep = next; },
-      onCommitValue: (value) => { void sendSheetCommand('sheet:bleach:resource:set', { hp: value }); },
-      onRestore: (value) => { void sendSheetCommand('sheet:bleach:resource:set', { hp: value }); },
+      onCommitValue: (value) => {
+        void sendOptimisticSheetCommand('sheet:bleach:resource:set', { hp: value }, (draft) => {
+          draft.resources.hp = value;
+        });
+      },
+      onRestore: (value) => {
+        void sendOptimisticSheetCommand('sheet:bleach:resource:set', { hp: value }, (draft) => {
+          draft.resources.hp = value;
+        });
+      },
       canEdit: options.canEdit,
       subtitle: derived.hpDamage > 0 ? `Получено урона: ${derived.hpDamage}` : 'Без урона',
       className: 'is-hp',
@@ -1438,8 +1505,16 @@ export function createClientModule(): SystemClientModule {
       min: BLEACH_WTM_LIMITS.resourceMin,
       step: reiatsuStep,
       onStepChange: (next) => { reiatsuStep = next; },
-      onCommitValue: (value) => { void sendSheetCommand('sheet:bleach:resource:set', { reiatsu: value }); },
-      onRestore: (value) => { void sendSheetCommand('sheet:bleach:resource:set', { reiatsu: value }); },
+      onCommitValue: (value) => {
+        void sendOptimisticSheetCommand('sheet:bleach:resource:set', { reiatsu: value }, (draft) => {
+          draft.resources.reiatsu = value;
+        });
+      },
+      onRestore: (value) => {
+        void sendOptimisticSheetCommand('sheet:bleach:resource:set', { reiatsu: value }, (draft) => {
+          draft.resources.reiatsu = value;
+        });
+      },
       canEdit: options.canEdit,
       subtitle: derived.reiatsuSpent > 0
         ? `Потрачено: ${derived.reiatsuSpent}${data.resources.reiatsu < 0 ? ' (ушла в минус)' : ''}`
@@ -1464,7 +1539,9 @@ export function createClientModule(): SystemClientModule {
           input.value = String(data.reiryokuLevel);
           return;
         }
-        void sendSheetCommand('sheet:bleach:stats:update', { reiryokuLevel: parsed });
+        void sendOptimisticSheetCommand('sheet:bleach:stats:update', { reiryokuLevel: parsed }, (draft) => {
+          draft.reiryokuLevel = parsed;
+        });
       });
       reiryokuCard.append(input);
     } else {
@@ -2236,7 +2313,7 @@ export function createClientModule(): SystemClientModule {
     const cancel = el('button', 'secondary', 'Отмена');
     cancel.type = 'button';
     cancel.addEventListener('click', closePresetDialog);
-    const save = el('button', '', preset ? 'Сохранить' : 'Создать пресет');
+    const save = el('button', '', 'Сохранить');
     save.type = 'button';
     footer.append(cancel, save);
 
@@ -2440,7 +2517,9 @@ export function createClientModule(): SystemClientModule {
             input.value = String(data.modifiers[field.key]);
             return;
           }
-          void sendSheetCommand('sheet:bleach:stats:update', { modifiers: { [field.key]: parsed } });
+          void sendOptimisticSheetCommand('sheet:bleach:stats:update', { modifiers: { [field.key]: parsed } }, (draft) => {
+            draft.modifiers[field.key] = parsed;
+          });
         });
         modGrid.append(labeled(field.label, input));
       }
@@ -2494,9 +2573,17 @@ export function createClientModule(): SystemClientModule {
                 return;
               }
               input.value = String(parsed);
-              void sendSheetCommand('sheet:bleach:stats:update', {
-                [kind === 'attribute' ? 'attributes' : 'skills']: { [item.key]: parsed },
-              });
+              void sendOptimisticSheetCommand(
+                'sheet:bleach:stats:update',
+                { [kind === 'attribute' ? 'attributes' : 'skills']: { [item.key]: parsed } },
+                (draft) => {
+                  if (kind === 'attribute') {
+                    draft.attributes[item.key as keyof typeof draft.attributes] = parsed;
+                  } else {
+                    draft.skills[item.key as keyof typeof draft.skills] = parsed;
+                  }
+                },
+              );
             });
             row.append(input);
           } else {
@@ -2743,10 +2830,7 @@ export function createClientModule(): SystemClientModule {
     searchInput.value = abilitySearchQuery;
     searchInput.dataset.bleachField = 'ability-search';
     searchInput.setAttribute('aria-label', 'Поиск способностей');
-    const clearSearchBtn = el('button', 'secondary bleach-wtm-ability-search-clear', 'Очистить');
-    clearSearchBtn.type = 'button';
-    clearSearchBtn.hidden = !abilitySearchQuery.trim();
-    searchRow.append(searchInput, clearSearchBtn);
+    searchRow.append(searchInput);
     wrap.append(searchRow);
 
     const resultsHost = el('div', 'bleach-wtm-abilities-results');
@@ -2864,7 +2948,6 @@ export function createClientModule(): SystemClientModule {
       resultsHost.replaceChildren();
       focusFound = false;
       const query = abilitySearchQuery.trim().toLowerCase();
-      clearSearchBtn.hidden = !query;
 
       if (query) {
         const matched = data.abilities.filter((ability) =>
@@ -2972,6 +3055,17 @@ export function createClientModule(): SystemClientModule {
               for (const ability of folderAbilities) list.append(renderAbilityCard(ability));
               body.append(list);
             }
+            if (options.editing) {
+              const footer = el('div', 'bleach-wtm-folder-footer');
+              const addInFolderBtn = el('button', 'secondary bleach-wtm-folder-add-btn', '＋ Добавить способность');
+              addInFolderBtn.type = 'button';
+              addInFolderBtn.addEventListener('click', () => {
+                abilityEditor = { name: '', description: '', imageAssetId: null, linkedAbilityIds: [] };
+                rerender();
+              });
+              footer.append(addInFolderBtn);
+              body.append(footer);
+            }
             folderCard.append(body);
           }
 
@@ -2984,12 +3078,6 @@ export function createClientModule(): SystemClientModule {
     searchInput.addEventListener('input', () => {
       abilitySearchQuery = searchInput.value;
       renderAbilityResults();
-    });
-    clearSearchBtn.addEventListener('click', () => {
-      abilitySearchQuery = '';
-      searchInput.value = '';
-      renderAbilityResults();
-      searchInput.focus();
     });
 
     renderAbilityResults();
@@ -3033,7 +3121,9 @@ export function createClientModule(): SystemClientModule {
           availableInput.value = String(data.experienceAvailable);
           return;
         }
-        void sendSheetCommand('sheet:bleach:stats:update', { experienceAvailable: parsed });
+        void sendOptimisticSheetCommand('sheet:bleach:stats:update', { experienceAvailable: parsed }, (draft) => {
+          draft.experienceAvailable = parsed;
+        });
       });
       availableBlock.append(availableInput);
     } else {
@@ -3205,7 +3295,9 @@ export function createClientModule(): SystemClientModule {
           dmgInput.value = String(data.weaponDamageModifier);
           return;
         }
-        void sendSheetCommand('sheet:bleach:stats:update', { weaponDamageModifier: parsed });
+        void sendOptimisticSheetCommand('sheet:bleach:stats:update', { weaponDamageModifier: parsed }, (draft) => {
+          draft.weaponDamageModifier = parsed;
+        });
       });
       dmgModBox.append(labeled('Модификатор урона', dmgInput));
     } else {
@@ -3613,8 +3705,14 @@ export function createClientModule(): SystemClientModule {
     removeSheetNodes();
 
     let data: BleachWtmV4SheetData;
+    const optimistic = optimisticSheets.get(sheet.id);
+    if (optimistic && sheet.systemData !== optimistic.lastServerSystemData) {
+      optimistic.lastServerSystemData = sheet.systemData;
+      if (optimistic.inFlight === 0) optimisticSheets.delete(sheet.id);
+    }
+    const activeOptimistic = optimisticSheets.get(sheet.id);
     try {
-      data = parseBleachWtmV4SheetData(sheet.systemData);
+      data = activeOptimistic ? activeOptimistic.data : parseBleachWtmV4SheetData(sheet.systemData);
     } catch (error) {
       closeComponentRollPopover();
       removeHeaderGalleryButton();
@@ -3719,6 +3817,7 @@ export function createClientModule(): SystemClientModule {
       abilitySearchQuery = '';
       folderEditor = undefined;
       pendingFolderDeleteId = undefined;
+      optimisticSheets.clear();
     },
 
     closeTransientUi() {

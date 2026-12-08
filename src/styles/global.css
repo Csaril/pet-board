@@ -2941,6 +2941,7 @@ button.bleach-reaction-form-submit {
 .bleach-wtm-ability-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .bleach-wtm-ability-tier,
 .bleach-wtm-mechanic-badge,
+.bleach-wtm-ability-folder-badge,
 .bleach-catalog-tier,
 .bleach-catalog-mechanic-badge {
   display: inline-flex;
@@ -3701,6 +3702,7 @@ button.secondary.bleach-wtm-expand-btn:hover {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 14px 18px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
@@ -3766,10 +3768,11 @@ button.secondary.bleach-wtm-expand-btn:hover {
 .bleach-wtm-preset-mechanics-scroll {
   display: grid;
   gap: 6px;
-  max-height: 220px;
+  max-height: 260px;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 4px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
@@ -3804,6 +3807,7 @@ button.secondary.bleach-wtm-expand-btn:hover {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 4px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
@@ -3877,7 +3881,6 @@ button.bleach-wtm-preset-ability-add {
   .bleach-wtm-preset-dialog-body { padding: 12px; }
   .bleach-wtm-preset-dialog-head,
   .bleach-wtm-preset-dialog-actions { padding-left: 12px; padding-right: 12px; }
-  .bleach-wtm-preset-mechanics-scroll { max-height: 180px; }
   .bleach-wtm-preset-ability-slots { max-height: 144px; }
 }
 .bleach-wtm-preset-ability-names { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -4144,26 +4147,90 @@ button.secondary.bleach-wtm-effects-add:hover {
 .bleach-wtm-ability-folders {
   min-width: 0;
 }
+.bleach-wtm-ability-search-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bleach-wtm-ability-search {
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--content-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.2;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.bleach-wtm-ability-search::placeholder {
+  color: var(--text-tertiary);
+}
+.bleach-wtm-ability-search:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.bleach-wtm-ability-search::-webkit-search-cancel-button {
+  cursor: pointer;
+  opacity: .65;
+}
+.bleach-wtm-ability-search::-webkit-search-cancel-button:hover {
+  opacity: 1;
+}
+.bleach-wtm-ability-folder-badge {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  text-transform: none;
+}
+.bleach-wtm-ability-folder-select {
+  flex: 0 1 150px;
+  width: auto;
+  max-width: 150px;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--content-surface);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.2;
+}
 .bleach-wtm-abilities-results {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   overflow-x: clip;
 }
 .bleach-wtm-ability-group {
   display: grid;
-  gap: 9px;
+  gap: 7px;
 }
-.bleach-wtm-ability-group-head,
+.bleach-wtm-ability-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 2px 5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
 .bleach-wtm-folder-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  padding: 4px 8px;
+  border: 0;
+  border-left: 2px solid var(--accent-border);
   background: var(--surface-secondary);
+  transition: background-color .14s ease, border-color .14s ease;
 }
 .bleach-wtm-ability-group-head h4 {
   min-width: 0;
@@ -4175,26 +4242,17 @@ button.secondary.bleach-wtm-effects-add:hover {
 }
 .bleach-wtm-ability-folders {
   display: grid;
-  gap: 8px;
+  gap: 7px;
 }
 .bleach-wtm-folder {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--content-surface);
-  box-shadow: 0 1px 2px var(--shadow-control);
-}
-.bleach-wtm-folder-head {
-  flex-wrap: nowrap;
-  padding: 5px 7px 5px 9px;
-  border: 0;
-  border-left: 2px solid var(--accent-border);
-  border-radius: 0;
-  background: var(--surface-secondary);
-  transition: background-color .14s ease, border-color .14s ease;
 }
 .bleach-wtm-folder.is-open > .bleach-wtm-folder-head {
+  border-bottom: 1px solid var(--border-subtle);
   border-left-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -4202,10 +4260,10 @@ button.secondary.bleach-wtm-effects-add:hover {
   display: flex;
   align-items: center;
   flex: 1 1 0;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   width: auto;
-  height: 32px;
+  height: 28px;
   margin: 0;
   padding: 0 4px;
   border: 0;
@@ -4216,7 +4274,7 @@ button.secondary.bleach-wtm-effects-add:hover {
 }
 .bleach-wtm-folder-toggle:hover,
 .bleach-wtm-folder-toggle[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--accent-soft) 65%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
 }
 .bleach-wtm-folder-caret {
   flex: 0 0 10px;
@@ -4241,13 +4299,13 @@ button.secondary.bleach-wtm-effects-add:hover {
   flex: 0 0 auto;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 .bleach-wtm-folder-actions button {
   flex: 0 0 auto;
-  width: 28px;
-  min-width: 28px;
-  height: 26px;
+  width: 26px;
+  min-width: 26px;
+  height: 24px;
   margin: 0;
   padding: 0 4px;
   border-color: transparent;
@@ -4267,21 +4325,51 @@ button.secondary.bleach-wtm-effects-add:hover {
   color: var(--text-primary);
 }
 .bleach-wtm-folder-body {
+  display: grid;
+  gap: 7px;
   min-width: 0;
-  margin: 0 9px 9px 17px;
-  padding: 9px 0 0 11px;
-  border-top: 1px solid var(--border-subtle);
+  padding: 8px 9px 9px 11px;
   border-left: 2px solid var(--accent-border);
+  background: var(--content-surface);
 }
-.bleach-wtm-folder-body > .panel-note { margin: 0; }
-.bleach-wtm-folder-body .bleach-wtm-abilities-list { gap: 7px; }
+.bleach-wtm-folder-body > .panel-note {
+  margin: 0;
+  font-size: 11px;
+}
+.bleach-wtm-folder-body .bleach-wtm-abilities-list { gap: 6px; }
+.bleach-wtm-folder-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+.bleach-wtm-folder-add-btn {
+  width: auto;
+  height: 25px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+.bleach-wtm-folder-add-btn:hover {
+  border-style: solid;
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
 .bleach-wtm-folder-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-top: 1px solid var(--border-subtle);
+  background: var(--surface-secondary);
   color: var(--text-secondary);
   font-size: 11px;
 }
@@ -4289,19 +4377,30 @@ button.secondary.bleach-wtm-effects-add:hover {
 .bleach-wtm-folder-confirm button {
   flex: 0 0 auto;
   width: auto;
-  height: 26px;
+  height: 24px;
   margin: 0;
   padding: 0 8px;
   font-size: 10px;
 }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-search {
+  height: 26px;
+  min-height: 26px;
+  font-size: 11px;
+}
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-ability-folder-select {
+  height: 22px;
+  min-height: 22px;
+  max-width: 120px;
+  font-size: 9.5px;
+}
 @media (max-width: 480px) {
-  .bleach-wtm-abilities-results { gap: 9px; }
+  .bleach-wtm-abilities-results { gap: 8px; }
   .bleach-wtm-ability-folders { gap: 6px; }
-  .bleach-wtm-folder-head { gap: 4px; padding-inline: 6px; }
-  .bleach-wtm-folder-toggle { gap: 6px; padding-inline: 2px; }
+  .bleach-wtm-folder-head { gap: 4px; padding: 4px 6px; }
+  .bleach-wtm-folder-toggle { gap: 5px; padding-inline: 2px; }
   .bleach-wtm-folder-name { font-size: 11px; }
   .bleach-wtm-folder-actions { gap: 2px; }
   .bleach-wtm-folder-actions button:first-child { width: 31px; min-width: 31px; }
   .bleach-wtm-folder-actions button:last-child { width: 24px; min-width: 24px; }
-  .bleach-wtm-folder-body { margin-left: 12px; padding-left: 8px; }
+  .bleach-wtm-folder-body { padding: 7px 7px 8px 9px; }
 }

@@ -260,6 +260,72 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     if (options.roomManager) options.roomManager.requestClose(roomId);
   };
 
+  const INCREMENTAL_SHEET_COMMANDS = new Set([
+    'sheet:bleach:resource:set',
+    'sheet:bleach:stats:update',
+    'sheet:bleach:profile:update',
+    'sheet:bleach:notes:update',
+    'sheet:bleach:effect:create',
+    'sheet:bleach:effect:delete',
+    'sheet:bleach:preset:create',
+    'sheet:bleach:preset:update',
+    'sheet:bleach:preset:delete',
+    'sheet:bleach:ability:create',
+    'sheet:bleach:ability:update',
+    'sheet:bleach:ability:delete',
+    'sheet:bleach:ability:move',
+    'sheet:bleach:ability-folder:create',
+    'sheet:bleach:ability-folder:rename',
+    'sheet:bleach:ability-folder:delete',
+    'sheet:bleach:weapon:create',
+    'sheet:bleach:weapon:update',
+    'sheet:bleach:weapon:delete',
+    'sheet:bleach:experience:create',
+    'sheet:bleach:experience:update',
+    'sheet:bleach:experience:delete',
+    'sheet:bleach:catalog:add',
+  ]);
+
+  const sendSheetUpdatedToRoom = (roomId: string, sheetId: string): void => {
+    const map = sockets.get(roomId);
+    if (!map || map.size === 0) return;
+    let lease: RoomLease;
+    try { lease = roomAccess.acquire(roomId); }
+    catch {
+      closeRoomSockets(roomId, 'unavailable');
+      return;
+    }
+    try {
+      const store = lease.store;
+      const room = lease.room;
+      const rawSheet = store.getSheet(sheetId);
+      if (!rawSheet) {
+        sendStateToRoom(roomId);
+        return;
+      }
+      const gmPayload = JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: rawSheet });
+      let playerPayload: string | null | undefined;
+      for (const [sessionId, connections] of map) {
+        const identity = store.getSession(sessionId);
+        if (!identity) continue;
+        let payload: string | null;
+        if (identity.role === 'gm') {
+          payload = gmPayload;
+        } else {
+          if (playerPayload === undefined) {
+            const visibleSheet = store.getSheetForViewer(sheetId, identity);
+            playerPayload = visibleSheet
+              ? JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: visibleSheet })
+              : null;
+          }
+          payload = playerPayload;
+        }
+        if (!payload) continue;
+        for (const socket of connections) if (socket.readyState === 1) socket.send(payload);
+      }
+    } finally { lease.release(); }
+  };
+
   const sendStateToRoom = (roomId: string): void => {
     const map = sockets.get(roomId);
     if (!map || map.size === 0) return;
@@ -678,7 +744,20 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     if (!asset || !context.store.canReadAsset(id, context.identity)) {
       return reply.code(404).send({ error: 'Изображение не найдено.' });
     }
-    reply.type(asset.mimeType).header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff');
+    const etag = `"${asset.sha256}"`;
+    if (request.headers['if-none-match'] === etag) {
+      return reply
+        .code(304)
+        .header('ETag', etag)
+        .header('Cache-Control', 'private, max-age=86400, immutable')
+        .header('X-Content-Type-Options', 'nosniff')
+        .send();
+    }
+    reply
+      .type(asset.mimeType)
+      .header('ETag', etag)
+      .header('Cache-Control', 'private, max-age=86400, immutable')
+      .header('X-Content-Type-Options', 'nosniff');
     return reply.send(createReadStream(join(context.store.assetsDir, id)));
   });
 
@@ -736,6 +815,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       try {
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
+        let updatedSheetId: string | undefined;
         if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
@@ -749,6 +829,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           result = await executeInitiativeCommand(lease.store, liveIdentity, input);
         } else if (typeof input.type === 'string' && input.type.startsWith('sheet:')) {
           result = await executeSheetCommand(lease.store, liveIdentity, input);
+          if (typeof input.type === 'string' && INCREMENTAL_SHEET_COMMANDS.has(input.type) && typeof input.sheetId === 'string') {
+            updatedSheetId = input.sheetId;
+          }
         } else if (input.type === 'room:background:set') {
           if (liveIdentity.role !== 'gm') throw new BoardCommandError('Только ведущий может менять фон доски.');
           if (Object.keys(input).some((key) => !['type', 'requestId', 'background', 'scene'].includes(key))) throw new BoardCommandError('Некорректные настройки фона.');
@@ -770,7 +853,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           executeBoardCommand(lease.store, liveIdentity, command);
         }
         socket.send(JSON.stringify({ type: 'command:result', requestId, ok: true, ...(result === undefined ? {} : { result }) }));
-        sendStateToRoom(roomId);
+        if (updatedSheetId) sendSheetUpdatedToRoom(roomId, updatedSheetId);
+        else sendStateToRoom(roomId);
       } catch (error) {
         const known = error instanceof BoardCommandError;
         const message = known ? error.message : 'Не удалось применить изменение.';

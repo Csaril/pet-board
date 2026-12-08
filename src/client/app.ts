@@ -576,6 +576,16 @@ function connect() {
       closeWorkspace('Сессия завершена. Подключитесь снова.');
       return;
     }
+    if (message.type === 'sheet:updated' && message.sheet && typeof message.sheet === 'object') {
+      if (!roomState || !roomState.sheets) return;
+      const updated = message.sheet as CharacterSheet;
+      const index = roomState.sheets.findIndex((entry) => entry.id === updated.id);
+      if (index >= 0) roomState.sheets[index] = updated;
+      else roomState.sheets.push(updated);
+      renderSheetsCatalog();
+      if (openSheetId === updated.id) renderSheetPanel();
+      return;
+    }
     if (message.type !== 'room:state' || !message.identity) return;
     roomState = message as unknown as RoomMessage;
     identity = message.identity;
@@ -3255,6 +3265,8 @@ function renderTokensLibrary(): void {
     identityBlock.className = 'token-library-identity';
     const thumb = document.createElement('img');
     thumb.className = 'token-library-thumb';
+    thumb.loading = 'lazy';
+    thumb.decoding = 'async';
     thumb.src = assetUrl(token.assetId);
     thumb.alt = '';
     const copy = document.createElement('div');
@@ -3692,11 +3704,15 @@ function renderSheetPanel() {
     : `${systemName} · версия ${sheet.systemVersion} · схема ${sheet.schemaVersion}${sheet.creatorName !== sheet.assignedPlayerName ? ` · создатель: ${sheet.creatorName}` : ''}`;
   sheetSystemLabel.title = sheetSystemLabel.textContent;
   if (sheet.portraitAssetId) {
-    sheetPortrait.src = assetUrl(sheet.portraitAssetId);
+    if (sheetPortrait.dataset.assetId !== sheet.portraitAssetId) {
+      sheetPortrait.dataset.assetId = sheet.portraitAssetId;
+      sheetPortrait.src = assetUrl(sheet.portraitAssetId);
+    }
     sheetPortrait.alt = `Портрет ${sheet.characterName || sheet.assignedPlayerName || sheet.creatorName}`;
     sheetPortrait.hidden = false;
     sheetPortraitFallback.hidden = true;
   } else {
+    delete sheetPortrait.dataset.assetId;
     sheetPortrait.hidden = true;
     sheetPortrait.removeAttribute('src');
     sheetPortraitFallback.hidden = false;
@@ -4421,7 +4437,7 @@ function renderAssets() {
   if (limit) select<HTMLElement>('#upload-limit').textContent = `${Math.round(limit / 1024 / 1024)}`;
   for (const asset of assets) {
     const item = document.createElement('li'); item.className = 'asset-item';
-    const image = document.createElement('img'); image.className = 'asset-thumb'; image.src = assetUrl(asset.id); image.alt = '';
+    const image = document.createElement('img'); image.className = 'asset-thumb'; image.loading = 'lazy'; image.decoding = 'async'; image.src = assetUrl(asset.id); image.alt = '';
     const text = document.createElement('div'); text.className = 'asset-copy';
     const name = document.createElement('div'); name.className = 'asset-name'; name.textContent = asset.originalName; name.title = asset.originalName;
     const size = document.createElement('div'); size.className = 'asset-size'; size.textContent = `${asset.width} × ${asset.height} · ${formatSize(asset.size)}`;
