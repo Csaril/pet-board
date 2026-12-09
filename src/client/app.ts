@@ -24,6 +24,11 @@ const select = <T extends HTMLElement>(selector: string): T => {
   return element;
 };
 
+function russianCountWord(count: number, one: string, few: string, many: string): string {
+  const category = new Intl.PluralRules('ru').select(Math.abs(Math.trunc(count)));
+  return category === 'one' ? one : category === 'few' ? few : many;
+}
+
 const loginShell = select<HTMLElement>('#login-shell');
 const workspace = select<HTMLElement>('#workspace');
 const form = select<HTMLFormElement>('#join-form');
@@ -103,6 +108,7 @@ const tokenDialog = select<HTMLDialogElement>('#token-dialog');
 const tokenTools = select<HTMLElement>('#token-tools');
 const sheetTokenPlace = select<HTMLButtonElement>('#sheet-token-place');
 const sheetPanel = select<HTMLElement>('#sheet-panel');
+const floatingPanelLayer = select<HTMLElement>('#floating-panel-layer');
 const sheetCollapse = select<HTMLButtonElement>('#sheet-collapse');
 const sheetContent = select<HTMLElement>('#sheet-content');
 const sheetHeaderActions = select<HTMLElement>('#sheet-header-actions');
@@ -119,6 +125,17 @@ const sheetRollControls = select<HTMLElement>('#sheet-roll-controls');
 const selectedLayer = select<HTMLSelectElement>('#object-layer');
 const stretchControl = select<HTMLInputElement>('#free-stretch');
 const allowPlayerMoveControl = select<HTMLInputElement>('#allow-player-move');
+
+// Keep every movable panel outside the board's overflow clipping and in the
+// same stacking context so the shared z-index manager can order them reliably.
+floatingPanelLayer.append(
+  diceToolsPanel,
+  diceHistoryPanel,
+  initiativePanel,
+  drawingPanel,
+  sheetPanel,
+  sheetRollPanel,
+);
 const topbar = select<HTMLElement>('.topbar');
 const topbarBrand = select<HTMLElement>('.topbar-brand');
 const topbarGroups = select<HTMLElement>('#topbar-groups');
@@ -126,7 +143,7 @@ const topbarTail = select<HTMLElement>('.topbar-tail');
 const topbarMoreToggle = select<HTMLButtonElement>('#topbar-more-toggle');
 const topbarMoreMenu = select<HTMLElement>('#topbar-more-menu');
 const topbarMoreStatic = select<HTMLElement>('#topbar-more-static');
-const bleachCatalogOpen = select<HTMLButtonElement>('#bleach-catalog-open');
+const systemCatalogOpen = select<HTMLButtonElement>('#system-catalog-open');
 const themeControl = select<HTMLElement>('#topbar-theme-control');
 const themeLightButton = select<HTMLButtonElement>('#theme-light');
 const themeDarkButton = select<HTMLButtonElement>('#theme-dark');
@@ -1391,20 +1408,25 @@ function drawObjects() {
           stroke: '#426c59', strokeWidth: 2, listening: false,
         }));
       }
-      const statusVisuals: Record<BleachTokenStatus, { symbol: string; fill: string; title: string }> = {
-        entangled: { symbol: '⛓', fill: '#B65A42', title: 'Опутан' },
-        stunned: { symbol: '✦', fill: '#C69A2D', title: 'Ошеломлён' },
-        dazed: { symbol: '★', fill: '#7A63A8', title: 'Оглушён' },
-        waiting: { symbol: '◆', fill: '#4E86A8', title: 'Ожидает' },
-        poisoned: { symbol: '☣', fill: '#4F8A5B', title: 'Отравлен' },
-        burning: { symbol: '✹', fill: '#C25E2E', title: 'Подожжён' },
-        defeated: { symbol: '✕', fill: '#4A4A4A', title: 'Повержен' },
+      const statusVisuals: Record<BleachTokenStatus, { symbol: string; fill: string; title: string; text: string }> = {
+        entangled: { symbol: '⛓', fill: '#B65A42', title: 'Опутан', text: '#FFFFFF' },
+        stunned: { symbol: '✦', fill: '#C69A2D', title: 'Ошеломлён', text: '#1A1712' },
+        dazed: { symbol: '★', fill: '#7A63A8', title: 'Оглушён', text: '#FFFFFF' },
+        waiting: { symbol: '◆', fill: '#4E86A8', title: 'Ожидает', text: '#FFFFFF' },
+        poisoned: { symbol: '☣', fill: '#4F8A5B', title: 'Отравлен', text: '#FFFFFF' },
+        burning: { symbol: '✹', fill: '#C25E2E', title: 'Подожжён', text: '#FFFFFF' },
+        defeated: { symbol: '✕', fill: '#4A4A4A', title: 'Повержен', text: '#FFFFFF' },
       };
+      const badgeSize = Math.max(10, Math.min(18, radius * 0.62, (token.width - 2) / Math.max(1, Math.min(token.statuses.length, 3))));
+      const badgeGap = 2;
+      const badgeColumns = Math.max(1, Math.floor((token.width + badgeGap) / (badgeSize + badgeGap)));
       token.statuses.forEach((status, index) => {
         const visual = statusVisuals[status];
-        const badgeSize = Math.max(12, Math.min(18, radius * 0.62));
-        const badgeX = token.width - badgeSize - index * (badgeSize + 3);
-        const badgeY = 0;
+        const row = Math.floor(index / badgeColumns);
+        const column = index % badgeColumns;
+        const rowCount = Math.min(badgeColumns, token.statuses.length - row * badgeColumns);
+        const badgeX = (token.width - rowCount * badgeSize - (rowCount - 1) * badgeGap) / 2 + column * (badgeSize + badgeGap);
+        const badgeY = -(row + 1) * (badgeSize + badgeGap);
         const badge = new Konva.Group({
           x: badgeX,
           y: badgeY,
@@ -1421,13 +1443,13 @@ function drawObjects() {
         }));
         badge.add(new Konva.Text({
           x: 0,
-          y: badgeSize * 0.08,
+          y: 0,
           width: badgeSize,
           height: badgeSize,
           text: visual.symbol,
           align: 'center',
           verticalAlign: 'middle',
-          fill: '#FFFFFF',
+          fill: visual.text,
           fontSize: Math.max(7, badgeSize * 0.68),
           fontStyle: 'bold',
           listening: false,
@@ -2133,12 +2155,15 @@ function floatingPanelToggleId(key: 'dice-tools' | 'dice-history' | 'initiative'
 }
 
 /**
- * The single layer manager for every floating panel. Each activation gets the
- * next value above the previous one, so the panel that was opened or focused
- * last is always on top. No panel hard-codes a z-index of its own.
+ * The shared layer manager assigns each activated panel the next z-index, so
+ * the panel opened or focused most recently stays on top within the common
+ * floating-panel layer.
  */
 function raiseFloatingPanel(panel: HTMLElement): void {
   panel.style.zIndex = String(++floatingPanelZ);
+  // Compact token sheets are sidebars rather than regular floating windows.
+  // Keep all open dice panels above them whenever one of those sheets is raised.
+  if (panel === sheetPanel && sheetPanelCompact) raiseVisibleDicePanels();
 }
 
 /**
@@ -2320,10 +2345,16 @@ function resetSheetRollPanelPosition(): void {
 
 function raiseSheetRollPanel(): void {
   if (sheetRollPanel.hidden) return;
+  // Raising the roll dialog also brings its owner sheet forward. In compact
+  // mode that sheet is a mini panel, so restore the shared panel order before
+  // placing the roll dialog on top.
+  if (sheetPanelCompact && !sheetPanel.hidden) {
+    raiseFloatingPanel(sheetPanel);
+  }
   const panelZ = Number.parseInt(sheetPanel.hidden ? '0' : sheetPanel.style.zIndex || '0', 10);
   floatingPanelZ = Math.max(floatingPanelZ, Number.isFinite(panelZ) ? panelZ : 0) + 1;
   sheetRollPanel.style.zIndex = String(floatingPanelZ);
-  if (!sheetPanel.hidden) sheetPanel.style.zIndex = String(Math.max(1, floatingPanelZ - 1));
+  if (!sheetPanel.hidden && !sheetPanelCompact) sheetPanel.style.zIndex = String(Math.max(1, floatingPanelZ - 1));
 }
 
 function openSheetRollPanel(characteristicName: string): void {
@@ -3299,15 +3330,12 @@ function tokenSystemEnabled(): boolean {
  */
 function updateSheetsCatalogButton(): void {
   const button = select<HTMLButtonElement>('#sheets-catalog');
-  const available = identity?.role === 'gm'
-    && roomState?.system.fixed === true
+  const hasSystemCatalog = roomState?.system.fixed === true
     && (roomState.system.id === 'nechronica' || roomState.system.id === 'bleach-wtm')
     && Boolean(systemHost.instance?.openCatalog);
+  const available = identity?.role === 'gm' && hasSystemCatalog;
   button.hidden = !available;
-  bleachCatalogOpen.hidden = !(identity?.role === 'gm'
-    && roomState?.system.fixed === true
-    && roomState.system.id === 'bleach-wtm'
-    && Boolean(systemHost.instance?.openCatalog));
+  systemCatalogOpen.hidden = !(identity?.role === 'gm' && hasSystemCatalog);
 }
 
 function updateTokenUi(): void {
@@ -3821,9 +3849,6 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   sheetMessage.textContent = '';
   sheetPanel.hidden = false;
   raiseFloatingPanel(sheetPanel);
-  // A compact sheet is a fixed sidebar that never raises itself on pointer
-  // interaction, so any already visible dice panel must be restored above it.
-  if (compact) raiseVisibleDicePanels();
   renderSheetPanel();
   // Switching tokens in the already open panel must not re-position or
   // re-measure it: only a real open/mode change touches the geometry.
@@ -4628,14 +4653,15 @@ function renderLayers() {
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'layer-action'; remove.textContent = '×'; remove.title = 'Удалить слой';
     remove.addEventListener('click', () => {
       const objectCount = (sceneView()?.objects.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.stickers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.noteMarkers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.shapes.filter((object) => object.layerId === layer.id).length || 0);
-      const deleteObjects = objectCount > 0 && window.confirm(`В слое ${objectCount} объектов. Удалить слой вместе с объектами?`);
+      const objectWord = russianCountWord(objectCount, 'объект', 'объекта', 'объектов');
+      const deleteObjects = objectCount > 0 && window.confirm(`В слое ${objectCount} ${objectWord}. Удалить слой вместе с объектами?`);
       if (objectCount > 0 && !deleteObjects) return;
       void runCommand('layer:delete', { id: layer.id, deleteObjects });
     });
     meta.append(access, rename, remove);
     const state = document.createElement('div'); state.className = 'layer-state';
     const layerCount = (sceneView()?.objects ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.stickers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.noteMarkers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.shapes ?? []).filter((object) => object.layerId === layer.id).length;
-    state.textContent = `${layerCount} объектов`;
+    state.textContent = `${layerCount} ${russianCountWord(layerCount, 'объект', 'объекта', 'объектов')}`;
     item.append(main, meta, state);
     layersList.append(item);
   }
@@ -4921,8 +4947,11 @@ select<HTMLButtonElement>('#sheets-close').addEventListener('click', () => {
 select<HTMLButtonElement>('#sheets-catalog').addEventListener('click', () => {
   systemHost.openCatalog();
 });
-bleachCatalogOpen.addEventListener('click', () => {
-  if (identity?.role !== 'gm' || roomState?.system.id !== 'bleach-wtm') return;
+systemCatalogOpen.addEventListener('click', () => {
+  if (identity?.role !== 'gm'
+    || roomState?.system.fixed !== true
+    || (roomState.system.id !== 'nechronica' && roomState.system.id !== 'bleach-wtm')
+    || !systemHost.instance?.openCatalog) return;
   systemHost.openCatalog();
   closeMenus();
 });

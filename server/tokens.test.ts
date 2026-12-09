@@ -671,6 +671,44 @@ test('system-specific token overviews keep Bleach GM editing and player view res
   assert.match(styles, /\.floating-sheet-panel\.is-compact-sheet #sheet-owner,\s*\.floating-sheet-panel\.is-compact-sheet #sheet-system \{ display: none; \}/);
 });
 
+test('all floating panels share an unclipped layer and dice stay above compact sheets', () => {
+  const client = readFileSync('src/client/app.ts', 'utf8');
+  const page = readFileSync('src/pages/index.astro', 'utf8');
+  const styles = readFileSync('src/styles/global.css', 'utf8');
+  assert.match(page, /id="floating-panel-layer" class="floating-panel-layer"/);
+  assert.match(client, /floatingPanelLayer\.append\(\s*diceToolsPanel,\s*diceHistoryPanel,\s*initiativePanel,\s*drawingPanel,\s*sheetPanel,\s*sheetRollPanel,\s*\)/);
+  assert.match(styles, /\.floating-panel-layer \{ position: fixed; inset: 0; z-index: 4; pointer-events: none; \}/);
+  assert.match(styles, /\.floating-panel-layer > \.floating-dice-panel,[\s\S]*?pointer-events: auto/);
+  assert.ok(client.includes('if (panel === sheetPanel && sheetPanelCompact) raiseVisibleDicePanels();'));
+  assert.match(client, /function raiseSheetRollPanel\(\): void \{\s*if \(sheetRollPanel\.hidden\) return;[\s\S]*?if \(sheetPanelCompact && !sheetPanel\.hidden\) \{\s*raiseFloatingPanel\(sheetPanel\);\s*\}[\s\S]*?if \(!sheetPanel\.hidden && !sheetPanelCompact\) sheetPanel\.style\.zIndex/);
+});
+
+test('system catalog entry in More is available to GMs for supported system modules', () => {
+  const client = readFileSync('src/client/app.ts', 'utf8');
+  const page = readFileSync('src/pages/index.astro', 'utf8');
+  assert.match(page, /id="system-catalog-open" class="menu-item gm-only"/);
+  assert.match(client, /const hasSystemCatalog = roomState\?\.system\.fixed === true[\s\S]*?roomState\.system\.id === 'nechronica' \|\| roomState\.system\.id === 'bleach-wtm'[\s\S]*?Boolean\(systemHost\.instance\?\.openCatalog\)/);
+  assert.match(client, /systemCatalogOpen\.addEventListener\('click',[\s\S]*?systemHost\.openCatalog\(\);\s*closeMenus\(\);/);
+});
+
+test('token status glyphs are centered and laid out in non-overlapping rows', () => {
+  const client = readFileSync('src/client/app.ts', 'utf8');
+  assert.match(client, /const badgeColumns = Math\.max\(1, Math\.floor\(\(token\.width \+ badgeGap\) \/ \(badgeSize \+ badgeGap\)\)\)/);
+  assert.match(client, /const badgeY = -\(row \+ 1\) \* \(badgeSize \+ badgeGap\)/);
+  assert.match(client, /y: 0,\s*width: badgeSize,\s*height: badgeSize,\s*text: visual\.symbol,[\s\S]*?verticalAlign: 'middle'/);
+  assert.match(client, /stunned: \{ symbol: '✦', fill: '#C69A2D', title: 'Ошеломлён', text: '#1A1712' \}/);
+});
+
+test('native select controls keep arrow space and theme-specific disabled text readable', () => {
+  const styles = readFileSync('src/styles/global.css', 'utf8');
+  assert.match(styles, /:root select \{ padding-right: max\(22px, 1\.8em\); \}/);
+  assert.match(styles, /--disabled-text: #5a7082/);
+  assert.match(styles, /--disabled-text: #929ca6/);
+  assert.match(styles, /--disabled-text: #756A70/);
+  assert.match(styles, /--disabled-text: #92868D/);
+  assert.doesNotMatch(styles, /select\s*\{[^}]*appearance:\s*none/);
+});
+
 test('Bleach ability folders are compact, responsive sections with edit-only controls', () => {
   const client = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
   const styles = readFileSync('src/styles/global.css', 'utf8');

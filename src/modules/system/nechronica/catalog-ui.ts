@@ -30,6 +30,12 @@ import {
 const ZONES: readonly NechronicaCatalogZone[] = ['head', 'arms', 'torso', 'legs'];
 const TIERS: readonly NechronicaCatalogTier[] = [1, 2, 3];
 
+function abilityCountLabel(count: number): string {
+  const category = new Intl.PluralRules('ru').select(count);
+  const noun = category === 'one' ? 'способность' : category === 'few' ? 'способности' : 'способностей';
+  return `${count} ${noun}`;
+}
+
 type CatalogTab = 'position' | 'class' | 'armaments' | 'mutations' | 'enhancements' | 'basic';
 type AbilityTab = 'position' | 'class';
 
@@ -813,7 +819,7 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
         render();
       });
       const count = data.abilities.filter((ability) => ability.groupId === group.id).length;
-      const meta = el('span', 'nechronica-catalog-group-meta', `${count} способностей`);
+      const meta = el('span', 'nechronica-catalog-group-meta', abilityCountLabel(count));
       card.append(open, meta);
       if (pendingDelete?.kind === 'group' && pendingDelete.id === group.id) {
         card.append(renderDeleteConfirm());

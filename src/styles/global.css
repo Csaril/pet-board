@@ -55,7 +55,7 @@
   --hover: #eef6fd;
   --hover-bg: #f6fafd;
   --disabled: #eef3f8;
-  --disabled-text: #8a9bae;
+  --disabled-text: #5a7082;
   --input-background: #ffffff;
   --input-border: #cfdeeb;
   --danger: #b0443a;
@@ -125,7 +125,7 @@
   --hover: #242a30;
   --hover-bg: #1b1f23;
   --disabled: #1c2024;
-  --disabled-text: #7c858f;
+  --disabled-text: #929ca6;
   --input-background: #111416;
   --input-border: #30363c;
   --danger: #e27c6c;
@@ -196,6 +196,10 @@ footer { position: fixed; bottom: 20px; color: var(--text-tertiary); font-size: 
 
 body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; background: var(--workspace-background); }
 .workspace { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--workspace-background); }
+.floating-panel-layer { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
+.floating-panel-layer > .floating-dice-panel,
+.floating-panel-layer > .floating-sheet-panel,
+.floating-panel-layer > .sheet-roll-panel { pointer-events: auto; }
 .topbar { z-index: 3; height: 64px; flex: 0 0 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 12px; min-width: 0; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .topbar-brand { justify-self: start; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .topbar-brand-copy { min-width: 0; max-width: 240px; }
@@ -1174,7 +1178,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --border-strong: #C9BEC3;
   --text-primary: #191619;
   --text-secondary: #6B6268;
-  --text-tertiary: #8A7F85;
+  --text-tertiary: #756A70;
   --text-body: #3B3438;
   --text-label: #6B6268;
   --accent: #762D46;
@@ -1186,7 +1190,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --hover: #F0ECEE;
   --hover-bg: #F7F5F6;
   --disabled: #F0ECEE;
-  --disabled-text: #A0959B;
+  --disabled-text: #756A70;
   --input-background: #FFFFFF;
   --input-border: #DDD5D9;
   --danger: #9E3A46;
@@ -1241,7 +1245,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --hover: #2B2429;
   --hover-bg: #251F23;
   --disabled: #241E22;
-  --disabled-text: #7E7278;
+  --disabled-text: #92868D;
   --input-background: #1B171A;
   --input-border: #493D44;
   --danger: #D87383;
@@ -1309,7 +1313,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --hover: #EEF6FD;
   --hover-bg: #F6FAFD;
   --disabled: #EEF3F8;
-  --disabled-text: #8195A7;
+  --disabled-text: #5A7082;
   --input-background: #FFFFFF;
   --input-border: #CFDEEB;
   --danger: #B0443A;
@@ -1380,7 +1384,7 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   --hover: #242A30;
   --hover-bg: #1B1F23;
   --disabled: #1C2024;
-  --disabled-text: #79838D;
+  --disabled-text: #929CA6;
   --input-background: #111416;
   --input-border: #30373E;
   --danger: #E2806F;
@@ -2656,7 +2660,7 @@ button.bleach-reaction-form-submit {
 }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-top { gap: 4px; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-label,
-.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-label { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-stat-label { font-size: 10px; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-ratio { font-size: 14px; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-tracker-restore {
   width: 19px;
@@ -2678,7 +2682,7 @@ button.bleach-reaction-form-submit {
   font-size: 12px;
 }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-row { gap: 3px; }
-.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-caption { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-caption { font-size: 10px; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-step-preset {
   height: 18px;
   padding: 0 5px;
@@ -2728,14 +2732,14 @@ button.bleach-reaction-form-submit {
   flex: 0 0 auto;
   gap: 5px;
 }
-.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-title { font-size: 9px; }
-.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-bar:has(.bleach-wtm-effects-empty) .bleach-wtm-effects-title { font-size: 9px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-title { font-size: 10px; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-bar:has(.bleach-wtm-effects-empty) .bleach-wtm-effects-title { font-size: 10px; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-add {
   height: 19px;
   padding: 0 6px;
   font-size: 9px;
 }
-.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-empty { margin: 0; font-size: 9px; line-height: 1.2; }
+.floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-empty { margin: 0; font-size: 10px; line-height: 1.25; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-effects-list { gap: 3px; }
 .floating-sheet-panel.is-compact-sheet.bleach-theme .bleach-wtm-revancha-effect {
   gap: 2px 5px;
@@ -4710,3 +4714,6 @@ button.secondary.bleach-wtm-effects-add:hover {
   .bleach-wtm-folder-actions button:last-child { width: 24px; min-width: 24px; }
   .bleach-wtm-folder-body { padding: 7px 7px 8px 9px; }
 }
+
+/* Keep native select arrows clear of labels across themes and compact panels. */
+:root select { padding-right: max(22px, 1.8em); }

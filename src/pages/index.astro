@@ -109,7 +109,7 @@ import '../styles/global.css';
             <div id="topbar-more-static" class="topbar-more-static" role="none">
               <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
               <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
-              <button id="bleach-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈</span> Каталог</button>
+              <button id="system-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈</span> Каталог системы</button>
               <button id="drawing-toggle" class="menu-item gm-only" data-manual-visibility="true" type="button" role="menuitem" aria-controls="drawing-panel" aria-expanded="false" hidden><span aria-hidden="true">✎</span> Рисование на доске</button>
             </div>
           </div>
@@ -253,6 +253,8 @@ import '../styles/global.css';
           <button id="layers-expand" class="layers-expand" type="button" aria-label="Развернуть панель слоёв" title="Развернуть слои" hidden>▤</button>
         </div>
       </div>
+
+      <div id="floating-panel-layer" class="floating-panel-layer" aria-label="Плавающие панели"></div>
 
       <aside id="library-panel" class="library-panel" hidden>
         <div class="panel-heading"><div><p class="eyebrow">Изображения</p><h2>Библиотека ресурсов</h2></div><button id="library-close" class="icon-button" type="button" aria-label="Закрыть библиотеку">×</button></div>
