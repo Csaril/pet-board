@@ -997,6 +997,16 @@ test('54. systemData assets are protected and the 1.1.0 client exposes five tabs
     assert.match(appSource, /renderSheetReferenceEntry/);
   }));
 
+test('compact Nechronica character mini-sheet tabs stay centered across rerenders', () => {
+  const css = readFileSync('src/styles/global.css', 'utf8');
+
+  assert.match(css, /\.floating-sheet-panel\.is-compact-sheet \.nechronica-tabs \{[^}]*justify-content: flex-start/);
+  assert.match(css, /\.floating-sheet-panel\.nechronica-theme\.is-compact-sheet:not\(\.is-token-sheet\) \.nechronica-tabs \{\s*justify-content: center;\s*gap: 4px;\s*padding-inline: 4px;/);
+  assert.match(css, /\.floating-sheet-panel\.is-compact-sheet\.is-token-sheet \.nechronica-tabs \{ justify-content: center; \}/);
+  assert.match(css, /\.nechronica-tabs \{ display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; width: 100%;/);
+  assert.match(css, /\.nechronica-tab\.active \{[^}]*border-color:[^}]*background:[^}]*color:/);
+});
+
 test('55. the 1.3.0 sheet and history expose the reviewed layout and roll UI', () => {
   const client = readFileSync('src/modules/system/nechronica/client-1.3.0.ts', 'utf8');
   const css = readFileSync('src/styles/global.css', 'utf8');

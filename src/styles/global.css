@@ -716,7 +716,12 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .floating-sheet-panel.is-compact-sheet .nechronica-stat-label { font-size: 9px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-stat-value { font-size: 15px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-tabs { justify-content: flex-start; gap: 4px; padding: 7px 0; }
-/* Compact NPC token sheets center their tabs; player sheets keep the left alignment. */
+/* Keep token/NPC minis unchanged; center the tab row in compact character minis. */
+.floating-sheet-panel.nechronica-theme.is-compact-sheet:not(.is-token-sheet) .nechronica-tabs {
+  justify-content: center;
+  gap: 4px;
+  padding-inline: 4px;
+}
 .floating-sheet-panel.is-compact-sheet.is-token-sheet .nechronica-tabs { justify-content: center; }
 .floating-sheet-panel.is-compact-sheet .nechronica-tab { flex: 0 1 auto; height: 27px; padding: 0 8px; font-size: 10px; }
 .floating-sheet-panel.is-compact-sheet .nechronica-toolbar { gap: 5px; margin-bottom: 6px; }
