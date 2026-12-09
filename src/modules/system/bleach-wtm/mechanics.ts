@@ -1,4 +1,10 @@
-import type { BleachCatalogEntry, BleachCatalogScope, BleachCatalogSectionId, BleachCatalogTier } from '../../../shared/bleach-catalog.js';
+import {
+  BLEACH_ABILITY_QUINCY_TECHNIQUE_TAG,
+  type BleachCatalogEntry,
+  type BleachCatalogScope,
+  type BleachCatalogSectionId,
+  type BleachCatalogTier,
+} from '../../../shared/bleach-catalog.js';
 import { BLEACH_WTM_LIMITS } from './schema-1.2.0.js';
 
 /**
@@ -20,6 +26,10 @@ export const BLEACH_WTM_MECHANIC_IDS = {
   inoueSecondTransformation: 'inoue_second_transformation',
   ishidaHeiligBogen: 'ishida_heilig_bogen',
   ishidaGinto: 'ishida_ginto',
+  ishidaQuincyCombatStyle: 'ishida_quincy_combat_style',
+  ishidaAimShot: 'ishida_aim_shot',
+  ishidaDurchschlag: 'ishida_durchschlag',
+  ishidaLongShot: 'ishida_long_shot',
   hollowHierro: 'hollow_hierro',
 } as const;
 
@@ -33,6 +43,12 @@ export interface BleachWtmMechanicDefinition {
   section: BleachCatalogSectionId;
   tier: BleachCatalogTier | null;
   orderIndex: number;
+  /**
+   * False for mechanics whose visible catalog row is an existing seed entry.
+   * Such rows are bound to the mechanic through the stored `mechanic_id`
+   * column instead of generating a second virtual catalog entry.
+   */
+  createCatalogEntry?: boolean;
 }
 
 export const BLEACH_WTM_MECHANIC_CATALOG_ENTRY_PREFIX = 'bleach-mechanic:';
@@ -145,6 +161,46 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     section: 'personal_ishida',
     tier: 0,
     orderIndex: 110,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaQuincyCombatStyle,
+    name: 'Стиль боя Квинси',
+    description: 'Квинси во многом полагаются на тщательно выверенные атаки и модификацию собственных стрел. При атаке через характеристику открывает выбор приёмов Квинси.',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 0,
+    orderIndex: 111,
+    createCatalogEntry: false,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaAimShot,
+    name: 'Прицельный выстрел',
+    description: 'Исида прицеливается, чтобы совершить более точный выстрел. Бонусным действием он получает бонус +2 на следующую атаку; бонус не складывается сам с собой.',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 1,
+    orderIndex: 112,
+    createCatalogEntry: false,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag,
+    name: 'Durchschlag',
+    description: 'Исида создаёт стрелу с тонким острым наконечником, делая её блокирование практически невозможным. Следующая атака не может быть заблокирована.',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 1,
+    orderIndex: 113,
+    createCatalogEntry: false,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaLongShot,
+    name: 'Дальний выстрел',
+    description: 'Влив больше Реяцу в священный лук, Исида увеличивает его в размерах, позволяя стрелам лететь ещё дальше. Дальность следующего выстрела увеличивается на 1.',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 1,
+    orderIndex: 114,
+    createCatalogEntry: false,
   },
 ] as const;
 
@@ -286,9 +342,14 @@ export function bleachWtmMechanicIdFromCatalogEntryId(value: string): BleachWtmM
   return isBleachWtmMechanicId(id) ? id : null;
 }
 
-/** Catalog rows for registered mechanics; these are never stored as presets. */
+/**
+ * Catalog rows for registered mechanics; these are never stored as presets.
+ * Mechanics backed by an existing seed row are skipped to avoid duplicates.
+ */
 export function bleachWtmMechanicCatalogEntries(): BleachCatalogEntry[] {
-  return BLEACH_WTM_MECHANIC_DEFINITIONS.map((definition) => ({
+  return BLEACH_WTM_MECHANIC_DEFINITIONS
+    .filter((definition) => definition.createCatalogEntry !== false)
+    .map((definition) => ({
     id: bleachWtmMechanicCatalogEntryId(definition.id),
     scope: definition.scope,
     tab: definition.scope === 'player' ? 'personal' : 'races',
@@ -381,4 +442,98 @@ export function bleachWtmBlockDamageAbsorbed(
 /** onEncounterStart: a new encounter always starts with zero Revancha. */
 export function bleachWtmOnEncounterStart(carriers: readonly MechanicCarrier[]): number {
   return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.chadRevancha) ? 0 : 0;
+}
+
+/* ---------- Quincy technique selection ---------- */
+
+/**
+ * Structural shape shared by sheet abilities and catalog entries that can be
+ * discovered as Quincy techniques. Discovery uses the first-class type and the
+ * canonical tag only; no technique names are hard-coded.
+ */
+export interface BleachWtmAbilityMetaCarrier extends MechanicCarrier {
+  id: string;
+  name: string;
+  tags?: string[];
+}
+
+export const BLEACH_WTM_QUINCY_TECHNIQUE_LIMIT = 10;
+
+function isQuincyTechniqueCarrier(carrier: BleachWtmAbilityMetaCarrier): boolean {
+  return isBleachWtmMechanicId(carrier.mechanicId)
+    && (carrier.tags ?? []).includes(BLEACH_ABILITY_QUINCY_TECHNIQUE_TAG)
+    && carrier.mechanicId !== BLEACH_WTM_MECHANIC_IDS.ishidaQuincyCombatStyle;
+}
+
+/** The style itself is the unlock condition and is never offered as a technique. */
+export function bleachWtmHasQuincyCombatStyle(carriers: readonly MechanicCarrier[]): boolean {
+  return bleachWtmHasMechanic(carriers, BLEACH_WTM_MECHANIC_IDS.ishidaQuincyCombatStyle);
+}
+
+/** Techniques must be code-registered and carry the canonical user-facing tag. */
+export function bleachWtmQuincyTechniques(
+  carriers: readonly BleachWtmAbilityMetaCarrier[],
+): BleachWtmAbilityMetaCarrier[] {
+  return carriers.filter(isQuincyTechniqueCarrier);
+}
+
+export interface BleachWtmQuincyEffectSummary {
+  /** Additive dice bonus; never stacks above +2 for the same technique. */
+  diceBonus: number;
+  /** The attack cannot be blocked. */
+  unblockable: boolean;
+  /** Display-only range bonus for this attack. */
+  rangeBonus: number;
+  /** Techniques whose registered effect was applied exactly once. */
+  appliedTechniqueIds: string[];
+}
+
+/** Short effect label shown in the roll menu and preset editor. */
+export function bleachWtmQuincyEffectLabel(mechanicId: string | null | undefined): string {
+  switch (mechanicId) {
+    case BLEACH_WTM_MECHANIC_IDS.ishidaAimShot: return '+2 кубика';
+    case BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag: return 'Блок невозможен';
+    case BLEACH_WTM_MECHANIC_IDS.ishidaLongShot: return 'Дальность +1';
+    default: return '';
+  }
+}
+
+/**
+ * Applies the registered effect of every selected compatible technique. The
+ * caller is expected to validate availability with `bleachWtmQuincyTechniques`
+ * first; this function also deduplicates by ability id so a technique can never
+ * be applied twice to one roll.
+ */
+export function bleachWtmResolveQuincyEffects(
+  carriers: readonly BleachWtmAbilityMetaCarrier[],
+  selectedIds: readonly string[],
+): BleachWtmQuincyEffectSummary {
+  const selected = new Set(selectedIds);
+  const summary: BleachWtmQuincyEffectSummary = {
+    diceBonus: 0,
+    unblockable: false,
+    rangeBonus: 0,
+    appliedTechniqueIds: [],
+  };
+  const applied = new Set<string>();
+  for (const technique of bleachWtmQuincyTechniques(carriers)) {
+    if (!selected.has(technique.id) || applied.has(technique.id)) continue;
+    switch (technique.mechanicId) {
+      case BLEACH_WTM_MECHANIC_IDS.ishidaAimShot:
+        // The bonus never stacks with itself.
+        summary.diceBonus = Math.max(summary.diceBonus, 2);
+        break;
+      case BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag:
+        summary.unblockable = true;
+        break;
+      case BLEACH_WTM_MECHANIC_IDS.ishidaLongShot:
+        summary.rangeBonus = Math.max(summary.rangeBonus, 1);
+        break;
+      default:
+        continue;
+    }
+    applied.add(technique.id);
+    summary.appliedTechniqueIds.push(technique.id);
+  }
+  return summary;
 }

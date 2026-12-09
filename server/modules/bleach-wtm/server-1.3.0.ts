@@ -65,11 +65,20 @@ import {
   bleachWtmBlockDamageAbsorbed,
   bleachWtmFinalizeIncomingDamage,
   bleachWtmHasMechanic,
+  bleachWtmHasQuincyCombatStyle,
   bleachWtmOnEncounterStart,
+  bleachWtmQuincyTechniques,
+  bleachWtmResolveQuincyEffects,
   bleachWtmRollOptions,
   BLEACH_WTM_MECHANIC_IDS,
+  BLEACH_WTM_QUINCY_TECHNIQUE_LIMIT,
   BLEACH_WTM_ROLL_OPTION_DEFINITIONS,
 } from '../../../src/modules/system/bleach-wtm/mechanics.js';
+import {
+  BLEACH_ABILITY_REIATSU_NOTE_LENGTH,
+  BLEACH_ABILITY_TAGS_MAX,
+  BLEACH_ABILITY_TAG_LENGTH,
+} from '../../../src/shared/bleach-catalog.js';
 import { resolveBleachCatalogAdditions } from '../../bleach-catalog.js';
 import {
   BLEACH_DICE_MODIFIER_LIMIT,
@@ -221,6 +230,76 @@ function findAbilityFolder(data: BleachWtmV4SheetData, idValue: unknown): Bleach
   const folder = (data.abilityFolders ?? []).find((entry) => entry.id === id);
   if (!folder) throw new BoardCommandError('Папка не найдена.');
   return folder;
+}
+
+function readAbilityTags(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > BLEACH_ABILITY_TAGS_MAX) {
+    throw new BoardCommandError(`Теги способности: допустимо не более ${BLEACH_ABILITY_TAGS_MAX} значений.`);
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of value) {
+    if (typeof raw !== 'string') throw new BoardCommandError('Тег способности должен быть текстом.');
+    const tag = raw.trim();
+    if (!tag || tag.length > BLEACH_ABILITY_TAG_LENGTH) {
+      throw new BoardCommandError(`Тег способности: допустимо от 1 до ${BLEACH_ABILITY_TAG_LENGTH} символов.`);
+    }
+    if (tag.toLocaleLowerCase() === 'игромехан') continue;
+    const unique = tag.toLowerCase();
+    if (seen.has(unique)) continue;
+    seen.add(unique);
+    result.push(tag);
+  }
+  return result;
+}
+
+function readReiatsuCostNote(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new BoardCommandError('Стоимость Реяцу должна быть текстом.');
+  const note = value.trim();
+  if (!note) return null;
+  if (note.length > BLEACH_ABILITY_REIATSU_NOTE_LENGTH) {
+    throw new BoardCommandError(`Стоимость Реяцу: допустимо до ${BLEACH_ABILITY_REIATSU_NOTE_LENGTH} символов.`);
+  }
+  return note;
+}
+
+/**
+ * Validates an explicit Quincy technique selection. Only abilities that are
+ * currently eligible (type «Игромехан» + tag «Прием Квинси») are accepted, and
+ * the style ability itself is never a technique.
+ */
+function readQuincyTechniqueSelection(
+  data: BleachWtmV4SheetData,
+  value: unknown,
+  rollType: 'check' | 'attack',
+): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new BoardCommandError('Приёмы Квинси должны быть списком.');
+  if (!value.length) return [];
+  if (rollType !== 'attack') {
+    throw new BoardCommandError('Приёмы Квинси доступны только для атаки.');
+  }
+  if (!bleachWtmHasQuincyCombatStyle(data.abilities)) {
+    throw new BoardCommandError('Способность «Стиль боя Квинси» отсутствует на листе.');
+  }
+  const available = new Map(
+    bleachWtmQuincyTechniques(data.abilities).map((technique) => [technique.id, technique]),
+  );
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of value) {
+    const id = text(raw, 'ID приёма Квинси', 64, false);
+    if (seen.has(id)) continue;
+    if (!available.has(id)) throw new BoardCommandError('Приём Квинси недоступен на листе.');
+    if (result.length >= BLEACH_WTM_QUINCY_TECHNIQUE_LIMIT) {
+      throw new BoardCommandError('Выбрано слишком много приёмов Квинси.');
+    }
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
 }
 
 function bleachAbilityReference(sheet: CharacterSheet, ability: BleachWtmAbility): SheetReferenceSnapshot {
@@ -863,7 +942,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:preset:create': {
-      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts'], 'Команда создания пресета');
+      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts', 'quincyTechniqueIds'], 'Команда создания пресета');
       const data = readSheetData(sheet);
       const presets = data.presets ?? [];
       if (presets.length >= BLEACH_WTM_LIMITS.maxPresets) {
@@ -872,6 +951,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const rollType = readPresetRollType(command.rollType);
       const abilityIds = readPresetChatAbilityIds(data, command);
       const effectCosts = readPresetEffectCosts(data, command.effectCosts);
+      const quincyTechniqueIds = readQuincyTechniqueSelection(data, command.quincyTechniqueIds, rollType);
       const preset: BleachWtmRollPreset = {
         id: randomUUID(),
         name: text(command.name, 'Название пресета', BLEACH_WTM_LIMITS.presetName, false),
@@ -883,6 +963,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         options: readPresetOptions(data, rollType, command.options),
         reiatsuCost: readPresetReiatsuCost(command.reiatsuCost),
         ...(effectCosts.length ? { effectCosts } : {}),
+        ...(quincyTechniqueIds.length ? { quincyTechniqueIds } : {}),
         orderIndex: presets.reduce((max, entry) => Math.max(max, entry.orderIndex), -1) + 1,
       };
       data.presets = [...presets, preset];
@@ -896,7 +977,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const data = readSheetData(sheet);
       const preset = findPreset(data, command.id);
       const changes = objectValue(command.changes, 'Изменения пресета');
-      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts']);
+      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts', 'quincyTechniqueIds']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения пресета содержат недопустимые поля.');
       }
@@ -922,6 +1003,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
             hadoDamage: 0,
             heiligPfeil: 0,
           };
+          delete preset.quincyTechniqueIds;
         }
       }
       if (owns(changes, 'selection')) {
@@ -938,6 +1020,11 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         if (effectCosts.length) preset.effectCosts = effectCosts;
         else delete preset.effectCosts;
       }
+      if (owns(changes, 'quincyTechniqueIds')) {
+        const ids = readQuincyTechniqueSelection(data, changes.quincyTechniqueIds, preset.rollType);
+        if (ids.length) preset.quincyTechniqueIds = ids;
+        else delete preset.quincyTechniqueIds;
+      }
       saveData(store, sheet.id, data);
       return true;
     }
@@ -952,11 +1039,14 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:ability:create': {
-      assertKeys(command, ['name', 'description', 'imageAssetId', 'linkedAbilityIds'], 'Команда создания способности');
+      assertKeys(command, ['name', 'description', 'imageAssetId', 'linkedAbilityIds', 'folderId', 'tags', 'reiatsuCostNote'], 'Команда создания способности');
       const data = readSheetData(sheet);
       if (data.abilities.length >= BLEACH_WTM_LIMITS.maxAbilities) {
         throw new BoardCommandError(`Достигнут лимит способностей (${BLEACH_WTM_LIMITS.maxAbilities}).`);
       }
+      const reiatsuCostNote = command.reiatsuCostNote === undefined
+        ? null
+        : readReiatsuCostNote(command.reiatsuCostNote);
       const ability: BleachWtmAbility = {
         id: randomUUID(),
         name: command.name === undefined ? 'Новая способность' : text(command.name, 'Название способности', BLEACH_WTM_LIMITS.abilityName, false),
@@ -967,7 +1057,12 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         tier: null,
         orderIndex: data.abilities.length,
         mechanicId: null,
+        tags: readAbilityTags(command.tags),
+        ...(reiatsuCostNote ? { reiatsuCostNote } : {}),
       };
+      if (command.folderId !== undefined && command.folderId !== null && command.folderId !== '') {
+        ability.folderId = findAbilityFolder(data, command.folderId).id;
+      }
       if (command.linkedAbilityIds !== undefined) {
         ability.linkedAbilityIds = readLinkedAbilityIds(data, ability.id, command.linkedAbilityIds);
       }
@@ -982,13 +1077,23 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const data = readSheetData(sheet);
       const ability = findAbility(data, command.id);
       const changes = objectValue(command.changes, 'Изменения способности');
-      const allowed = new Set(['name', 'description', 'imageAssetId', 'linkedAbilityIds']);
+      const allowed = new Set(['name', 'description', 'imageAssetId', 'linkedAbilityIds', 'folderId', 'tags', 'reiatsuCostNote']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения способности содержат недопустимые поля.');
       }
       if (owns(changes, 'name')) ability.name = text(changes.name, 'Название способности', BLEACH_WTM_LIMITS.abilityName, false);
       if (owns(changes, 'description')) ability.description = text(changes.description, 'Описание способности', BLEACH_WTM_LIMITS.abilityDescription, true);
       if (owns(changes, 'imageAssetId')) ability.imageAssetId = accessibleAssetId(changes.imageAssetId, store, identity, 'Изображение способности');
+      if (owns(changes, 'tags')) ability.tags = readAbilityTags(changes.tags);
+      if (owns(changes, 'folderId')) {
+        if (changes.folderId === null || changes.folderId === '') delete ability.folderId;
+        else ability.folderId = findAbilityFolder(data, changes.folderId).id;
+      }
+      if (owns(changes, 'reiatsuCostNote')) {
+        const note = readReiatsuCostNote(changes.reiatsuCostNote);
+        if (note) ability.reiatsuCostNote = note;
+        else delete ability.reiatsuCostNote;
+      }
       if (owns(changes, 'linkedAbilityIds')) {
         ability.linkedAbilityIds = readLinkedAbilityIds(data, ability.id, changes.linkedAbilityIds);
       }
@@ -1226,6 +1331,8 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
           tier: entry.tier,
           orderIndex: entry.orderIndex,
           mechanicId: entry.mechanicId as BleachWtmAbility['mechanicId'],
+          tags: [...(entry.tags ?? [])],
+          ...(entry.reiatsuCostNote ? { reiatsuCostNote: entry.reiatsuCostNote } : {}),
         });
       }
       clampBleachWtmResources(data);
@@ -1277,6 +1384,11 @@ function createReaction(context: SystemSheetCommandContext): void {
   const kind: BleachReactionKind = command.kind === 'block' || command.kind === 'dodge' || command.kind === 'accept'
     ? command.kind
     : (() => { throw new BoardCommandError('Укажите защитную реакцию: Блок, Уклонение или Принять.'); })();
+  // Durchschlag is stored on the attack snapshot, so the lock is scoped to that
+  // exact attack and disappears with it. Other reactions stay available.
+  if (kind === 'block' && attack.bleachAttack.unblockable === true) {
+    throw new BoardCommandError('Эту атаку нельзя заблокировать: применён Durchschlag.');
+  }
   const diceModifier = command.diceModifier === undefined
     ? 0
     : integer(command.diceModifier, 'модификатор количества кубиков', -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT);
@@ -1468,7 +1580,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (command.type !== 'dice:bleach') {
     throw new BoardCommandError('Неизвестная команда броска Bleach-WTM.');
   }
-  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil', 'presetId']);
+  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil', 'quincyTechniqueIds', 'presetId']);
   if (Object.keys(command).some((key) => !allowedKeys.has(key))) {
     throw new BoardCommandError('Некорректная команда броска Bleach-WTM.');
   }
@@ -1625,6 +1737,41 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     }
   }
 
+  // Quincy techniques share one resolver for normal and preset attacks. The
+  // preset-linked abilities are included as well, so a technique can never be
+  // applied twice when it is both linked and explicitly selected.
+  let quincyEffect: ReturnType<typeof bleachWtmResolveQuincyEffects> = {
+    diceBonus: 0,
+    unblockable: false,
+    rangeBonus: 0,
+    appliedTechniqueIds: [],
+  };
+  if (rollType === 'attack' && data) {
+    if (preset) {
+      if (bleachWtmHasQuincyCombatStyle(data.abilities)) {
+        const availableIds = new Set(bleachWtmQuincyTechniques(data.abilities).map((entry) => entry.id));
+        const linkedIds = presetAbilityIds(preset).filter((id) => availableIds.has(id));
+        const requestedIds = command.quincyTechniqueIds === undefined
+          ? []
+          : readQuincyTechniqueSelection(data, command.quincyTechniqueIds, rollType);
+        const ids = readQuincyTechniqueSelection(
+          data,
+          [...(preset.quincyTechniqueIds ?? []), ...linkedIds, ...requestedIds],
+          rollType,
+        );
+        quincyEffect = bleachWtmResolveQuincyEffects(data.abilities, ids);
+      }
+    } else {
+      const ids = readQuincyTechniqueSelection(data, command.quincyTechniqueIds, rollType);
+      quincyEffect = bleachWtmResolveQuincyEffects(data.abilities, ids);
+    }
+  } else if (!preset && command.quincyTechniqueIds !== undefined) {
+    const raw = command.quincyTechniqueIds;
+    if (!Array.isArray(raw) || raw.length > 0) {
+      throw new BoardCommandError('Приёмы Квинси доступны только для атаки.');
+    }
+  }
+
   let baseDiceCount: number;
   let label: string;
   let components: ReturnType<typeof validateBleachRollSelection>['components'] = [];
@@ -1655,7 +1802,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       isNpc: manualFreeRoll ? false : sheet!.kind === 'token',
       components,
       baseDiceCount,
-      diceModifier,
+      diceModifier: diceModifier + quincyEffect.diceBonus,
       reiryokuLevel: manualReiryoku ?? data!.reiryokuLevel,
     }, randomInt);
   } catch (error) {
@@ -1702,6 +1849,14 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       hadoEnabled,
       hadoDamage,
       heiligPfeil,
+      ...(quincyEffect.appliedTechniqueIds.length
+        ? {
+          quincyTechniqueIds: [...quincyEffect.appliedTechniqueIds],
+          quincyDiceBonus: quincyEffect.diceBonus,
+          unblockable: quincyEffect.unblockable,
+          rangeBonus: quincyEffect.rangeBonus,
+        }
+        : {}),
       weaponDamage: bleachWtmHasMechanic(data!.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaHeiligBogen)
         ? (hadoEnabled ? hadoDamage : 0) + heiligPfeil + data!.weaponDamageModifier + attackDamageModifier
         : hadoEnabled ? hadoDamage : derived.weaponDamage + attackDamageModifier,

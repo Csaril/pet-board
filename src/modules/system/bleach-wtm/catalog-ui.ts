@@ -2,6 +2,8 @@ import type { CharacterSheet } from '../../../shared/board.js';
 import type { SystemClientServices } from '../../client-contract.js';
 import { makeSheetPortrait } from '../../../client/sheet-dom.js';
 import {
+  BLEACH_ABILITY_REIATSU_NOTE_LENGTH,
+  BLEACH_ABILITY_TAG_LENGTH,
   BLEACH_CATALOG_SCOPE_LABELS,
   BLEACH_CATALOG_SECTION_DEFINITIONS,
   BLEACH_CATALOG_TAB_LABELS,
@@ -48,6 +50,8 @@ interface EntryForm {
   name: string;
   description: string;
   imageAssetId: string | null;
+  tags: string;
+  reiatsuCostNote: string;
 }
 
 interface PendingDelete {
@@ -361,7 +365,15 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     const titleRow = el('div', 'bleach-catalog-entry-title-row');
     titleRow.append(el('strong', 'bleach-catalog-entry-name', entry.name));
     if (entry.tier !== null) titleRow.append(el('span', 'bleach-catalog-tier', BLEACH_CATALOG_TIER_LABELS[entry.tier]));
-    if (entry.mechanicId) titleRow.append(el('span', 'bleach-catalog-mechanic-badge', 'Игромех'));
+    if (entry.mechanicId) {
+      titleRow.append(el('span', 'bleach-catalog-mechanic-badge', 'Игромех'));
+    }
+    if (entry.reiatsuCostNote) {
+      titleRow.append(el('span', 'bleach-catalog-reiatsu-note', `Реяцу: ${entry.reiatsuCostNote}`));
+    }
+    for (const tag of entry.tags ?? []) {
+      titleRow.append(el('span', 'bleach-catalog-tag', tag));
+    }
     titleBlock.append(titleRow);
     head.append(titleBlock);
 
@@ -383,6 +395,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
           name: entry.name,
           description: entry.description,
           imageAssetId: entry.imageAssetId,
+          tags: (entry.tags ?? []).join(', '),
+          reiatsuCostNote: entry.reiatsuCostNote ?? '',
         };
         pendingDelete = undefined;
         render();
@@ -462,6 +476,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       ],
       current.tier === null ? '' : String(current.tier),
     );
+    const tagsInput = textField('tags', current.tags, (BLEACH_ABILITY_TAG_LENGTH + 2) * 12);
+    const reiatsuNoteInput = textField('reiatsuCostNote', current.reiatsuCostNote, BLEACH_ABILITY_REIATSU_NOTE_LENGTH);
     const nameInput = textField('name', current.name, 120);
     const descriptionInput = areaField('description', current.description, 4000);
     const imageRow = el('div', 'bleach-catalog-image-control');
@@ -504,6 +520,14 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
         ?? bleachCatalogSectionsFor(scope, tabsForScope(scope)[0]!).find((entry) => entry.id === section);
       const rawTier = readField(box, 'tier');
       const tier = sectionDef?.personal && rawTier ? Number.parseInt(rawTier, 10) as BleachCatalogTier : null;
+      const tags = readField(box, 'tags')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+        .filter((tag) => tag.length <= BLEACH_ABILITY_TAG_LENGTH)
+        .filter((tag) => tag.toLocaleLowerCase() !== 'игромехан')
+        .filter((tag, index, list) => list.findIndex((entry) => entry.toLowerCase() === tag.toLowerCase()) === index)
+        .slice(0, 12);
       const item = {
         section,
         categoryId: current.categoryId ?? null,
@@ -511,6 +535,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
         imageAssetId: current.imageAssetId,
         name: readField(box, 'name').trim(),
         description: readField(box, 'description'),
+        tags,
+        reiatsuCostNote: readField(box, 'reiatsuCostNote').trim() || null,
       };
       if (!item.name) {
         notice = 'Введите название записи каталога.';
@@ -538,6 +564,8 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     box.append(
       field('Раздел', sectionSelect),
       field('Tier', tierSelect),
+      field('Теги (через запятую)', tagsInput),
+      field('Стоимость Реяцу', reiatsuNoteInput),
       field('Название', nameInput),
       imageRow,
       field('Описание', descriptionInput),
@@ -886,7 +914,16 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
               return;
             }
             const personal = BLEACH_CATALOG_SECTION_DEFINITIONS.find((definition) => definition.id === section)?.personal === true;
-            form = { section, categoryId: selected?.id, tier: personal ? 1 : null, name: '', description: '', imageAssetId: null };
+            form = {
+              section,
+              categoryId: selected?.id,
+              tier: personal ? 1 : null,
+              name: '',
+              description: '',
+              imageAssetId: null,
+              tags: '',
+              reiatsuCostNote: '',
+            };
             render();
           });
           view.append(add);

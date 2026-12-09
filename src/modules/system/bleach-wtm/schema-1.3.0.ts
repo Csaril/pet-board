@@ -7,6 +7,9 @@
  */
 import type { SheetCharacteristicKey } from '../../../shared/board.js';
 import {
+  BLEACH_ABILITY_REIATSU_NOTE_LENGTH,
+  BLEACH_ABILITY_TAGS_MAX,
+  BLEACH_ABILITY_TAG_LENGTH,
   isBleachCatalogTier,
   type BleachCatalogTier,
 } from '../../../shared/bleach-catalog.js';
@@ -85,6 +88,10 @@ export interface BleachWtmAbility {
   orderIndex: number;
   /** Registered mechanic binding; immutable through sheet commands. */
   mechanicId: BleachWtmMechanicId | null;
+  /** Secondary metadata tags; never a replacement for the type. */
+  tags?: string[];
+  /** Informational Reiatsu note; display-only and never spent automatically. */
+  reiatsuCostNote?: string | null;
   /** Direct links used only for chat context; never executed as separate rolls. */
   linkedAbilityIds?: string[];
   /** Personal folder on this sheet; absent/null means unsorted. */
@@ -177,6 +184,11 @@ export interface BleachWtmRollPreset {
    * legacy saves, so old presets keep working without any counter cost.
    */
   effectCosts?: BleachWtmPresetEffectCost[];
+  /**
+   * Quincy techniques selected for this preset's attack. Effects are resolved
+   * by the same code-backed mechanic registry as a normal attack roll.
+   */
+  quincyTechniqueIds?: string[];
   orderIndex: number;
 }
 
@@ -518,6 +530,19 @@ function parsePresetAbilityIds(entry: Record<string, unknown>): string[] {
   return result;
 }
 
+function parseQuincyTechniqueIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const value of raw) {
+    const id = shortId(value);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
 function parsePresetOptions(raw: unknown): BleachWtmRollPresetOptions {
   const options = isRecord(raw) ? raw : {};
   return {
@@ -566,6 +591,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
     if (!rollType) continue;
     const abilityIds = parsePresetAbilityIds(entry);
     const effectCosts = parsePresetEffectCosts(entry.effectCosts);
+    const quincyTechniqueIds = rollType === 'attack' ? parseQuincyTechniqueIds(entry.quincyTechniqueIds) : [];
     seen.add(id);
     list.push({
       id,
@@ -578,6 +604,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
       options: parsePresetOptions(entry.options),
       reiatsuCost: clampInt(entry.reiatsuCost, 0, 0, BLEACH_WTM_LIMITS.statMax),
       ...(effectCosts.length ? { effectCosts } : {}),
+      ...(quincyTechniqueIds.length ? { quincyTechniqueIds } : {}),
       orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
     });
     if (list.length >= BLEACH_WTM_LIMITS.maxPresets) break;
@@ -625,6 +652,31 @@ function parseAbilityFolders(raw: unknown): BleachWtmAbilityFolder[] {
   return list.sort((left, right) => left.orderIndex - right.orderIndex || left.id.localeCompare(right.id));
 }
 
+function parseAbilityTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const value of raw) {
+    if (typeof value !== 'string') continue;
+    const tag = value.trim();
+    if (!tag || tag.length > BLEACH_ABILITY_TAG_LENGTH) continue;
+    if (tag.toLocaleLowerCase() === 'игромехан') continue;
+    const unique = tag.toLowerCase();
+    if (seen.has(unique)) continue;
+    seen.add(unique);
+    result.push(tag);
+    if (result.length >= BLEACH_ABILITY_TAGS_MAX) break;
+  }
+  return result;
+}
+
+function parseReiatsuCostNote(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const note = raw.trim();
+  if (!note || note.length > BLEACH_ABILITY_REIATSU_NOTE_LENGTH) return null;
+  return note;
+}
+
 function parseAbilities(raw: unknown, validFolderIds?: ReadonlySet<string>): BleachWtmAbility[] {
   if (!Array.isArray(raw)) return [];
   const list: BleachWtmAbility[] = [];
@@ -638,6 +690,8 @@ function parseAbilities(raw: unknown, validFolderIds?: ReadonlySet<string>): Ble
     const linkedAbilityIds = parseLinkedIds(entry.linkedAbilityIds, id);
     const rawFolderId = shortId(entry.folderId);
     const folderId = rawFolderId && (!validFolderIds || validFolderIds.has(rawFolderId)) ? rawFolderId : null;
+    const tags = parseAbilityTags(entry.tags);
+    const reiatsuCostNote = parseReiatsuCostNote(entry.reiatsuCostNote);
     list.push({
       id,
       name: str(entry.name, BLEACH_WTM_LIMITS.abilityName),
@@ -647,6 +701,8 @@ function parseAbilities(raw: unknown, validFolderIds?: ReadonlySet<string>): Ble
       tier,
       orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
       mechanicId: isBleachWtmMechanicId(entry.mechanicId) ? entry.mechanicId : null,
+      tags,
+      ...(reiatsuCostNote ? { reiatsuCostNote } : {}),
       ...(linkedAbilityIds ? { linkedAbilityIds } : {}),
       ...(folderId ? { folderId } : {}),
     });

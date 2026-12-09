@@ -14,6 +14,12 @@ export type BleachCatalogTab = (typeof BLEACH_CATALOG_TABS)[number];
 export const BLEACH_CATALOG_TIERS = [0, 1, 2, 3, 4, 5] as const;
 export type BleachCatalogTier = (typeof BLEACH_CATALOG_TIERS)[number];
 
+/** Canonical tag used to discover Quincy techniques without name matching. */
+export const BLEACH_ABILITY_QUINCY_TECHNIQUE_TAG = 'Прием Квинси';
+export const BLEACH_ABILITY_TAGS_MAX = 12;
+export const BLEACH_ABILITY_TAG_LENGTH = 32;
+export const BLEACH_ABILITY_REIATSU_NOTE_LENGTH = 16;
+
 export type BleachCatalogSectionId =
   | 'personal_ichigo'
   | 'personal_rukia'
@@ -91,6 +97,10 @@ export interface BleachCatalogEntry {
   imageAssetId: string | null;
   /** Non-null only for a registered «Игромех» ability. */
   mechanicId: string | null;
+  /** Secondary metadata tags; never a replacement for the type. */
+  tags?: string[];
+  /** Informational Reiatsu note, e.g. "2" or "x"; never auto-spent. */
+  reiatsuCostNote?: string | null;
 }
 
 export interface BleachCatalogCategory {

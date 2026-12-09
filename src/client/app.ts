@@ -1318,18 +1318,62 @@ function drawObjects() {
         },
       });
       const asset = token.assetId ? findAsset(token.assetId) : undefined;
+      const defeated = token.statuses.includes('defeated');
       if (token.assetId) {
         const crop = tokenCoverCrop(asset, token.width, token.height);
-        circle.add(new Konva.Image({
-          image: cachedImage(token.assetId), x: 0, y: 0, width: token.width, height: token.height,
+        const bitmap = cachedImage(token.assetId);
+        const image = new Konva.Image({
+          image: bitmap, x: 0, y: 0, width: token.width, height: token.height,
           ...(crop ? { crop } : {}), listening: false,
-        }));
+        });
+        circle.add(image);
+        if (defeated) {
+          // The filter works on a cached copy, so the uploaded asset itself is
+          // never changed. While the bitmap is still loading, drawObjects()
+          // runs again on load and applies the filter to the ready image.
+          image.opacity(0.55);
+          if (bitmap.complete && bitmap.naturalWidth > 0) {
+            image.filters([Konva.Filters.Grayscale]);
+            image.cache();
+          }
+        }
       } else {
-        circle.add(new Konva.Circle({ x: token.width / 2, y: token.height / 2, radius, fill: '#d8d3c4', listening: false }));
+        circle.add(new Konva.Circle({
+          x: token.width / 2, y: token.height / 2, radius,
+          fill: defeated ? '#8f9491' : '#d8d3c4',
+          opacity: defeated ? 0.6 : 1,
+          listening: false,
+        }));
         circle.add(new Konva.Text({
           x: 0, y: token.height / 2 - 10, width: token.width, height: 20, text: (token.name || '?').slice(0, 1).toUpperCase(),
-          fontSize: Math.max(12, Math.round(radius)), align: 'center', verticalAlign: 'middle', fill: '#3c443f', listening: false,
+          fontSize: Math.max(12, Math.round(radius)), align: 'center', verticalAlign: 'middle',
+          fill: defeated ? '#5d625f' : '#3c443f', opacity: defeated ? 0.6 : 1, listening: false,
         }));
+      }
+      if (defeated) {
+        // The cross lives inside the circular clip, so it scales and moves
+        // with the token and never spills past its image. A dark underlay
+        // keeps the white cross readable on light and dark artwork alike.
+        const crossRadius = radius * 0.82;
+        const dx = crossRadius * Math.SQRT1_2;
+        const dy = crossRadius * Math.SQRT1_2;
+        const cx = token.width / 2;
+        const cy = token.height / 2;
+        const strokeWidth = Math.max(3, radius * 0.18);
+        const diagonals = [
+          [cx - dx, cy - dy, cx + dx, cy + dy],
+          [cx + dx, cy - dy, cx - dx, cy + dy],
+        ];
+        for (const points of diagonals) {
+          circle.add(new Konva.Line({
+            points, stroke: 'rgba(0, 0, 0, .72)', strokeWidth: strokeWidth + 3,
+            lineCap: 'round', listening: false,
+          }));
+          circle.add(new Konva.Line({
+            points, stroke: '#ffffff', strokeWidth,
+            lineCap: 'round', listening: false,
+          }));
+        }
       }
       group.add(circle);
       // The image and outline do not listen, so the token needs an explicit
@@ -1352,6 +1396,9 @@ function drawObjects() {
         stunned: { symbol: '✦', fill: '#C69A2D', title: 'Ошеломлён' },
         dazed: { symbol: '★', fill: '#7A63A8', title: 'Оглушён' },
         waiting: { symbol: '◆', fill: '#4E86A8', title: 'Ожидает' },
+        poisoned: { symbol: '☣', fill: '#4F8A5B', title: 'Отравлен' },
+        burning: { symbol: '✹', fill: '#C25E2E', title: 'Подожжён' },
+        defeated: { symbol: '✕', fill: '#4A4A4A', title: 'Повержен' },
       };
       token.statuses.forEach((status, index) => {
         const visual = statusVisuals[status];
@@ -2023,7 +2070,7 @@ function confirmCrop() {
   void runCommand('object:update', { id: item.id, changes: { crop: next } });
 }
 
-interface PanelPreference { version: 1; open: boolean; x: number | null; y: number | null }
+interface PanelPreference { version: 1; open: boolean; collapsed: boolean; x: number | null; y: number | null }
 
 function uiStorageKey(participantId: string, panel: 'dice-tools' | 'dice-history' | 'initiative' | 'layers' | 'theme'): string {
   return `tabletop:ui:v1:${roomStorageScope()}:${participantId}:${panel}`;
@@ -2033,9 +2080,10 @@ function readPanelPreference(participantId: string, panel: 'dice-tools' | 'dice-
   try {
     const value = JSON.parse(localStorage.getItem(uiStorageKey(participantId, panel)) || 'null') as Partial<PanelPreference> | null;
     if (!value || value.version !== 1 || typeof value.open !== 'boolean') return undefined;
+    if (value.collapsed !== undefined && typeof value.collapsed !== 'boolean') return undefined;
     if ((value.x !== null && (typeof value.x !== 'number' || !Number.isFinite(value.x))) ||
         (value.y !== null && (typeof value.y !== 'number' || !Number.isFinite(value.y)))) return undefined;
-    return { version: 1, open: value.open, x: value.x ?? null, y: value.y ?? null };
+    return { version: 1, open: value.open, collapsed: value.collapsed === true, x: value.x ?? null, y: value.y ?? null };
   } catch { return undefined; }
 }
 
@@ -2071,6 +2119,7 @@ function saveFloatingPanel(panel: HTMLElement, participantId: string, key: 'dice
   const storedY = Number.parseFloat(panel.style.top);
   const preference: PanelPreference = {
     version: 1, open: !panel.hidden,
+    collapsed: panel.classList.contains('is-collapsed'),
     x: panel.hidden && Number.isFinite(storedX) ? storedX : rect.left,
     y: panel.hidden && Number.isFinite(storedY) ? storedY : rect.top,
   };
@@ -2083,11 +2132,54 @@ function floatingPanelToggleId(key: 'dice-tools' | 'dice-history' | 'initiative'
   return '#initiative-toggle';
 }
 
+/**
+ * The single layer manager for every floating panel. Each activation gets the
+ * next value above the previous one, so the panel that was opened or focused
+ * last is always on top. No panel hard-codes a z-index of its own.
+ */
+function raiseFloatingPanel(panel: HTMLElement): void {
+  panel.style.zIndex = String(++floatingPanelZ);
+}
+
+/**
+ * The compact character sheet is a fixed sidebar that deliberately does not
+ * participate in pointer drag raising. Opening it would otherwise cover the
+ * already visible dice panels, so every visible panel gets a fresh layer right
+ * after the sheet. Regular modal dialogs live in the top layer and stay above.
+ */
+function raiseVisibleDicePanels(): void {
+  for (const panel of [diceToolsPanel, diceHistoryPanel, initiativePanel]) {
+    if (panel.hidden) continue;
+    raiseFloatingPanel(panel);
+  }
+}
+
+function setFloatingPanelCollapsed(
+  panel: HTMLElement,
+  key: 'dice-tools' | 'dice-history' | 'initiative',
+  collapsed: boolean,
+  persist = true,
+): void {
+  panel.classList.toggle('is-collapsed', collapsed);
+  // Re-expanding must come back above a compact sheet, so the panel raises
+  // itself exactly like opening it does.
+  if (!collapsed && !panel.hidden) raiseFloatingPanel(panel);
+  const button = select<HTMLButtonElement>(`#${key}-collapse`);
+  button.textContent = collapsed ? '▸' : '–';
+  button.title = collapsed ? 'Развернуть панель' : 'Свернуть панель';
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-expanded', String(!collapsed));
+  if (!persist) return;
+  // Keep the compact strip on screen; the stored left/top position is kept.
+  clampFloatingPanel(panel);
+  if (identity?.participantId) saveFloatingPanel(panel, identity.participantId, key);
+}
+
 function setFloatingPanelOpen(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative', open: boolean, persist = true): void {
   panel.hidden = !open;
   select<HTMLButtonElement>(floatingPanelToggleId(key)).setAttribute('aria-expanded', String(open));
   if (open) {
-    panel.style.zIndex = String(++floatingPanelZ);
+    raiseFloatingPanel(panel);
     clampFloatingPanel(panel);
   }
   if (persist && identity?.participantId) saveFloatingPanel(panel, identity.participantId, key);
@@ -2107,6 +2199,7 @@ function resetFloatingPanelPosition(panel: HTMLElement, key: 'dice-tools' | 'dic
 
 function restoreFloatingPanel(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative', side: 'left' | 'right', participantId: string, defaultTop?: number): void {
   const preference = readPanelPreference(participantId, key);
+  setFloatingPanelCollapsed(panel, key, preference?.collapsed ?? false, false);
   const oldVisibility = panel.style.visibility;
   panel.hidden = false;
   panel.style.visibility = 'hidden';
@@ -2122,6 +2215,7 @@ function restoreFloatingPanel(panel: HTMLElement, key: 'dice-tools' | 'dice-hist
   panel.style.visibility = oldVisibility;
   panel.hidden = !preference?.open;
   select<HTMLButtonElement>(floatingPanelToggleId(key)).setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) raiseFloatingPanel(panel);
   clampFloatingPanel(panel);
 }
 
@@ -2289,7 +2383,7 @@ function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dic
   const bringToFront = () => {
     // The compact token sheet is a fixed sidebar, not a floating window.
     if (panel.classList.contains('is-compact-sheet')) return;
-    panel.style.zIndex = String(++floatingPanelZ);
+    raiseFloatingPanel(panel);
     if (key === 'sheet' || key === 'sheet-roll') raiseSheetRollPanel();
   };
   panel.addEventListener('pointerdown', bringToFront);
@@ -3726,7 +3820,10 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   editingAbilityId = undefined;
   sheetMessage.textContent = '';
   sheetPanel.hidden = false;
-  sheetPanel.style.zIndex = String(++floatingPanelZ);
+  raiseFloatingPanel(sheetPanel);
+  // A compact sheet is a fixed sidebar that never raises itself on pointer
+  // interaction, so any already visible dice panel must be restored above it.
+  if (compact) raiseVisibleDicePanels();
   renderSheetPanel();
   // Switching tokens in the already open panel must not re-position or
   // re-measure it: only a real open/mode change touches the geometry.
@@ -4746,6 +4843,15 @@ select<HTMLButtonElement>('#dice-tools-close').addEventListener('click', () => s
 select<HTMLButtonElement>('#dice-history-close').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', false));
 select<HTMLButtonElement>('#dice-tools-reset').addEventListener('click', () => resetFloatingPanelPosition(diceToolsPanel, 'dice-tools', 'left'));
 select<HTMLButtonElement>('#dice-history-reset').addEventListener('click', () => resetFloatingPanelPosition(diceHistoryPanel, 'dice-history', 'right'));
+select<HTMLButtonElement>('#dice-tools-collapse').addEventListener('click', () => {
+  setFloatingPanelCollapsed(diceToolsPanel, 'dice-tools', !diceToolsPanel.classList.contains('is-collapsed'));
+});
+select<HTMLButtonElement>('#dice-history-collapse').addEventListener('click', () => {
+  setFloatingPanelCollapsed(diceHistoryPanel, 'dice-history', !diceHistoryPanel.classList.contains('is-collapsed'));
+});
+select<HTMLButtonElement>('#initiative-collapse').addEventListener('click', () => {
+  setFloatingPanelCollapsed(initiativePanel, 'initiative', !initiativePanel.classList.contains('is-collapsed'));
+});
 select<HTMLButtonElement>('#initiative-toggle').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', initiativePanel.hidden));
 drawingToggle.addEventListener('click', () => {
   if (!drawingAllowed()) return;
@@ -4755,7 +4861,7 @@ drawingToggle.addEventListener('click', () => {
     setDrawingTool(undefined);
     return;
   }
-  drawingPanel.style.zIndex = String(++floatingPanelZ);
+  raiseFloatingPanel(drawingPanel);
   if (!drawingPanel.style.top) {
     drawingPanel.style.left = '16px';
     drawingPanel.style.top = '76px';

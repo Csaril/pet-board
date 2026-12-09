@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { CharacterSheet } from '../src/shared/board.js';
 import {
+  BLEACH_ABILITY_REIATSU_NOTE_LENGTH,
+  BLEACH_ABILITY_TAGS_MAX,
+  BLEACH_ABILITY_TAG_LENGTH,
   BLEACH_CATALOG_SECTION_DEFINITIONS,
   bleachCatalogSection,
   bleachCatalogTierAllowed,
@@ -29,7 +32,7 @@ import type { Identity, RoomStore } from './store.js';
 const SYSTEM_ID = BLEACH_WTM_SYSTEM_ID;
 const SYSTEM_VERSION = BLEACH_WTM_LATEST_VERSION;
 const SYSTEM_MISMATCH = 'SYSTEM_MISMATCH';
-const SEED_VERSION = '2';
+const SEED_VERSION = '4';
 const MAX_CATALOG_ENTRIES = 200;
 const LEGACY_SEED_DESCRIPTION = 'Тестовая запись каталога. Не влияет на игровые правила';
 
@@ -45,6 +48,10 @@ interface EntryRow {
   description: string;
   order_index: number;
   created_at: string;
+  mechanic_id?: string | null;
+  ability_type?: string | null;
+  tags?: string | null;
+  reiatsu_cost_note?: string | null;
 }
 
 interface CategoryRow {
@@ -159,6 +166,23 @@ export function ensureBleachCatalogSchema(db: Db): void {
     db.exec('ALTER TABLE bleach_catalog_entries ADD COLUMN category_id TEXT REFERENCES bleach_catalog_categories(id) ON DELETE SET NULL');
   }
   migrateBleachCatalogTierZero(db);
+  // Ability metadata added in 1.4.0. Existing rows keep null/empty values and
+  // remain fully usable as legacy entries.
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(bleach_catalog_entries)').all() as Array<{ name: string }>).map((column) => column.name),
+  );
+  if (!columns.has('mechanic_id')) {
+    db.exec('ALTER TABLE bleach_catalog_entries ADD COLUMN mechanic_id TEXT');
+  }
+  if (!columns.has('ability_type')) {
+    db.exec('ALTER TABLE bleach_catalog_entries ADD COLUMN ability_type TEXT');
+  }
+  if (!columns.has('tags')) {
+    db.exec("ALTER TABLE bleach_catalog_entries ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!columns.has('reiatsu_cost_note')) {
+    db.exec('ALTER TABLE bleach_catalog_entries ADD COLUMN reiatsu_cost_note TEXT');
+  }
 }
 
 function migrateBleachCatalogTierZero(db: Db): void {
@@ -287,40 +311,122 @@ export function ensureBleachCatalogSeeded(db: Db): void {
     db.prepare(`DELETE FROM bleach_catalog_entries
       WHERE id LIKE 'bcat-%' OR description = ?`).run(LEGACY_SEED_DESCRIPTION);
     ensureBleachCatalogCategories(db);
-    const counts = new Map<BleachCatalogSectionId, number>();
-    for (const entry of BLEACH_WTM_CATALOG_SEED_ENTRIES) {
-      counts.set(entry.section, (counts.get(entry.section) ?? 0) + 1);
-    }
-    for (const [section, count] of counts) {
-      db.prepare(`UPDATE bleach_catalog_entries SET order_index = order_index + ?
-        WHERE section = ?`).run(count, section);
-    }
-    const insert = db.prepare(`INSERT OR IGNORE INTO bleach_catalog_entries
-      (id, section, category_id, tier, image_asset_id, name, description, order_index)
-      VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`);
+    // The old «Игромехан» ability_type was user-editable metadata. Real
+    // mechanics are bound only by registered mechanic_id values, so clear
+    // that obsolete classification from all stored catalog entries.
+    db.prepare('UPDATE bleach_catalog_entries SET ability_type = NULL WHERE ability_type IS NOT NULL').run();
+
+    // Deterministic ids keep sheet copies stable across seed upgrades. The
+    // index is per section and only grows at the end, so existing ids never
+    // shift when a new seed row is appended.
+    const seedRows: Array<{ id: string; entry: (typeof BLEACH_WTM_CATALOG_SEED_ENTRIES)[number]; order: number }> = [];
     const orders = new Map<BleachCatalogSectionId, number>();
+    for (const entry of BLEACH_WTM_CATALOG_SEED_ENTRIES) {
+      const order = orders.get(entry.section) ?? 0;
+      seedRows.push({ id: `bleach-seed-${entry.section}-${order + 1}`, entry, order });
+      orders.set(entry.section, order + 1);
+    }
+    const counts = orders;
+
     const categories = new Map(
       (db.prepare('SELECT id, section_id FROM bleach_catalog_categories WHERE section_id IS NOT NULL').all() as Array<{ id: string; section_id: string }>)
         .map((category) => [category.section_id as BleachCatalogSectionId, category.id]),
     );
-    for (const entry of BLEACH_WTM_CATALOG_SEED_ENTRIES) {
-      const order = orders.get(entry.section) ?? 0;
-      insert.run(
-        `bleach-seed-${entry.section}-${order + 1}`,
-        entry.section,
-        categories.get(entry.section) ?? null,
-        entry.tier,
-        entry.name,
-        entry.description,
-        order,
-      );
-      orders.set(entry.section, order + 1);
+    const insert = db.prepare(`INSERT OR IGNORE INTO bleach_catalog_entries
+      (id, section, category_id, tier, image_asset_id, name, description, order_index,
+       mechanic_id, ability_type, tags, reiatsu_cost_note)
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`);
+
+    const hasCurrentSeed = Boolean(db.prepare("SELECT 1 FROM bleach_catalog_entries WHERE id LIKE 'bleach-seed-%' LIMIT 1").get());
+    if (!hasCurrentSeed) {
+      // First seed or an upgrade from the legacy demo catalog: move every
+      // existing (user-authored) row below the freshly inserted seed block.
+      for (const [section, count] of counts) {
+        db.prepare(`UPDATE bleach_catalog_entries SET order_index = order_index + ?
+          WHERE section = ?`).run(count, section);
+      }
+      for (const row of seedRows) {
+        insert.run(
+          row.id,
+          row.entry.section,
+          categories.get(row.entry.section) ?? null,
+          row.entry.tier,
+          row.entry.name,
+          row.entry.description,
+          row.order,
+          row.entry.mechanicId ?? null,
+          null,
+          JSON.stringify(row.entry.tags ?? []),
+          row.entry.reiatsuCostNote ?? null,
+        );
+      }
+    } else {
+      // An already seeded room keeps its order. Append only genuinely missing
+      // seed rows (for example a newly introduced ability) and then refresh
+      // the code-backed metadata of existing seed rows.
+      for (const row of seedRows) {
+        if (db.prepare('SELECT 1 FROM bleach_catalog_entries WHERE id = ?').get(row.id)) continue;
+        insert.run(
+          row.id,
+          row.entry.section,
+          categories.get(row.entry.section) ?? null,
+          row.entry.tier,
+          row.entry.name,
+          row.entry.description,
+          nextOrder(db, row.entry.section),
+          row.entry.mechanicId ?? null,
+          null,
+          JSON.stringify(row.entry.tags ?? []),
+          row.entry.reiatsuCostNote ?? null,
+        );
+      }
+      const update = db.prepare(`UPDATE bleach_catalog_entries SET
+        name = ?, description = ?, mechanic_id = ?, ability_type = ?, tags = ?, reiatsu_cost_note = ?,
+        updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?`);
+      for (const row of seedRows) {
+        if (!row.entry.mechanicId && !row.entry.tags?.length && !row.entry.reiatsuCostNote) continue;
+        update.run(
+          row.entry.name,
+          row.entry.description,
+          row.entry.mechanicId ?? null,
+          null,
+          JSON.stringify(row.entry.tags ?? []),
+          row.entry.reiatsuCostNote ?? null,
+          row.id,
+        );
+      }
     }
     db.prepare('INSERT OR REPLACE INTO bleach_catalog_meta (key, value) VALUES (?, ?)').run('seed_version', SEED_VERSION);
   })();
 }
 
 /* ---------- Row mapping and filtering ---------- */
+
+function parseStoredTags(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const value of parsed) {
+    if (typeof value !== 'string') continue;
+    const tag = value.trim();
+    if (!tag || tag.length > BLEACH_ABILITY_TAG_LENGTH) continue;
+    if (tag.toLocaleLowerCase() === 'игромехан') continue;
+    const unique = tag.toLowerCase();
+    if (seen.has(unique)) continue;
+    seen.add(unique);
+    result.push(tag);
+    if (result.length >= BLEACH_ABILITY_TAGS_MAX) break;
+  }
+  return result;
+}
 
 function toEntry(row: EntryRow): BleachCatalogEntry {
   const section = bleachCatalogSection(row.section)!;
@@ -335,7 +441,11 @@ function toEntry(row: EntryRow): BleachCatalogEntry {
     name: row.name,
     description: row.description,
     imageAssetId: row.image_asset_id,
-    mechanicId: null,
+    mechanicId: typeof row.mechanic_id === 'string' && row.mechanic_id ? row.mechanic_id : null,
+    tags: parseStoredTags(row.tags),
+    ...(typeof row.reiatsu_cost_note === 'string' && row.reiatsu_cost_note
+      ? { reiatsuCostNote: row.reiatsu_cost_note }
+      : {}),
   };
 }
 
@@ -484,6 +594,41 @@ interface EntryFields {
   imageAssetId: string | null;
   name: string;
   description: string;
+  tags: string[];
+  reiatsuCostNote: string | null;
+}
+
+function abilityTagsValue(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > BLEACH_ABILITY_TAGS_MAX) {
+    throw new BoardCommandError(`Теги способности: допустимо не более ${BLEACH_ABILITY_TAGS_MAX} значений.`);
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of value) {
+    if (typeof raw !== 'string') throw new BoardCommandError('Тег способности должен быть текстом.');
+    const tag = raw.trim();
+    if (!tag || tag.length > BLEACH_ABILITY_TAG_LENGTH) {
+      throw new BoardCommandError(`Тег способности: допустимо от 1 до ${BLEACH_ABILITY_TAG_LENGTH} символов.`);
+    }
+    if (tag.toLocaleLowerCase() === 'игромехан') continue;
+    const unique = tag.toLowerCase();
+    if (seen.has(unique)) continue;
+    seen.add(unique);
+    result.push(tag);
+  }
+  return result;
+}
+
+function reiatsuCostNoteValue(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new BoardCommandError('Стоимость Реяцу должна быть текстом.');
+  const note = value.trim();
+  if (!note) return null;
+  if (note.length > BLEACH_ABILITY_REIATSU_NOTE_LENGTH) {
+    throw new BoardCommandError(`Стоимость Реяцу: допустимо до ${BLEACH_ABILITY_REIATSU_NOTE_LENGTH} символов.`);
+  }
+  return note;
 }
 
 function entryFields(input: Record<string, unknown>, store: RoomStore, identity: Identity, fixedSection?: BleachCatalogSectionId): EntryFields {
@@ -498,6 +643,8 @@ function entryFields(input: Record<string, unknown>, store: RoomStore, identity:
     imageAssetId: assetIdValue(input.imageAssetId, store, identity, 'Изображение записи каталога'),
     name: text(input.name ?? '', 'Название записи каталога', BLEACH_WTM_LIMITS.abilityName, false),
     description: text(input.description ?? '', 'Описание записи каталога', BLEACH_WTM_LIMITS.abilityDescription),
+    tags: abilityTagsValue(input.tags),
+    reiatsuCostNote: reiatsuCostNoteValue(input.reiatsuCostNote),
   };
 }
 
@@ -612,9 +759,22 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
       }
       const id = randomUUID();
       db.prepare(`INSERT INTO bleach_catalog_entries
-        (id, section, category_id, tier, image_asset_id, name, description, order_index)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, fields.section, fields.categoryId, fields.tier, fields.imageAssetId, fields.name, fields.description, nextOrder(db, section));
+        (id, section, category_id, tier, image_asset_id, name, description, order_index,
+         mechanic_id, ability_type, tags, reiatsu_cost_note)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
+        .run(
+          id,
+          fields.section,
+          fields.categoryId,
+          fields.tier,
+          fields.imageAssetId,
+          fields.name,
+          fields.description,
+          nextOrder(db, section),
+          null,
+          JSON.stringify(fields.tags),
+          fields.reiatsuCostNote,
+        );
       return { id };
     }
     case 'catalog:entry:update': {
@@ -623,7 +783,10 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
       const current = getEntry(db, id);
       if (!current) throw new BoardCommandError('Запись каталога не найдена.');
       const changes = objectValue(command.changes, 'Изменения записи каталога');
-      const allowed = new Set(['section', 'categoryId', 'tier', 'imageAssetId', 'name', 'description']);
+      const allowed = new Set([
+        'section', 'categoryId', 'tier', 'imageAssetId', 'name', 'description',
+        'tags', 'reiatsuCostNote',
+      ]);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения записи каталога содержат неизвестное поле.');
       }
@@ -638,6 +801,8 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
         imageAssetId: owns(changes, 'imageAssetId') ? changes.imageAssetId : current.image_asset_id,
         name: owns(changes, 'name') ? changes.name : current.name,
         description: owns(changes, 'description') ? changes.description : current.description,
+        tags: owns(changes, 'tags') ? changes.tags : parseStoredTags(current.tags),
+        reiatsuCostNote: owns(changes, 'reiatsuCostNote') ? changes.reiatsuCostNote : current.reiatsu_cost_note,
       }, store, identity, section);
       if (fields.categoryId) {
         const category = getCategory(db, fields.categoryId);
@@ -647,10 +812,22 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
       }
       db.prepare(`UPDATE bleach_catalog_entries SET
         section = ?, category_id = ?, tier = ?, image_asset_id = ?, name = ?, description = ?,
+        ability_type = ?, tags = ?, reiatsu_cost_note = ?,
         order_index = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`)
-        .run(fields.section, fields.categoryId, fields.tier, fields.imageAssetId, fields.name, fields.description,
-          sectionChanged ? nextOrder(db, section) : current.order_index, id);
+        .run(
+          fields.section,
+          fields.categoryId,
+          fields.tier,
+          fields.imageAssetId,
+          fields.name,
+          fields.description,
+          null,
+          JSON.stringify(fields.tags),
+          fields.reiatsuCostNote,
+          sectionChanged ? nextOrder(db, section) : current.order_index,
+          id,
+        );
       if (sectionChanged) {
         const remaining = (db.prepare('SELECT id FROM bleach_catalog_entries WHERE section = ? AND id <> ? ORDER BY order_index ASC, created_at ASC, id ASC')
           .all(current.section, id) as Array<{ id: string }>).map((row) => row.id);
@@ -739,6 +916,7 @@ function resolveEntry(db: Db, presetId: string): BleachCatalogEntry {
       description: definition.description,
       imageAssetId: null,
       mechanicId: definition.id,
+      tags: [],
     };
   }
   const row = getEntry(db, presetId);

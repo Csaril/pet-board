@@ -6,7 +6,9 @@ export type BoardBackground = 'black' | 'gray';
 export type BoardFontFamily = 'default' | 'caveat' | 'amatic';
 export type BoardScene = 'board' | 'battle';
 
-export const BLEACH_TOKEN_STATUSES = ['entangled', 'stunned', 'dazed', 'waiting'] as const;
+export const BLEACH_TOKEN_STATUSES = [
+  'entangled', 'stunned', 'dazed', 'waiting', 'poisoned', 'burning', 'defeated',
+] as const;
 export type BleachTokenStatus = (typeof BLEACH_TOKEN_STATUSES)[number];
 
 export const BLEACH_TOKEN_STATUS_LABELS: Record<BleachTokenStatus, string> = {
@@ -14,6 +16,9 @@ export const BLEACH_TOKEN_STATUS_LABELS: Record<BleachTokenStatus, string> = {
   stunned: 'Ошеломлён',
   dazed: 'Оглушён',
   waiting: 'Ожидает',
+  poisoned: 'Отравлен',
+  burning: 'Подожжён',
+  defeated: 'Повержен',
 };
 
 export interface BoardLayer {
@@ -485,6 +490,14 @@ export interface BleachAttackSnapshot {
   hadoDamage?: number;
   /** Temporary Heilig Pfeil bonus for one Heilig Bogen attack. */
   heiligPfeil?: number;
+  /** Quincy techniques applied to this attack; each id appears at most once. */
+  quincyTechniqueIds?: string[];
+  /** Additive dice bonus from Quincy techniques (never stacks above +2). */
+  quincyDiceBonus?: number;
+  /** When true, the Block reaction is rejected for this attack only. */
+  unblockable?: boolean;
+  /** Display-only range bonus for this attack. */
+  rangeBonus?: number;
   /** Strength + Strength modifier + weapon modifier + temporary attack modifier. */
   weaponDamage: number;
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,8 @@ import {
 } from '../src/shared/bleach-catalog.js';
 import {
   BLEACH_WTM_MECHANIC_IDS,
+  bleachWtmQuincyTechniques,
+  bleachWtmResolveQuincyEffects,
   bleachWtmFinalizeIncomingDamage,
   bleachWtmBlockDamageAbsorbed,
   bleachWtmOnEncounterStart,
@@ -20,6 +22,7 @@ import {
   calculateBleachWtmDerived,
   clampBleachWtmResources,
   createDefaultBleachWtmV4SheetData,
+  defaultBleachWtmRollPresetOptions,
   migrateBleachWtmToV4,
   parseBleachWtmV4SheetData,
   type BleachWtmAbility,
@@ -41,6 +44,30 @@ const gm: Identity = { participantId: 'gm-bleach-v4', name: 'Keeper', role: 'gm'
 const player: Identity = { participantId: 'player-bleach-v4', name: 'Ari', role: 'player' };
 const activeSystem = { id: 'bleach-wtm', version: '1.3.0' };
 const CHAD_SEED_ID = 'bleach-seed-personal_chad-1';
+const BLEACH_CLIENT_SOURCE = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
+const BLEACH_CATALOG_UI_SOURCE = readFileSync('src/modules/system/bleach-wtm/catalog-ui.ts', 'utf8');
+const BLEACH_GLOBAL_STYLE_SOURCE = readFileSync('src/styles/global.css', 'utf8');
+
+test('Bleach-WTM UI: механики скрыты из обычной классификации, папка задаётся в редакторе, пресет бросает сразу', () => {
+  assert.doesNotMatch(BLEACH_CLIENT_SOURCE, /BLEACH_ABILITY_TYPES|bleach-wtm-ability-type-select/);
+  assert.doesNotMatch(BLEACH_CATALOG_UI_SOURCE, /typeSelect|field\('Тип',/);
+  assert.match(BLEACH_CLIENT_SOURCE, /labeled\('Папка', folderSelect\)/);
+  assert.doesNotMatch(BLEACH_CLIENT_SOURCE, /quincyEffectPreview|К атаке применится:/);
+  const runStart = BLEACH_CLIENT_SOURCE.indexOf("runBtn.addEventListener('click'");
+  const runEnd = BLEACH_CLIENT_SOURCE.indexOf('actions.append(runBtn)', runStart);
+  assert.ok(runStart >= 0 && runEnd > runStart, 'обработчик запуска пресета найден');
+  const runHandler = BLEACH_CLIENT_SOURCE.slice(runStart, runEnd);
+  assert.match(runHandler, /services\(\)\.command\('dice:bleach'/);
+  assert.match(runHandler, /presetId: preset\.id/);
+  assert.doesNotMatch(runHandler, /openComponentRollPopover/);
+});
+
+test('Bleach-WTM UI: цена Реяцу получает цветовой акцент, список Квинси ограничен двумя прокручиваемыми строками', () => {
+  assert.match(BLEACH_CLIENT_SOURCE, /bleach-wtm-quincy-technique-list bleach-wtm-quincy-technique-list-compact/);
+  assert.match(BLEACH_GLOBAL_STYLE_SOURCE, /\.bleach-wtm-quincy-technique-list-compact\s*\{[^}]*max-height:\s*60px[^}]*overflow-y:\s*auto[^}]*overscroll-behavior:\s*contain/s);
+  assert.match(BLEACH_GLOBAL_STYLE_SOURCE, /\.bleach-wtm-ability-reiatsu-note,\s*\.bleach-catalog-reiatsu-note\s*\{[^}]*border-color:\s*var\(--accent-border\)[^}]*background:\s*var\(--accent-soft\)[^}]*color:\s*var\(--accent-text\)/s);
+  assert.match(BLEACH_CLIENT_SOURCE, /if \(ability\.reiatsuCostNote\)\s*\{\s*badges\.append/);
+});
 
 function withStore(label: string, run: (store: RoomStore) => void | Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `tabletop-bleach-v4-${label}-`));
@@ -692,6 +719,7 @@ test('каталог: миграция старого seed сохраняет п
       tier: null,
       item: { name: 'Пользовательский приём', description: 'Не удалять', imageAssetId: null, categoryId: category.id },
     }) as { id: string };
+    db.prepare(`UPDATE bleach_catalog_entries SET ability_type = 'igromekhan' WHERE id = ?`).run(created.id);
 
     // Simulate a room left by a previous seed version: no current seed rows.
     db.prepare('DELETE FROM bleach_catalog_entries WHERE id LIKE ?').run('bleach-seed-%');
@@ -702,18 +730,19 @@ test('каталог: миграция старого seed сохраняет п
 
     ensureBleachCatalogSeeded(db);
 
-    const preserved = db.prepare('SELECT category_id, name FROM bleach_catalog_entries WHERE id = ?')
-      .get(created.id) as { category_id: string; name: string } | undefined;
+    const preserved = db.prepare('SELECT category_id, name, ability_type FROM bleach_catalog_entries WHERE id = ?')
+      .get(created.id) as { category_id: string; name: string; ability_type: string | null } | undefined;
     assert.ok(preserved, 'пользовательская запись должна сохраниться');
     assert.equal(preserved.category_id, category.id, 'пользовательская категория не должна сбрасываться');
     assert.equal(preserved.name, 'Пользовательский приём');
+    assert.equal(preserved.ability_type, null, 'устаревшая возможность назначить «Игромехан» удаляется контролируемой миграцией');
     const bound = db.prepare('SELECT category_id FROM bleach_catalog_entries WHERE id = ?')
       .get('legacy-null-category') as { category_id: string } | undefined;
     assert.equal(bound?.category_id, 'bleach-cat-techniques', 'старая запись без категории получает стандартную привязку');
     assert.ok(catalogFor(store, gm).categories.some((entry) => entry.id === category.id));
     assert.equal(
       (db.prepare('SELECT value FROM bleach_catalog_meta WHERE key = ?').get('seed_version') as { value: string }).value,
-      '2',
+      '4',
       'после миграции версия seed должна обновиться',
     );
 
@@ -792,6 +821,49 @@ test('лист: копия каталога независима от запис
       }),
       /недопустимые поля/,
     );
+  }));
+
+test('лист: игровая способность создаётся только программным mechanicId; папка и пользовательские теги сохраняются', () =>
+  withStore('ability-editor-registration-folder', async (store) => {
+    const sheetId = await createCharacter(store, gm, 'Редактор способностей');
+    const folder = await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability-folder:create', sheetId, name: 'Квинси',
+    }) as { id: string };
+    const created = await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability:create',
+      sheetId,
+      name: 'Обычная запись',
+      description: '',
+      imageAssetId: null,
+      folderId: folder.id,
+      tags: ['Игромехан', 'Прием Квинси', 'Атака'],
+    }) as { id: string };
+    let ability = dataOf(store, sheetId).abilities.find((entry) => entry.id === created.id);
+    assert.ok(ability);
+    assert.equal(ability.mechanicId, null);
+    assert.equal(ability.folderId, folder.id);
+    assert.deepEqual(ability.tags, ['Прием Квинси', 'Атака']);
+    assert.deepEqual(bleachWtmQuincyTechniques([ability]), [], 'пользовательские теги не создают игровую механику');
+
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability:update',
+      sheetId,
+      id: ability.id,
+      changes: { folderId: null, tags: ['Игромехан', 'Ручной тег'] },
+    });
+    ability = dataOf(store, sheetId).abilities.find((entry) => entry.id === created.id);
+    assert.ok(ability);
+    assert.equal(ability.folderId, undefined);
+    assert.deepEqual(ability.tags, ['Ручной тег']);
+
+    await assert.rejects(executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:ability:create',
+      sheetId,
+      name: 'Поддельная механика',
+      description: '',
+      imageAssetId: null,
+      abilityType: 'igromekhan',
+    }), /недопустимые поля/);
   }));
 
 test('лист: права на добавление проверяются на сервере', () =>
@@ -1278,6 +1350,108 @@ test('статусы: GM и игрок переключают статусы р�
     assert.equal(store.getBoardToken(placed.boardTokenId), undefined);
   }));
 
+test('статусы: Отравлен, Подожжён и Повержен нарративны, сохраняются и синхронизируются', () =>
+  withStore('narrative-statuses', async (store) => {
+    const attackerId = await createCharacter(store, player, 'Атакующий нарративных статусов');
+    const defenderId = await createCharacter(store, player, 'Защитник нарративных статусов');
+    store.createAsset({ id: 'narrative-status-art', sha256: 'narrative-status-art', mimeType: 'image/png', originalName: 'narrative-status.png', size: 64, width: 32, height: 32 });
+    store.updateSheet(defenderId, { portraitAssetId: 'narrative-status-art', tokenAssetId: 'narrative-status-art' });
+    const attackerData = createDefaultBleachWtmV4SheetData();
+    attackerData.attributes = { ...attackerData.attributes, strength: 10 };
+    attackerData.skills = { ...attackerData.skills, melee: 1 };
+    storeData(store, attackerId, attackerData);
+    const defenderData = createDefaultBleachWtmV4SheetData();
+    defenderData.attributes = { ...defenderData.attributes, agility: 5 };
+    defenderData.skills = { ...defenderData.skills, hoho: 4 };
+    defenderData.modifiers = { ...defenderData.modifiers, speed: 0 };
+    storeData(store, defenderId, defenderData);
+
+    const placed = await executeTokenCommand(store, player, {
+      type: 'sheet:token:place',
+      sheetId: defenderId,
+      x: 120,
+      y: 120,
+      size: 64,
+    }) as { boardTokenId: string };
+    const expected = ['poisoned', 'burning', 'defeated'];
+    for (const [identity, status] of [[gm, 'poisoned'], [player, 'burning'], [gm, 'defeated']] as const) {
+      await executeTokenCommand(store, identity, {
+        type: 'board-token:status:toggle',
+        id: placed.boardTokenId,
+        status,
+      });
+    }
+    assert.deepEqual(store.getBoardToken(placed.boardTokenId)?.statuses, expected);
+    assert.deepEqual(
+      store.snapshot(gm).boardTokens.find((entry) => entry.id === placed.boardTokenId)?.statuses,
+      expected,
+      'GM получает новые статусы в снимке комнаты',
+    );
+    assert.deepEqual(
+      store.snapshot(player).boardTokens.find((entry) => entry.id === placed.boardTokenId)?.statuses,
+      expected,
+      'игрок получает новые статусы в снимке комнаты',
+    );
+
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: player,
+      command: {
+        type: 'dice:bleach',
+        sheetId: attackerId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+      },
+      activeSystem,
+      randomInt: (min: number) => min,
+    });
+    store.saveDiceRoll(attack);
+    const defenderSheet = store.getSheet(defenderId);
+    assert.ok(defenderSheet);
+    const dodge: SystemSheetCommandContext = {
+      store,
+      identity: player,
+      command: {
+        type: 'sheet:bleach:reaction:create',
+        sheetId: defenderId,
+        attackId: attack.id,
+        kind: 'dodge',
+        tokenId: placed.boardTokenId,
+        diceModifier: 0,
+        requestId: 'narrative-status-dodge',
+      },
+      sheet: defenderSheet,
+    };
+    bleachV4.executeSheetCommand!(dodge);
+    const dodgeRoll = store.getDiceRoll((dodge.result as { reactionId: string }).reactionId)!;
+    assert.equal(dodgeRoll.bleachReaction!.baseDiceCount, 9, 'Отравлен и Подожжён не меняют кубики уклонения');
+    assert.equal(dodgeRoll.bleachReaction!.speed, 5, 'новые статусы не меняют скорость защиты');
+    const accept: SystemSheetCommandContext = {
+      ...dodge,
+      command: { ...dodge.command, kind: 'accept', requestId: 'narrative-status-accept' },
+    };
+    bleachV4.executeSheetCommand!(accept);
+    const acceptRoll = store.getDiceRoll((accept.result as { reactionId: string }).reactionId)!;
+    assert.equal(acceptRoll.bleachReaction!.speed, 5, 'Повержен не меняет принятие атаки');
+
+    await executeTokenCommand(store, gm, {
+      type: 'board-token:status:toggle',
+      id: placed.boardTokenId,
+      status: 'defeated',
+    });
+    assert.deepEqual(
+      store.getBoardToken(placed.boardTokenId)?.statuses,
+      ['poisoned', 'burning'],
+      'Повержен снимается через тот же механизм',
+    );
+  }));
+
 test('статусы: Опутан и Ошеломлён применяются только к уклонению и принятию атаки', () =>
   withStore('status-reactions', async (store) => {
     const attackerId = await createCharacter(store, player, 'Атакующий статусы');
@@ -1622,4 +1796,196 @@ test('видимость: игрок получает ограниченную �
     assert.equal(projected.viewer?.maxHp, calculateBleachWtmDerived(full).maxHp);
 
     assert.ok(!catalogFor(store, player).entries.some((entry) => entry.scope === 'npc'));
+  }));
+
+test('Квинси: сиды сохраняют три техники с теми же mechanicId и тегами', () =>
+  withStore('quincy-catalog-seed', async (store) => {
+    catalogFor(store, gm);
+    store.db.prepare(`UPDATE bleach_catalog_entries SET ability_type = 'igromekhan'
+      WHERE mechanic_id IN (?, ?, ?, ?)`).run(
+      BLEACH_WTM_MECHANIC_IDS.ishidaAimShot,
+      BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag,
+      BLEACH_WTM_MECHANIC_IDS.ishidaLongShot,
+      BLEACH_WTM_MECHANIC_IDS.ishidaQuincyCombatStyle,
+    );
+    store.db.prepare(`UPDATE bleach_catalog_meta SET value = '3' WHERE key = 'seed_version'`).run();
+    ensureBleachCatalogSeeded(store.db);
+    const expected = [
+      [BLEACH_WTM_MECHANIC_IDS.ishidaAimShot, 'Прицельный выстрел'],
+      [BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag, 'Durchschlag'],
+      [BLEACH_WTM_MECHANIC_IDS.ishidaLongShot, 'Дальний выстрел'],
+    ] as const;
+    for (const [mechanicId, name] of expected) {
+      const matches = catalogFor(store, gm).entries.filter((entry) => entry.mechanicId === mechanicId);
+      assert.equal(matches.length, 1, `${name} обновлена на месте, без дубликата`);
+      assert.equal(matches[0]!.name, name);
+      assert.ok(matches[0]!.mechanicId, 'механика определяется программным mechanicId');
+      const legacyType = store.db.prepare('SELECT ability_type FROM bleach_catalog_entries WHERE id = ?')
+        .get(matches[0]!.id) as { ability_type: string | null };
+      assert.equal(legacyType.ability_type, null, 'обновление seed удаляет устаревшую пользовательскую классификацию');
+      assert.ok(matches[0]!.tags?.includes('Прием Квинси'));
+      assert.ok(matches[0]!.reiatsuCostNote);
+    }
+  }));
+
+test('Квинси: фильтр и общий резолвер эффектов ограничивают техники листом и не складывают повторный выбор', () => {
+  const base = createDefaultBleachWtmV4SheetData();
+  base.abilities = [
+    {
+      ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaQuincyCombatStyle, 0),
+      tags: [],
+    },
+    {
+      ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaAimShot, 1),
+      id: 'aim-shot',
+      name: 'Прицельный выстрел',
+      tags: ['Прием Квинси'],
+      reiatsuCostNote: 'x',
+    },
+    {
+      ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag, 2),
+      id: 'durchschlag',
+      name: 'Durchschlag',
+      tags: ['Прием Квинси'],
+    },
+    {
+      ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaLongShot, 3),
+      id: 'long-shot',
+      tags: ['Прием Квинси'],
+    },
+    {
+      id: 'manual-pretender',
+      name: 'Самодельная метка',
+      description: '',
+      imageAssetId: null,
+      catalogPresetId: null,
+      tier: null,
+      orderIndex: 4,
+      mechanicId: null,
+      tags: ['Прием Квинси'],
+    },
+  ];
+  const available = bleachWtmQuincyTechniques(base.abilities);
+  assert.deepEqual(available.map((entry) => entry.id), ['aim-shot', 'durchschlag', 'long-shot']);
+  const effects = bleachWtmResolveQuincyEffects(base.abilities, ['aim-shot', 'aim-shot', 'durchschlag']);
+  assert.equal(effects.diceBonus, 2);
+  assert.equal(effects.unblockable, true);
+  assert.equal(effects.appliedTechniqueIds.filter((id) => id === 'aim-shot').length, 1);
+
+  const legacy = parseBleachWtmV4SheetData({
+    ...base,
+    abilities: [{
+      id: 'legacy', name: 'Старая способность', description: '', imageAssetId: null,
+      tags: ['Игромехан', 'Прием Квинси'],
+    }],
+  });
+  assert.deepEqual(legacy.abilities[0]?.tags, ['Прием Квинси']);
+  assert.equal(legacy.abilities[0]?.mechanicId, null);
+  assert.deepEqual(bleachWtmQuincyTechniques(legacy.abilities), []);
+});
+
+test('Квинси: обычные и preset-атаки применяют техники один раз; Durchschlag блокирует только этот бросок', () =>
+  withStore('quincy-rolls', async (store) => {
+    const attackerId = await createCharacter(store, player, 'Исида');
+    const defenderId = await createCharacter(store, player, 'Цель атаки');
+    const data = createDefaultBleachWtmV4SheetData();
+    data.attributes = { ...data.attributes, strength: 3 };
+    data.skills = { ...data.skills, melee: 1 };
+    data.resources.reiatsu = 17;
+    data.abilities = [
+      {
+        ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaQuincyCombatStyle, 0),
+        tags: [], name: 'Стиль боя Квинси',
+      },
+      {
+        ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaAimShot, 1),
+        id: 'aim-shot', tags: ['Прием Квинси'], name: 'Прицельный выстрел', reiatsuCostNote: '4',
+      },
+      {
+        ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaDurchschlag, 2),
+        id: 'durchschlag', tags: ['Прием Квинси'], name: 'Durchschlag',
+      },
+      {
+        ...mechanicAbility(BLEACH_WTM_MECHANIC_IDS.ishidaLongShot, 3),
+        id: 'long-shot', tags: ['Прием Квинси'], name: 'Дальний выстрел',
+      },
+    ];
+    storeData(store, attackerId, data);
+    const reiatsuBeforeAttack = dataOf(store, attackerId).resources.reiatsu;
+
+    const createAttack = (extra: Record<string, unknown> = {}) => {
+      const command: Record<string, unknown> = {
+        type: 'dice:bleach',
+        sheetId: attackerId,
+        mode: 'components',
+        selection: [
+          { kind: 'attribute', key: 'strength' },
+          { kind: 'skill', key: 'melee' },
+        ],
+        diceModifier: 0,
+        rollType: 'attack',
+        attackDamageModifier: 0,
+        ...extra,
+      };
+      if (typeof extra.presetId === 'string') {
+        delete command.mode;
+        delete command.selection;
+        delete command.rollType;
+        delete command.diceModifier;
+        delete command.attackDamageModifier;
+      }
+      return bleachV4.createRoll!({
+        store,
+        identity: player,
+        command,
+        activeSystem,
+        randomInt: (min: number) => min,
+      });
+    };
+
+    const ordinary = createAttack();
+    const quincy = createAttack({ quincyTechniqueIds: ['aim-shot', 'aim-shot', 'durchschlag', 'long-shot'] });
+    assert.equal(quincy.bleachRoll?.diceCount, ordinary.bleachRoll!.diceCount + 2);
+    assert.deepEqual(quincy.bleachAttack?.quincyTechniqueIds, ['aim-shot', 'durchschlag', 'long-shot']);
+    assert.equal(quincy.bleachAttack?.quincyDiceBonus, 2);
+    assert.equal(quincy.bleachAttack?.unblockable, true);
+    assert.equal(quincy.bleachAttack?.rangeBonus, 1);
+    assert.equal(dataOf(store, attackerId).resources.reiatsu, reiatsuBeforeAttack, 'информационная стоимость способности не списывает Реяцу');
+
+    data.presets = [{
+      id: 'ishida-attack-preset',
+      name: 'Выстрел Исиды',
+      abilityIds: ['aim-shot'],
+      abilityId: 'aim-shot',
+      mode: 'components',
+      selection: [{ kind: 'attribute', key: 'strength' }, { kind: 'skill', key: 'melee' }],
+      rollType: 'attack',
+      options: defaultBleachWtmRollPresetOptions(),
+      reiatsuCost: 0,
+      orderIndex: 0,
+    }];
+    storeData(store, attackerId, data);
+    const presetAttack = createAttack({
+      presetId: 'ishida-attack-preset',
+      quincyTechniqueIds: ['aim-shot', 'durchschlag', 'long-shot'],
+    });
+    assert.deepEqual(presetAttack.bleachAttack?.quincyTechniqueIds, ['aim-shot', 'durchschlag', 'long-shot']);
+    assert.equal(presetAttack.bleachAttack?.quincyDiceBonus, 2, 'связанная способность и выбор меню не применяются повторно');
+
+    store.saveDiceRoll(quincy);
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:reaction:create',
+      sheetId: defenderId,
+      attackId: quincy.id,
+      kind: 'block',
+    }), /нельзя заблокировать/i);
+
+    store.saveDiceRoll(ordinary);
+    const reaction = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:reaction:create',
+      sheetId: defenderId,
+      attackId: ordinary.id,
+      kind: 'block',
+    }) as { reactionId: string };
+    assert.ok(store.getDiceRoll(reaction.reactionId)?.bleachReaction, 'следующая обычная атака снова допускает блок');
   }));

@@ -165,6 +165,9 @@ import '../styles/global.css';
                 <button type="button" role="menuitem" data-token-status="stunned"><span aria-hidden="true">✦</span> Ошеломлён</button>
                 <button type="button" role="menuitem" data-token-status="dazed"><span aria-hidden="true">★</span> Оглушён</button>
                 <button type="button" role="menuitem" data-token-status="waiting"><span aria-hidden="true">◆</span> Ожидает</button>
+                <button type="button" role="menuitem" data-token-status="poisoned"><span aria-hidden="true">☣</span> Отравлен</button>
+                <button type="button" role="menuitem" data-token-status="burning"><span aria-hidden="true">✹</span> Подожжён</button>
+                <button type="button" role="menuitem" data-token-status="defeated"><span aria-hidden="true">✕</span> Повержен</button>
               </div>
             </div>
             <button id="token-duplicate" type="button">Дублировать на доске</button>
@@ -176,7 +179,7 @@ import '../styles/global.css';
           </div>
           <div id="note-place-hint" class="canvas-message" role="status" hidden>Нажмите на доске, чтобы поставить метку заметки · Esc — отмена</div>
           <aside id="dice-tools-panel" class="floating-dice-panel dice-tools-panel" aria-label="Инструменты бросков" hidden>
-            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Игровые броски</p><h2>Инструменты</h2></div><button id="dice-tools-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель инструментов на место">⌖</button><button id="dice-tools-close" class="icon-button" type="button" aria-label="Закрыть инструменты бросков">×</button></div>
+            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Игровые броски</p><h2>Инструменты</h2></div><button id="dice-tools-collapse" class="icon-button" type="button" title="Свернуть панель" aria-label="Свернуть панель" aria-expanded="true">–</button><button id="dice-tools-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель инструментов на место">⌖</button><button id="dice-tools-close" class="icon-button" type="button" aria-label="Закрыть инструменты бросков">×</button></div>
             <div class="dice-room-system"><span class="dice-room-system-label">Система комнаты</span><div id="room-system-readonly" class="room-system-readonly" hidden><strong id="room-system-name"></strong><span id="room-system-version" class="panel-note"></span></div><select id="room-system" hidden></select><button id="room-system-save" type="button" hidden>Закрепить систему</button></div>
             <div id="system-roll-controls-home"></div>
             <section class="dice-roll-controls" aria-label="Свободный бросок">
@@ -186,11 +189,11 @@ import '../styles/global.css';
             </section>
           </aside>
           <aside id="dice-history-panel" class="floating-dice-panel dice-history-panel" aria-label="История бросков" hidden>
-            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Общая лента</p><h2>История бросков</h2></div><button id="dice-history-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть историю бросков на место">⌖</button><button id="dice-history-close" class="icon-button" type="button" aria-label="Закрыть историю бросков">×</button></div>
+            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Общая лента</p><h2>История бросков</h2></div><button id="dice-history-collapse" class="icon-button" type="button" title="Свернуть панель" aria-label="Свернуть панель" aria-expanded="true">–</button><button id="dice-history-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть историю бросков на место">⌖</button><button id="dice-history-close" class="icon-button" type="button" aria-label="Закрыть историю бросков">×</button></div>
             <ul id="dice-history" class="dice-history" aria-live="polite"></ul>
           </aside>
           <aside id="initiative-panel" class="floating-dice-panel initiative-panel" aria-label="Инициатива" hidden>
-            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Боевой порядок</p><h2>Инициатива</h2></div><button id="initiative-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель инициативы на место">⌖</button><button id="initiative-close" class="icon-button" type="button" aria-label="Закрыть инициативу">×</button></div>
+            <div class="dice-panel-heading" data-panel-drag-handle><span class="panel-grip" aria-hidden="true">⠿</span><div class="panel-title"><p class="eyebrow">Боевой порядок</p><h2>Инициатива</h2></div><button id="initiative-collapse" class="icon-button" type="button" title="Свернуть панель" aria-label="Свернуть панель" aria-expanded="true">–</button><button id="initiative-reset" class="icon-button panel-reset" type="button" title="Вернуть панель на место" aria-label="Вернуть панель инициативы на место">⌖</button><button id="initiative-close" class="icon-button" type="button" aria-label="Закрыть инициативу">×</button></div>
             <div class="initiative-body">
               <div class="initiative-round-row"><span class="initiative-round-label">Раунд</span><strong id="initiative-round" class="initiative-round">Не начат</strong></div>
               <ol id="initiative-list" class="initiative-list"></ol>
