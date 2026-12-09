@@ -14,6 +14,7 @@ import { loadSystemClient } from '../modules/client-registry.js';
 import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } from '../modules/manifest.js';
 import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerRequest, SheetGalleryRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
 import { makeSheetPortrait, renderBleachRollCard, sheetInitial, sheetSection } from './sheet-dom.js';
+import { groupItemsByVisibleLayer } from './render-collections.js';
 import { BoardRevision, mergeBoardSnapshot, applySheetUpdate } from './room-sync.js';
 import { rejectAllPending } from './pending-commands.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
@@ -1252,8 +1253,14 @@ function drawObjects() {
   renderedObjects.clear();
   renderedStickers.clear(); renderedMarkers.clear(); renderedTokens.clear(); renderedShapes.clear();
   const visibleLayers = view.layers.filter((layer) => layer.visible).sort((a, b) => a.orderIndex - b.orderIndex);
+  const visibleLayerIds = new Set(visibleLayers.map((layer) => layer.id));
+  const objectsByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.objects);
+  const tokensByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.boardTokens || []);
+  const stickersByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.stickers || []);
+  const markersByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.noteMarkers || []);
+  const shapesByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.shapes || []);
   for (const layer of visibleLayers) {
-    const objects = view.objects.filter((object) => object.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex);
+    const objects = objectsByLayer.get(layer.id) ?? [];
     for (const item of objects) {
       const editingCrop = cropMode && selectedObjectId === item.id;
       const pickable = isImagePickable(identity?.role, layer.id, activeLayerId, item.allowPlayerMove);
@@ -1319,7 +1326,7 @@ function drawObjects() {
       boardLayer.add(group);
       renderedObjects.set(item.id, rendered);
     }
-    for (const token of (view.boardTokens || []).filter((entry) => entry.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex)) {
+    for (const token of tokensByLayer.get(layer.id) ?? []) {
       const pickable = identity?.role === 'gm'
         ? isLayerPickable(identity.role, layer.id, activeLayerId)
         : layer.audience === 'all-players' && layer.visible;
@@ -1491,7 +1498,7 @@ function drawObjects() {
       boardLayer.add(group);
       renderedTokens.set(token.id, { group });
     }
-    for (const sticker of (view.stickers || []).filter((entry) => entry.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex)) {
+    for (const sticker of stickersByLayer.get(layer.id) ?? []) {
       const colors: Record<BoardSticker['bgColor'], string> = { butter: '#fff1b8', rose: '#ffd6df', sky: '#d7efff', sage: '#d9efdc' };
       const textColors: Record<BoardSticker['textColor'], string> = { black: '#000000', white: '#FFFFFF' };
       const pickable = isLayerPickable(identity?.role, layer.id, activeLayerId);
@@ -1504,7 +1511,7 @@ function drawObjects() {
       group.on('transformend', () => { const changes = { x: clampWorld(group.x()), y: clampWorld(group.y()), width: Math.max(100, Math.round(group.width() * group.scaleX())), height: Math.max(64, Math.round(group.height() * group.scaleY())) }; group.scale({ x: 1, y: 1 }); void runCommand('sticker:update', { id: sticker.id, changes }); });
       boardLayer.add(group); renderedStickers.set(sticker.id, { group, background, text });
     }
-    for (const marker of (view.noteMarkers || []).filter((entry) => entry.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex)) {
+    for (const marker of markersByLayer.get(layer.id) ?? []) {
       const markerWidth = marker.width;
       const markerHeight = marker.height;
       const pickable = isLayerPickable(identity?.role, layer.id, activeLayerId);
@@ -1549,7 +1556,7 @@ function drawObjects() {
       });
       boardLayer.add(group); renderedMarkers.set(marker.id, { group });
     }
-    for (const shape of (view.shapes || []).filter((entry) => entry.layerId === layer.id).sort((a, b) => a.orderIndex - b.orderIndex)) {
+    for (const shape of shapesByLayer.get(layer.id) ?? []) {
       const pickable = identity?.role === 'gm' && isLayerPickable(identity?.role, layer.id, activeLayerId);
       const group = new Konva.Group({
         x: shape.x, y: shape.y, width: shape.width, height: shape.height,
