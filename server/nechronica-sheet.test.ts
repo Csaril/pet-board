@@ -982,9 +982,13 @@ test('54. systemData assets are protected and the 1.1.0 client exposes five tabs
     assert.equal(usage.some((entry) => entry.kind === 'sheet-system' && entry.count === 1), true);
     assert.equal(store.deleteAssetIfUnused('art-sheet'), false);
     assert.equal(store.canReadAsset('art-sheet', player), true);
+    assert.equal(store.snapshot(player).availableAssets?.some((asset) => asset.id === 'art-sheet'), true,
+      'snapshot batch includes systemData assets on an assigned player sheet');
     const abilityId = dataOf(store, sheet.id).abilities[0]!.id;
     await command(store, gm, { type: 'sheet:nechronica:delete', sheetId: sheet.id, collection: 'abilities', id: abilityId });
     assert.equal(store.deleteAssetIfUnused('art-sheet'), true);
+    assert.equal(store.snapshot(player).availableAssets?.some((asset) => asset.id === 'art-sheet'), false,
+      'the next snapshot drops an asset after its sheet reference is removed');
 
     const clientSource = readFileSync('src/modules/system/nechronica/client-1.1.0.ts', 'utf8');
     for (const tab of ['Способности', 'Тело', 'Узы и безумие', 'Инфо', 'Память']) {

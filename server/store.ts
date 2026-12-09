@@ -260,6 +260,34 @@ function jsonContainsAssetId(value: unknown, assetId: string): boolean {
   }
   return false;
 }
+
+/** Collects every value that jsonContainsAssetId could match, in one pass. */
+function collectAssetIds(value: unknown, assetIds: Set<string>): void {
+  if (typeof value === 'string') { assetIds.add(value); return; }
+  if (Array.isArray(value)) { for (const entry of value) collectAssetIds(entry, assetIds); return; }
+  if (value && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (key.toLowerCase().includes('asset') || (entry !== null && typeof entry === 'object')) collectAssetIds(entry, assetIds);
+    }
+  }
+}
+
+interface NoteAccessRow {
+  access: NoteAccess;
+  selected_participant_ids: string;
+  note_type: NoteType;
+  owner_id: string | null;
+}
+
+function canReadNoteRow(row: NoteAccessRow | undefined, identity: Identity): boolean {
+  if (!row) return false;
+  if (row.note_type === 'personal') return identity.role === 'gm' || row.owner_id === identity.participantId;
+  if (identity.role === 'gm') return true;
+  if (row.access === 'all-players') return true;
+  if (row.access !== 'selected-players') return false;
+  try { return (JSON.parse(row.selected_participant_ids) as unknown[]).includes(identity.participantId); }
+  catch { return false; }
+}
 function textMarkerSize(text: string): { width: number; height: number } {
   return { width: Math.min(200, Math.max(64, text.length * 8 + 18)), height: 34 };
 }
@@ -362,6 +390,9 @@ function isInitiativeEntry(value: unknown): value is InitiativeEntry {
 interface SnapshotReadMemo {
   fixedSystem: { id: string; version: string } | null;
   visibleTokenSheetIds: readonly string[];
+  /** Asset permissions are populated from a bounded set of queries for this snapshot only. */
+  assetIds?: ReadonlySet<string>;
+  readableAssetIds?: ReadonlySet<string>;
 }
 
 export class RoomStore {
@@ -1659,14 +1690,8 @@ export class RoomStore {
     return row?.note_type === 'personal' ? 'personal' : row ? 'board' : undefined;
   }
   canReadNote(id: string, identity: Identity): boolean {
-    const row = this.db.prepare('SELECT access, selected_participant_ids, note_type, owner_id FROM notes WHERE id = ?').get(id) as { access: NoteAccess; selected_participant_ids: string; note_type: NoteType; owner_id: string | null } | undefined;
-    if (!row) return false;
-    if (row.note_type === 'personal') return identity.role === 'gm' || row.owner_id === identity.participantId;
-    if (identity.role === 'gm') return true;
-    if (row.access === 'all-players') return true;
-    if (row.access !== 'selected-players') return false;
-    try { return (JSON.parse(row.selected_participant_ids) as unknown[]).includes(identity.participantId); }
-    catch { return false; }
+    const row = this.db.prepare('SELECT access, selected_participant_ids, note_type, owner_id FROM notes WHERE id = ?').get(id) as NoteAccessRow | undefined;
+    return canReadNoteRow(row, identity);
   }
   /** Only the owner may change a personal note; the GM has read-only access to foreign records. */
   canEditPersonalNote(id: string, identity: Identity): boolean {
@@ -1688,6 +1713,11 @@ export class RoomStore {
     scene: BoardScene = this.activeScene,
     memo?: SnapshotReadMemo,
   ): boolean {
+    if (memo?.assetIds) {
+      if (!memo.assetIds.has(assetId)) return false;
+      if (identity.role === 'gm') return true;
+      return memo.readableAssetIds?.has(assetId) ?? false;
+    }
     if (!this.getAsset(assetId)) return false;
     if (identity.role === 'gm') return true;
     if (this.isAssetUsedByPublicObject(assetId, scene)) return true;
@@ -1699,6 +1729,86 @@ export class RoomStore {
     const noteIds = this.db.prepare('SELECT note_id FROM note_assets WHERE asset_id = ?').all(assetId) as Array<{ note_id: string }>;
     const markerNoteIds = this.db.prepare("SELECT id AS note_id FROM notes WHERE marker_asset_id = ? AND marker_type = 'image'").all(assetId) as Array<{ note_id: string }>;
     return [...noteIds, ...markerNoteIds].some(({ note_id }) => this.canReadNote(note_id, identity));
+  }
+
+  /**
+   * Builds the player asset projection in one snapshot-scoped pass. The source
+   * queries mirror canReadAsset's existing rules; no result survives snapshot().
+   */
+  private readableAssetIdsForSnapshot(
+    identity: Identity,
+    scene: BoardScene,
+    memo: SnapshotReadMemo,
+    catalog: ReturnType<typeof getNechronicaCatalogFor>,
+    bleachCatalog: ReturnType<typeof getBleachCatalogFor>,
+  ): Set<string> {
+    const readable = new Set<string>();
+    const add = (value: unknown): void => { if (typeof value === 'string' && value) readable.add(value); };
+
+    const publicRows = this.db.prepare(`SELECT object.asset_id AS asset_id
+      FROM board_objects AS object JOIN board_layers AS layer ON layer.id = object.layer_id
+      WHERE layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
+      UNION
+      SELECT COALESCE(sheet.token_asset_id, source.asset_id, sheet.portrait_asset_id) AS asset_id
+      FROM board_tokens AS token
+      JOIN board_layers AS layer ON layer.id = token.layer_id
+      LEFT JOIN nechronica_tokens AS source ON source.id = token.token_id
+      LEFT JOIN character_sheets AS sheet ON sheet.id = COALESCE(token.sheet_id, source.sheet_id)
+      WHERE layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1`).all(scene, scene) as Array<{ asset_id: string | null }>;
+    for (const row of publicRows) add(row.asset_id);
+
+    const uploaded = this.db.prepare('SELECT asset_id FROM asset_uploaders WHERE participant_id = ?').all(identity.participantId) as Array<{ asset_id: string }>;
+    for (const row of uploaded) add(row.asset_id);
+
+    const active = memo.fixedSystem;
+    if (active) {
+      const assignedFilter = 'AND sheet.assigned_player_id IS NOT NULL';
+      const sheetRows = this.db.prepare(`SELECT sheet.portrait_asset_id AS asset_id
+          FROM character_sheets AS sheet WHERE sheet.system_id = ? AND sheet.system_version = ? ${assignedFilter}
+        UNION SELECT sheet.token_asset_id AS asset_id
+          FROM character_sheets AS sheet WHERE sheet.system_id = ? AND sheet.system_version = ? ${assignedFilter}
+        UNION SELECT ability.asset_id AS asset_id
+          FROM character_abilities AS ability JOIN character_sheets AS sheet ON sheet.id = ability.sheet_id
+          WHERE sheet.system_id = ? AND sheet.system_version = ? ${assignedFilter}`)
+        .all(active.id, active.version, active.id, active.version, active.id, active.version) as Array<{ asset_id: string | null }>;
+      for (const row of sheetRows) add(row.asset_id);
+
+      const systemDataRows = this.db.prepare(`SELECT system_data_json FROM character_sheets AS sheet
+        WHERE sheet.system_id = ? AND sheet.system_version = ? AND sheet.assigned_player_id IS NOT NULL
+          AND sheet.system_data_json IS NOT NULL`).all(active.id, active.version) as Array<{ system_data_json: string }>;
+      for (const row of systemDataRows) {
+        try { collectAssetIds(JSON.parse(row.system_data_json) as unknown, readable); }
+        catch { /* Malformed opaque payloads never grant a permission. */ }
+      }
+    }
+
+    const visibleTokenImages = this.db.prepare('SELECT asset_id FROM nechronica_tokens WHERE visible_to_players = 1')
+      .all() as Array<{ asset_id: string }>;
+    for (const row of visibleTokenImages) add(row.asset_id);
+    if (memo.visibleTokenSheetIds.length) {
+      const ids = memo.visibleTokenSheetIds;
+      const visibleSheetRows = this.db.prepare(`SELECT system_data_json FROM character_sheets
+        WHERE id IN (${ids.map(() => '?').join(', ')}) AND system_data_json IS NOT NULL`).all(...ids) as Array<{ system_data_json: string }>;
+      for (const row of visibleSheetRows) {
+        try { collectAssetIds(JSON.parse(row.system_data_json) as unknown, readable); }
+        catch { /* Malformed opaque payloads never grant a permission. */ }
+      }
+    }
+
+    for (const preset of catalog?.abilities ?? []) add(preset.imageAssetId);
+    for (const preset of catalog?.bodyPresets ?? []) add(preset.imageAssetId);
+    for (const entry of bleachCatalog?.entries ?? []) add(entry.imageAssetId);
+
+    const noteRows = this.db.prepare(`SELECT note.access, note.selected_participant_ids, note.note_type, note.owner_id, link.asset_id
+      FROM (
+        SELECT note_id, asset_id FROM note_assets
+        UNION ALL
+        SELECT id AS note_id, marker_asset_id AS asset_id FROM notes
+          WHERE marker_type = 'image' AND marker_asset_id IS NOT NULL
+      ) AS link JOIN notes AS note ON note.id = link.note_id`).all() as Array<NoteAccessRow & { asset_id: string }>;
+    for (const row of noteRows) if (canReadNoteRow(row, identity)) add(row.asset_id);
+
+    return readable;
   }
   getNoteMarker(id: string): NoteMarker | undefined {
     const row = this.db.prepare(`SELECT marker.*, note.title, note.marker_type, note.marker_text, note.marker_asset_id, note.font_family, asset.width AS asset_width, asset.height AS asset_height FROM note_markers AS marker JOIN notes AS note ON note.id = marker.note_id LEFT JOIN assets AS asset ON asset.id = note.marker_asset_id WHERE marker.id = ?`).get(id) as NoteMarkerRow | undefined;
@@ -2522,6 +2632,8 @@ export class RoomStore {
     const tokenDirectory = tokensSupported
       ? { tokens: this.getTokensFor(identity), tokenFolders: this.getTokenFoldersFor(identity) }
       : {};
+    const catalog = getNechronicaCatalogFor(this, identity);
+    const bleachCatalog = getBleachCatalogFor(this, identity);
     const common = {
       activeScene,
       ...scene,
@@ -2531,15 +2643,18 @@ export class RoomStore {
       initiative: this.initiativeForViewer(identity, sheets),
       sheets,
       personalNotes: this.listPersonalNotes(identity),
-      catalog: getNechronicaCatalogFor(this, identity),
-      bleachCatalog: getBleachCatalogFor(this, identity),
+      catalog,
+      bleachCatalog,
     };
     if (role === 'gm') {
       return battleSupported
         ? { ...common, battle: this.sceneSnapshot('battle', identity), assets: this.getAssets() }
         : { ...common, assets: this.getAssets() };
     }
-    const availableAssets = this.getAssets().filter((asset) => this.canReadAsset(asset.id, identity, activeScene, memo));
+    const assets = this.getAssets();
+    memo.assetIds = new Set(assets.map((asset) => asset.id));
+    memo.readableAssetIds = this.readableAssetIdsForSnapshot(identity, activeScene, memo, catalog, bleachCatalog);
+    const availableAssets = assets.filter((asset) => this.canReadAsset(asset.id, identity, activeScene, memo));
     return { ...common, availableAssets };
   }
 

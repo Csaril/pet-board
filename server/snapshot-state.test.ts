@@ -100,6 +100,7 @@ test('snapshot resolves room values once and keeps GM/player projections separat
     const visibleToken = await executeTokenCommand(store, gm, {
       type: 'token:create', name: 'Visible Doll', assetId: 'token-art',
     }) as { tokenId: string; sheetId: string };
+    store.setTokenVisibility(visibleToken.tokenId, true);
     await executeTokenCommand(store, gm, {
       type: 'token:place', tokenId: visibleToken.tokenId, layerId: publicLayer.id, x: 10, y: 20, size: 64,
     });
@@ -131,7 +132,12 @@ test('snapshot resolves room values once and keeps GM/player projections separat
 
     const playerSnapshot = store.snapshot(player);
     assert.equal(playerSnapshot.assets, undefined);
-    assert.equal(playerSnapshot.tokens, undefined);
+    assert.deepEqual(playerSnapshot.tokens?.map((token) => token.id), [visibleToken.tokenId]);
+    assert.deepEqual(
+      (playerSnapshot.availableAssets ?? []).map((asset) => asset.id).sort(),
+      store.getAssets().filter((asset) => store.canReadAsset(asset.id, player)).map((asset) => asset.id).sort(),
+      'batched access projection must match the public per-asset permission check',
+    );
     assert.deepEqual(
       (playerSnapshot.availableAssets ?? []).map((asset) => asset.id).sort(),
       ['player-art', 'public-art', 'token-art'],
@@ -195,6 +201,78 @@ test('snapshot resolves room values once and keeps GM/player projections separat
       restore();
     }
   }));
+
+test('player asset snapshot matches per-asset canReadAsset across 25, 100 and 500 resources with bounded SQL setup', () => {
+  const prepareCounts: number[] = [];
+  const anotherPlayer: Identity = { participantId: 'another-player', name: 'Bea', role: 'player' };
+  for (const count of [25, 100, 500]) {
+    const dir = mkdtempSync(join(tmpdir(), `tabletop-snapshot-assets-${count}-`));
+    const store = new RoomStore(dir, `Synthetic ${count}`);
+    try {
+      for (let index = 0; index < count; index += 1) {
+        const id = `asset-${count}-${index}`;
+        createAsset(store, id);
+      }
+      store.recordAssetUploader(`asset-${count}-1`, player.participantId);
+      store.recordAssetUploader(`asset-${count}-2`, 'another-player');
+
+      let prepareCalls = 0;
+      const originalPrepare = store.db.prepare.bind(store.db);
+      (store.db as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+        prepareCalls += 1;
+        return originalPrepare(sql);
+      };
+      let playerSnapshot;
+      try { playerSnapshot = store.snapshot(player); }
+      finally { (store.db as unknown as { prepare: typeof store.db.prepare }).prepare = originalPrepare; }
+      prepareCounts.push(prepareCalls);
+
+      const expected = store.getAssets()
+        .filter((asset) => store.canReadAsset(asset.id, player))
+        .map((asset) => asset.id)
+        .sort();
+      assert.deepEqual(playerSnapshot.availableAssets?.map((asset) => asset.id).sort(), expected, `${count} assets`);
+      assert.deepEqual(
+        store.snapshot(anotherPlayer).availableAssets?.map((asset) => asset.id).sort(),
+        store.getAssets().filter((asset) => store.canReadAsset(asset.id, anotherPlayer)).map((asset) => asset.id).sort(),
+        `separate player projection for ${count} assets`,
+      );
+      assert.equal(store.snapshot(anotherPlayer).availableAssets?.some((asset) => asset.id === `asset-${count}-1`), false,
+        'one player must not inherit another player’s upload permission');
+      assert.equal(store.snapshot(gm).assets?.length, count, `GM retains full asset access for ${count} assets`);
+
+      const privateAssetId = `asset-${count}-3`;
+      assert.equal(playerSnapshot.availableAssets?.some((asset) => asset.id === privateAssetId), false);
+      store.recordAssetUploader(privateAssetId, player.participantId);
+      assert.equal(store.snapshot(player).availableAssets?.some((asset) => asset.id === privateAssetId), true,
+        'permission changes must appear in the next snapshot');
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  assert.equal(new Set(prepareCounts).size, 1, `snapshot SQL preparation should not scale with asset count: ${prepareCounts.join(', ')}`);
+});
+
+test('snapshot asset permissions are isolated by room and participant', () => {
+  const firstDir = mkdtempSync(join(tmpdir(), 'tabletop-snapshot-room-a-'));
+  const secondDir = mkdtempSync(join(tmpdir(), 'tabletop-snapshot-room-b-'));
+  const first = new RoomStore(firstDir, 'Room A');
+  const second = new RoomStore(secondDir, 'Room B');
+  try {
+    createAsset(first, 'shared-id');
+    createAsset(second, 'shared-id');
+    first.recordAssetUploader('shared-id', player.participantId);
+    assert.deepEqual(first.snapshot(player).availableAssets?.map((asset) => asset.id), ['shared-id']);
+    assert.deepEqual(second.snapshot(player).availableAssets?.map((asset) => asset.id), []);
+    assert.deepEqual(first.snapshot({ ...player, participantId: 'different-player' }).availableAssets?.map((asset) => asset.id), []);
+  } finally {
+    first.close();
+    second.close();
+    rmSync(firstDir, { recursive: true, force: true });
+    rmSync(secondDir, { recursive: true, force: true });
+  }
+});
 
 test('the next snapshot sees room changes and never reuses the previous result', () =>
   withStore('fresh', async (store) => {
