@@ -4,6 +4,7 @@ import type { CharacterSheet } from '../src/shared/board.js';
 import {
   BLEACH_CATALOG_SECTION_DEFINITIONS,
   bleachCatalogSection,
+  bleachCatalogTierAllowed,
   isBleachCatalogScope,
   isBleachCatalogTier,
   type BleachCatalog,
@@ -11,6 +12,7 @@ import {
   type BleachCatalogEntry,
   type BleachCatalogScope,
   type BleachCatalogSectionId,
+  type BleachCatalogSettings,
   type BleachCatalogTier,
 } from '../src/shared/bleach-catalog.js';
 import {
@@ -60,6 +62,11 @@ const SECTION_SQL = SECTION_IDS.map((id) => `'${id}'`).join(', ');
 function objectValue(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BoardCommandError(`${label} должен быть объектом.`);
   return value as Record<string, unknown>;
+}
+
+function boolean(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') throw new BoardCommandError(`Недопустимое значение ${label}.`);
+  return value;
 }
 
 function text(value: unknown, label: string, maxLength: number, allowEmpty = true): string {
@@ -363,21 +370,72 @@ function entriesForScope(entries: readonly BleachCatalogEntry[], scope: BleachCa
   return entries.filter((entry) => entry.scope === scope);
 }
 
+/* ---------- Room settings ---------- */
+
+/**
+ * All four switches live in the existing key/value meta table, so no schema
+ * migration is needed. Missing keys mean "open", which is how every room
+ * behaved before the settings existed. The old single high-tier key is kept as
+ * a read-only fallback so rooms that used the interim version keep their
+ * restrictions after this update.
+ */
+const TIER_ACCESS_META_KEYS: Record<keyof BleachCatalogSettings, string> = {
+  allowTier2: 'allow_tier_2',
+  allowTier3: 'allow_tier_3',
+  allowTier4: 'allow_tier_4',
+  allowTier5: 'allow_tier_5',
+};
+const LEGACY_HIGH_TIER_KEY = 'allow_high_tier_abilities';
+
+function readSettings(db: Db): BleachCatalogSettings {
+  const metaKeys = [...Object.values(TIER_ACCESS_META_KEYS), LEGACY_HIGH_TIER_KEY];
+  const rows = db.prepare(`SELECT key, value FROM bleach_catalog_meta
+    WHERE key IN (${metaKeys.map(() => '?').join(', ')})`).all(...metaKeys) as Array<{ key: string; value: string }>;
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  const legacy = stored.get(LEGACY_HIGH_TIER_KEY);
+  const fallback = legacy === undefined ? true : legacy !== '0';
+  const read = (field: keyof BleachCatalogSettings): boolean => {
+    const value = stored.get(TIER_ACCESS_META_KEYS[field]);
+    return value === undefined ? fallback : value !== '0';
+  };
+  return {
+    allowTier2: read('allowTier2'),
+    allowTier3: read('allowTier3'),
+    allowTier4: read('allowTier4'),
+    allowTier5: read('allowTier5'),
+  };
+}
+
+function writeSettings(db: Db, changes: Partial<BleachCatalogSettings>): void {
+  const statement = db.prepare('INSERT OR REPLACE INTO bleach_catalog_meta (key, value) VALUES (?, ?)');
+  for (const [field, metaKey] of Object.entries(TIER_ACCESS_META_KEYS) as Array<[keyof BleachCatalogSettings, string]>) {
+    const value = changes[field];
+    if (value !== undefined) statement.run(metaKey, value ? '1' : '0');
+  }
+}
+
+function entryAllowedForPlayer(entry: BleachCatalogEntry, settings: BleachCatalogSettings): boolean {
+  return bleachCatalogTierAllowed(settings, entry.tier);
+}
+
 /**
  * Catalog view for one identity. A player receives only the player scope:
  * NPC rows are filtered before serialization, so they never leave the server.
+ * Ranks whose switch is closed are removed from the player snapshot as well as
+ * rejected by the add command.
  */
 export function getBleachCatalogFor(store: RoomStore, identity: Identity): BleachCatalog | undefined {
   if (store.roomSystem.id !== SYSTEM_ID || store.roomSystem.version !== SYSTEM_VERSION) return undefined;
   ensureBleachCatalogSeeded(store.db);
+  const settings = readSettings(store.db);
   const stored = listEntries(store.db);
   const mechanics = bleachWtmMechanicCatalogEntries();
   const all = [...stored, ...mechanics];
   const entries = identity.role === 'gm'
     ? entriesForScope(all, 'player').concat(entriesForScope(all, 'npc'))
-    : entriesForScope(all, 'player');
+    : entriesForScope(all, 'player').filter((entry) => entryAllowedForPlayer(entry, settings));
   const categories = listCategories(store.db).filter((category) => identity.role === 'gm' || category.scope === 'player');
-  return { entries: entries.sort(compareEntries), categories };
+  return { entries: entries.sort(compareEntries), categories, settings };
 }
 
 /** True when an asset belongs to a catalog entry the identity is allowed to see. */
@@ -388,9 +446,10 @@ export function isBleachCatalogAssetReadable(db: Db, assetId: string, identity: 
     .map((section) => section.id) as string[];
   if (!playerSections.length) return false;
   const placeholders = playerSections.map(() => '?').join(', ');
-  const row = db.prepare(`SELECT 1 FROM bleach_catalog_entries
-    WHERE image_asset_id = ? AND section IN (${placeholders}) LIMIT 1`).get(assetId, ...playerSections);
-  return Boolean(row);
+  const settings = readSettings(db);
+  const rows = db.prepare(`SELECT tier FROM bleach_catalog_entries
+    WHERE image_asset_id = ? AND section IN (${placeholders})`).all(assetId, ...playerSections) as Array<{ tier: number | null }>;
+  return rows.some((row) => bleachCatalogTierAllowed(settings, row.tier as BleachCatalogTier | null));
 }
 
 /* ---------- GM management ---------- */
@@ -618,6 +677,22 @@ export function executeBleachCatalogCommand(store: RoomStore, identity: Identity
       moveEntry(db, id, command);
       return { ok: true };
     }
+    case 'catalog:settings:update': {
+      assertKeys(command, ['changes']);
+      const changes = objectValue(command.changes, 'Настройки каталога');
+      const fields = Object.keys(changes);
+      if (fields.length === 0) throw new BoardCommandError('Укажите хотя бы одну настройку каталога.');
+      const parsed: Partial<BleachCatalogSettings> = {};
+      for (const field of fields) {
+        if (!owns(TIER_ACCESS_META_KEYS, field)) {
+          throw new BoardCommandError('Настройки каталога содержат неизвестное поле.');
+        }
+        const key = field as keyof BleachCatalogSettings;
+        parsed[key] = boolean(changes[field], 'доступ к рангу способностей');
+      }
+      writeSettings(db, parsed);
+      return { ok: true, settings: readSettings(db) };
+    }
     default:
       throw new BoardCommandError('Неизвестная команда каталога Bleach-WTM.');
   }
@@ -629,7 +704,12 @@ export interface ResolvedBleachCatalogAddition {
   entry: BleachCatalogEntry;
 }
 
-function assertEntryUsable(identity: Identity, sheet: CharacterSheet, entry: BleachCatalogEntry): void {
+function assertEntryUsable(
+  identity: Identity,
+  sheet: CharacterSheet,
+  entry: BleachCatalogEntry,
+  settings: BleachCatalogSettings,
+): void {
   if (identity.role === 'gm') {
     if (entry.scope === 'npc' && sheet.kind !== 'token') {
       throw new BoardCommandError('NPC-пресеты можно добавлять только в лист NPC-токена.');
@@ -637,6 +717,9 @@ function assertEntryUsable(identity: Identity, sheet: CharacterSheet, entry: Ble
     return;
   }
   if (entry.scope !== 'player') throw new BoardCommandError('Этот пресет недоступен игрокам.');
+  if (!entryAllowedForPlayer(entry, settings)) {
+    throw new BoardCommandError(`Ведущий закрыл игрокам доступ к способностям ${entry.tier}-го ранга.`);
+  }
 }
 
 function resolveEntry(db: Db, presetId: string): BleachCatalogEntry {
@@ -682,12 +765,13 @@ export function resolveBleachCatalogAdditions(
   if (!Array.isArray(rawEntries) || rawEntries.length === 0 || rawEntries.length > MAX_CATALOG_ENTRIES) {
     throw new BoardCommandError('Некорректный список записей каталога.');
   }
+  const settings = readSettings(store.db);
   const additions: ResolvedBleachCatalogAddition[] = [];
   for (const rawEntry of rawEntries) {
     const entry = objectValue(rawEntry, 'Запись каталога');
     const presetId = text(entry.presetId, 'ID пресета каталога', 96, false);
     const resolved = resolveEntry(store.db, presetId);
-    assertEntryUsable(identity, sheet, resolved);
+    assertEntryUsable(identity, sheet, resolved, settings);
     additions.push({ entry: resolved });
   }
   return { additions, skipped: 0 };

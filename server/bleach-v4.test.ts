@@ -7,6 +7,7 @@ import {
   BLEACH_CATALOG_SECTION_DEFINITIONS,
   type BleachCatalog,
   type BleachCatalogEntry,
+  type BleachCatalogTier,
 } from '../src/shared/bleach-catalog.js';
 import {
   BLEACH_WTM_MECHANIC_IDS,
@@ -110,6 +111,16 @@ function place(store: RoomStore, placementId: string, sheetId: string): void {
 
 function seededEntries(store: RoomStore): BleachCatalogEntry[] {
   return catalogFor(store, gm).entries.filter((entry) => entry.mechanicId === null);
+}
+
+function createTierEntry(store: RoomStore, tier: BleachCatalogTier, imageAssetId: string | null = null): string {
+  const created = executeBleachCatalogCommand(store, gm, {
+    type: 'catalog:entry:create',
+    section: 'personal_ichigo',
+    tier,
+    item: { name: `Тестовый ранг ${tier}${imageAssetId ? ' с изображением' : ''}`, description: '', imageAssetId },
+  }) as { id: string };
+  return created.id;
 }
 
 /** Rows inserted/updated/deleted on this connection; reads must not move it. */
@@ -264,6 +275,259 @@ test('каталог: игрок не получает NPC-раздел, вед�
     assert.ok(gmCatalog.entries.some((entry) => entry.scope === 'npc'));
     assert.ok(gmCatalog.entries.some((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.hollowHierro));
   }));
+
+test('каталог: доступ игроков настраивается отдельно для каждого ранга 2–5, GM не ограничен', () =>
+  withStore('tier-access', async (store) => {
+    assert.deepEqual(catalogFor(store, gm).settings, {
+      allowTier2: true,
+      allowTier3: true,
+      allowTier4: true,
+      allowTier5: true,
+    }, 'для старых комнат все ранги по умолчанию открыты');
+
+    const tier2 = createTierEntry(store, 2);
+    const tier3 = createTierEntry(store, 3);
+    const tier4 = createTierEntry(store, 4);
+    const tier5 = createTierEntry(store, 5);
+    const lowTier = catalogFor(store, gm).entries.find(
+      (entry) => entry.scope === 'player' && entry.tier !== null && entry.tier < 2 && entry.mechanicId === null,
+    );
+    assert.ok(lowTier, 'в каталоге есть способность 1-го ранга');
+
+    const sheetId = await createCharacter(store, player, 'Доступ');
+    const add = (presetId: string) => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:catalog:add',
+      sheetId,
+      entries: [{ presetId }],
+    });
+
+    await add(tier2);
+    assert.ok(
+      dataOf(store, sheetId).abilities.some((ability) => ability.catalogPresetId === tier2),
+      'при открытом доступе игрок добавляет способность 2-го ранга',
+    );
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier3: false, allowTier4: false },
+    });
+
+    const restricted = catalogFor(store, player);
+    assert.deepEqual(restricted.settings, {
+      allowTier2: true,
+      allowTier3: false,
+      allowTier4: false,
+      allowTier5: true,
+    });
+    const visibleTiers = new Set(restricted.entries
+      .filter((entry) => entry.section === 'personal_ichigo' && entry.mechanicId === null)
+      .map((entry) => entry.tier));
+    assert.ok(visibleTiers.has(2), '2-й ранг остаётся виден');
+    assert.ok(!visibleTiers.has(3), '3-й ранг скрыт в снимке игрока');
+    assert.ok(!visibleTiers.has(4), '4-й ранг скрыт в снимке игрока');
+    assert.ok(visibleTiers.has(5), '5-й ранг остаётся виден');
+    assert.ok(
+      lowTier && restricted.entries.some((entry) => entry.id === lowTier.id),
+      'способности 1-го ранга остаются доступны',
+    );
+    assert.ok(
+      [tier3, tier4, tier5].every((id) => catalogFor(store, gm).entries.some((entry) => entry.id === id)),
+      'GM продолжает видеть все ранги',
+    );
+    assert.ok(
+      dataOf(store, sheetId).abilities.some((ability) => ability.catalogPresetId === tier2),
+      'уже добавленная способность не исчезает с листа',
+    );
+
+    await assert.rejects(() => add(tier3), /3-го ранга/, 'прямая команда не обходит запрет 3-го ранга');
+    await assert.rejects(() => add(tier4), /4-го ранга/, 'прямая команда не обходит запрет 4-го ранга');
+    const tier5Added = await add(tier5) as { added: number };
+    assert.equal(tier5Added.added, 1, '5-й ранг по-прежнему добавляется');
+    await add(tier2);
+    await add(lowTier!.id);
+
+    const gmSheetId = await createCharacter(store, gm, 'Мастер');
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:catalog:add',
+      sheetId: gmSheetId,
+      entries: [{ presetId: tier3 }, { presetId: tier4 }],
+    });
+    assert.ok(
+      [tier3, tier4].every((id) => dataOf(store, gmSheetId).abilities.some((ability) => ability.catalogPresetId === id)),
+      'GM добавляет закрытые для игроков ранги',
+    );
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier2: false, allowTier3: true, allowTier4: true, allowTier5: false },
+    });
+    const swapped = catalogFor(store, player);
+    assert.deepEqual(swapped.settings, {
+      allowTier2: false,
+      allowTier3: true,
+      allowTier4: true,
+      allowTier5: false,
+    });
+    const swappedTiers = new Set(swapped.entries
+      .filter((entry) => entry.section === 'personal_ichigo' && entry.mechanicId === null)
+      .map((entry) => entry.tier));
+    assert.ok(!swappedTiers.has(2) && !swappedTiers.has(5), '2-й и 5-й ранги скрыты');
+    assert.ok(swappedTiers.has(3) && swappedTiers.has(4), '3-й и 4-й ранги видны');
+    await assert.rejects(() => add(tier2), /2-го ранга/);
+    await assert.rejects(() => add(tier5), /5-го ранга/);
+    const tier3Added = await add(tier3) as { added: number };
+    const tier4Added = await add(tier4) as { added: number };
+    assert.equal(tier3Added.added, 1, '3-й ранг добавляется после открытия');
+    assert.equal(tier4Added.added, 1, '4-й ранг добавляется после открытия');
+
+    assert.throws(
+      () => executeBleachCatalogCommand(store, player, {
+        type: 'catalog:settings:update',
+        changes: { allowTier2: true },
+      }),
+      /только ведущий/,
+      'настройку меняет только GM',
+    );
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier2: true, allowTier3: true, allowTier4: true, allowTier5: true },
+    });
+    const reopened = catalogFor(store, player);
+    assert.ok(
+      [tier2, tier3, tier4, tier5].every((id) => reopened.entries.some((entry) => entry.id === id)),
+      'после повторного открытия все ранги снова видны игроку',
+    );
+  }));
+
+test('каталог: закрытие одного ранга скрывает только изображения записей этого ранга', () =>
+  withStore('tier-assets', async (store) => {
+    store.createAsset({ id: 'tier-art', sha256: 'sha-tier-art', mimeType: 'image/png', originalName: 'tier.png', size: 8, width: 4, height: 4 });
+    createTierEntry(store, 4, 'tier-art');
+    assert.equal(store.canReadAsset('tier-art', player), true, 'при открытом доступе изображение читается');
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier5: false },
+    });
+    assert.equal(store.canReadAsset('tier-art', player), true, 'закрытие другого ранга не скрывает изображение');
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier4: false },
+    });
+    assert.equal(store.canReadAsset('tier-art', player), false, 'закрытый 4-й ранг скрывает изображение');
+    assert.equal(store.canReadAsset('tier-art', gm), true, 'GM всегда читает изображение');
+
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier4: true },
+    });
+    assert.equal(store.canReadAsset('tier-art', player), true, 'открытие ранга возвращает изображение');
+  }));
+
+test('каталог: настройки каждого ранга сохраняются после перезапуска комнаты', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tabletop-bleach-v4-tier-restart-'));
+  let store: RoomStore | undefined;
+  try {
+    store = new RoomStore(dir, 'Bleach-WTM');
+    store.initializeSystem('bleach-wtm', '1.3.0');
+    assert.deepEqual(catalogFor(store, gm).settings, {
+      allowTier2: true,
+      allowTier3: true,
+      allowTier4: true,
+      allowTier5: true,
+    });
+    createTierEntry(store, 5);
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier3: false, allowTier5: false },
+    });
+    store.close();
+    store = undefined;
+
+    store = new RoomStore(dir, 'Bleach-WTM');
+    const restored = catalogFor(store, player);
+    assert.deepEqual(restored.settings, {
+      allowTier2: true,
+      allowTier3: false,
+      allowTier4: true,
+      allowTier5: false,
+    }, 'настройки каждого ранга читаются после перезапуска');
+    assert.ok(
+      !restored.entries.some((entry) => entry.tier === 3),
+      'закрытый 3-й ранг применяется сразу после перезапуска',
+    );
+    assert.ok(
+      !restored.entries.some((entry) => entry.tier === 5),
+      'закрытый 5-й ранг применяется сразу после перезапуска',
+    );
+  } finally {
+    store?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('каталог: старый общий ключ доступа 2+ используется как запасное значение', () =>
+  withStore('tier-legacy', async (store) => {
+    store.db.prepare("INSERT OR REPLACE INTO bleach_catalog_meta (key, value) VALUES ('allow_high_tier_abilities', '0')").run();
+    assert.deepEqual(catalogFor(store, player).settings, {
+      allowTier2: false,
+      allowTier3: false,
+      allowTier4: false,
+      allowTier5: false,
+    }, 'старый закрытый ключ закрывает все ранги 2–5');
+    executeBleachCatalogCommand(store, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier2: true },
+    });
+    assert.deepEqual(catalogFor(store, player).settings, {
+      allowTier2: true,
+      allowTier3: false,
+      allowTier4: false,
+      allowTier5: false,
+    }, 'новый ключ перекрывает старое значение только для своего ранга');
+  }));
+
+test('каталог: настройки рангов не влияют на другие комнаты', () => {
+  const firstDir = mkdtempSync(join(tmpdir(), 'tabletop-bleach-v4-tier-room-a-'));
+  const secondDir = mkdtempSync(join(tmpdir(), 'tabletop-bleach-v4-tier-room-b-'));
+  let first: RoomStore | undefined;
+  let second: RoomStore | undefined;
+  try {
+    first = new RoomStore(firstDir, 'Bleach-WTM');
+    first.initializeSystem('bleach-wtm', '1.3.0');
+    second = new RoomStore(secondDir, 'Bleach-WTM');
+    second.initializeSystem('bleach-wtm', '1.3.0');
+
+    executeBleachCatalogCommand(first, gm, {
+      type: 'catalog:settings:update',
+      changes: { allowTier4: false, allowTier5: false },
+    });
+
+    assert.deepEqual(catalogFor(first, player).settings, {
+      allowTier2: true,
+      allowTier3: true,
+      allowTier4: false,
+      allowTier5: false,
+    });
+    assert.deepEqual(catalogFor(second, player).settings, {
+      allowTier2: true,
+      allowTier3: true,
+      allowTier4: true,
+      allowTier5: true,
+    }, 'другая комната сохраняет открытый доступ ко всем рангам');
+    assert.ok(
+      catalogFor(second, player).entries.some((entry) => entry.tier === 3),
+      'в другой комнате способности 3-го ранга остаются видны игроку',
+    );
+  } finally {
+    first?.close();
+    second?.close();
+    rmSync(firstDir, { recursive: true, force: true });
+    rmSync(secondDir, { recursive: true, force: true });
+  }
+});
 
 test('каталог: CRUD, перенос между разделами и drag-and-drop порядок', () =>
   withStore('crud', async (store) => {

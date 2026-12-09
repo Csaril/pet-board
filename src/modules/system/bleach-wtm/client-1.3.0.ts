@@ -28,6 +28,7 @@ import {
   BLEACH_WTM_ATTRIBUTE_DEFINITIONS,
   BLEACH_WTM_CATEGORY_KEYS,
   BLEACH_WTM_CATEGORY_LABELS,
+  BLEACH_WTM_EFFECT_COST_LABELS,
   BLEACH_WTM_LIMITS,
   BLEACH_WTM_SKILL_DEFINITIONS,
   BleachWtmSheetSchemaError,
@@ -41,6 +42,8 @@ import {
   defaultBleachWtmRollPresetOptions,
   type BleachWtmAbility,
   type BleachWtmAbilityFolder,
+  type BleachWtmEffectCostResource,
+  type BleachWtmPresetEffectCost,
   type BleachWtmRollPreset,
   type BleachWtmRollPresetOptions,
   type BleachWtmV4SheetData,
@@ -136,6 +139,7 @@ export function createClientModule(): SystemClientModule {
     rollType: 'check' | 'attack';
     options: BleachWtmRollPresetOptions;
     reiatsuCost: number;
+    effectCosts: BleachWtmPresetEffectCost[];
   } | undefined;
   let presetDialog: HTMLDialogElement | undefined;
   let expenseEditor: { id?: string; name: string; description: string; amount: number } | undefined;
@@ -1874,6 +1878,33 @@ export function createClientModule(): SystemClientModule {
     return section;
   }
 
+  /** Counters that actually exist on this character's special-effects bar. */
+  function availableEffectCostResources(data: BleachWtmV4SheetData): BleachWtmEffectCostResource[] {
+    const result: BleachWtmEffectCostResource[] = [];
+    if (bleachWtmHasRevancha(data)) result.push('revancha');
+    if (bleachWtmHasCombo(data)) result.push('combo');
+    if (bleachWtmHasDragonScales(data)) result.push('dragonScales');
+    if (bleachWtmHasGinto(data)) result.push('ginto');
+    return result;
+  }
+
+  /**
+   * Drops costs whose counter disappeared from the sheet and keeps the list
+   * unique and valid. Current values are never copied into the preset.
+   */
+  function normalizePresetEffectCosts(data: BleachWtmV4SheetData): BleachWtmPresetEffectCost[] {
+    const editor = presetEditor;
+    if (!editor) return [];
+    const available = availableEffectCostResources(data);
+    const seen = new Set<BleachWtmEffectCostResource>();
+    return editor.effectCosts.filter((cost) => {
+      if (!available.includes(cost.resource) || seen.has(cost.resource)) return false;
+      if (!Number.isSafeInteger(cost.amount) || cost.amount < 1 || cost.amount > BLEACH_WTM_LIMITS.statMax) return false;
+      seen.add(cost.resource);
+      return true;
+    });
+  }
+
   function presetSelectionLabel(data: BleachWtmV4SheetData, selection: readonly BleachStatRef[]): string {
     return selection.map((entry) => {
       if (entry.kind === 'attribute') {
@@ -2008,6 +2039,7 @@ export function createClientModule(): SystemClientModule {
   ): HTMLElement {
     const editor = presetEditor!;
     editor.abilityIds = editor.abilityIds.filter((id) => !id || data.abilities.some((ability) => ability.id === id));
+    editor.effectCosts = normalizePresetEffectCosts(data);
     sanitizePresetOptions(data, editor);
 
     const form = el('div', 'bleach-wtm-preset-editor-form');
@@ -2088,6 +2120,74 @@ export function createClientModule(): SystemClientModule {
       modifierGrid.append(labeled('Модификатор урона оружия', attackDamageInput));
     }
     modifierBox.append(modifierGrid);
+
+    const effectCostBox = el('div', 'bleach-wtm-preset-effects');
+    effectCostBox.append(el('span', 'bleach-wtm-field-label', 'Расход особых эффектов'));
+    effectCostBox.append(el(
+      'p',
+      'panel-note',
+      'Списывается с текущих счётчиков листа при использовании пресета. Значение в пресете не сохраняется.',
+    ));
+    const availableEffectCosts = availableEffectCostResources(data);
+    if (!availableEffectCosts.length) {
+      effectCostBox.append(el('p', 'panel-note', 'На листе нет доступных счётчиков особых эффектов.'));
+    } else {
+      const effectSlots = el('div', 'bleach-wtm-preset-effect-slots');
+      editor.effectCosts.forEach((cost, index) => {
+        const row = el('div', 'bleach-wtm-preset-effect-slot');
+        const select = document.createElement('select');
+        select.title = 'Счётчик особого эффекта';
+        select.setAttribute('aria-label', 'Счётчик особого эффекта');
+        for (const resource of availableEffectCosts) {
+          if (resource !== cost.resource && editor.effectCosts.some((entry) => entry.resource === resource)) continue;
+          const option = document.createElement('option');
+          option.value = resource;
+          option.textContent = BLEACH_WTM_EFFECT_COST_LABELS[resource];
+          option.selected = resource === cost.resource;
+          select.append(option);
+        }
+        select.value = cost.resource;
+        select.addEventListener('change', () => {
+          if (!availableEffectCosts.includes(select.value as BleachWtmEffectCostResource)) return;
+          editor.effectCosts[index] = {
+            ...editor.effectCosts[index]!,
+            resource: select.value as BleachWtmEffectCostResource,
+          };
+          refresh();
+        });
+        const amountInput = buildPresetNumberInput(
+          cost.amount,
+          1,
+          BLEACH_WTM_LIMITS.statMax,
+          (value) => { cost.amount = value; },
+        );
+        amountInput.title = `Сколько «${BLEACH_WTM_EFFECT_COST_LABELS[cost.resource]}» списать при использовании`;
+        amountInput.setAttribute('aria-label', `Количество: ${BLEACH_WTM_EFFECT_COST_LABELS[cost.resource]}`);
+        const remove = el('button', 'bleach-wtm-preset-effect-remove', '×');
+        remove.type = 'button';
+        remove.title = 'Удалить расход';
+        remove.setAttribute('aria-label', 'Удалить расход счётчика');
+        remove.addEventListener('click', () => {
+          editor.effectCosts.splice(index, 1);
+          refresh();
+        });
+        row.append(select, amountInput, remove);
+        effectSlots.append(row);
+      });
+      effectCostBox.append(effectSlots);
+      const add = el('button', 'secondary bleach-wtm-preset-effect-add', '＋ Добавить расход');
+      add.type = 'button';
+      add.disabled = editor.effectCosts.length >= availableEffectCosts.length;
+      add.addEventListener('click', () => {
+        const unused = availableEffectCosts.find(
+          (resource) => !editor.effectCosts.some((cost) => cost.resource === resource),
+        );
+        if (!unused) return;
+        editor.effectCosts.push({ resource: unused, amount: 1 });
+        refresh();
+      });
+      effectCostBox.append(add);
+    }
 
     const mechanicDefinitions = bleachWtmRollOptions(data.abilities)
       .filter((definition) => definition.context === editor.rollType);
@@ -2191,7 +2291,7 @@ export function createClientModule(): SystemClientModule {
       abilityBox.append(add);
     }
 
-    form.append(fields, selectionBox, modifierBox);
+    form.append(fields, selectionBox, modifierBox, effectCostBox);
     if (mechanicsBox) form.append(mechanicsBox);
     form.append(abilityBox);
     return form;
@@ -2266,6 +2366,26 @@ export function createClientModule(): SystemClientModule {
       return false;
     }
     const abilityIds = editor.abilityIds.filter((id) => data.abilities.some((ability) => ability.id === id));
+    const effectCosts: BleachWtmPresetEffectCost[] = [];
+    const availableEffectCosts = new Set(availableEffectCostResources(data));
+    const usedEffectCosts = new Set<BleachWtmEffectCostResource>();
+    for (const cost of editor.effectCosts) {
+      const label = BLEACH_WTM_EFFECT_COST_LABELS[cost.resource];
+      if (!availableEffectCosts.has(cost.resource)) {
+        services().message(`Счётчик «${label}» больше не доступен на листе. Удалите этот расход.`, true);
+        return false;
+      }
+      if (usedEffectCosts.has(cost.resource)) {
+        services().message(`Счётчик «${label}» указан в пресете более одного раза.`, true);
+        return false;
+      }
+      if (!Number.isSafeInteger(cost.amount) || cost.amount < 1 || cost.amount > BLEACH_WTM_LIMITS.statMax) {
+        services().message(`Количество для «${label}» должно быть целым положительным числом.`, true);
+        return false;
+      }
+      usedEffectCosts.add(cost.resource);
+      effectCosts.push({ resource: cost.resource, amount: cost.amount });
+    }
     const payload = {
       name,
       abilityIds,
@@ -2273,6 +2393,7 @@ export function createClientModule(): SystemClientModule {
       rollType: editor.rollType,
       options,
       reiatsuCost: editor.reiatsuCost,
+      effectCosts,
     };
     const ok = editor.id
       ? await sendSheetCommand('sheet:bleach:preset:update', { id: editor.id, changes: payload })
@@ -2303,6 +2424,7 @@ export function createClientModule(): SystemClientModule {
           rollType: preset.rollType,
           options: { ...defaultBleachWtmRollPresetOptions(), ...preset.options },
           reiatsuCost: preset.reiatsuCost ?? 0,
+          effectCosts: (preset.effectCosts ?? []).map((cost) => ({ ...cost })),
         }
       : {
           name: '',
@@ -2311,6 +2433,7 @@ export function createClientModule(): SystemClientModule {
           rollType: 'check',
           options: defaultBleachWtmRollPresetOptions(),
           reiatsuCost: 0,
+          effectCosts: [],
         };
     sanitizePresetOptions(data, presetEditor);
 
@@ -2414,6 +2537,13 @@ export function createClientModule(): SystemClientModule {
     }
     if (preset.rollType === 'attack' && preset.options.heiligPfeil) {
       badges.append(el('span', 'bleach-wtm-preset-option-badge', `Heilig Pfeil ${preset.options.heiligPfeil}`));
+    }
+    for (const cost of preset.effectCosts ?? []) {
+      badges.append(el(
+        'span',
+        'bleach-wtm-preset-effect-badge',
+        `${BLEACH_WTM_EFFECT_COST_LABELS[cost.resource]} −${cost.amount}`,
+      ));
     }
     titleWrap.append(badges);
     head.append(titleWrap);

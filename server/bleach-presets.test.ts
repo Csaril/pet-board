@@ -496,7 +496,55 @@ test('пресет не ограничивает число способност
     });
     assert.equal(roll.reference?.itemId, abilityIds[0]);
     assert.equal(roll.bleachRoll?.linkedAbilities?.length, abilityIds.length - 1);
+    assert.equal(roll.bleachRoll?.abilityReferences?.length, abilityIds.length, 'все способности пресета попадают в один бросок');
+    assert.deepEqual(
+      roll.bleachRoll?.abilityReferences?.map((entry) => entry.itemId),
+      abilityIds,
+      'порядок ссылок совпадает с порядком способностей в пресете',
+    );
     assert.equal(store.getDiceRolls().length, 0, 'все способности попадают в один результат броска');
+  }));
+
+test('несколько способностей пресета дают отдельные описания и ссылки в каждом повторном броске', () =>
+  withStore('multi-ability-references', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Ссылки');
+    storeData(store, sheetId, rollData());
+    const first = await createAbility(store, sheetId, 'Первая');
+    const second = await createAbility(store, sheetId, 'Вторая');
+    const presetId = await createPreset(store, player, sheetId, {
+      name: 'Две способности',
+      abilityIds: [second, first],
+    });
+
+    const run = (requestId: string) => bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId, requestId },
+    });
+
+    const firstRoll = run('multi-ref-1');
+    const secondRoll = run('multi-ref-2');
+    for (const roll of [firstRoll, secondRoll]) {
+      const references = roll.bleachRoll?.abilityReferences ?? [];
+      assert.equal(references.length, 2, 'обе способности остаются в одном сообщении');
+      assert.deepEqual(references.map((entry) => entry.name), ['Вторая', 'Первая'], 'порядок задан пресетом');
+      assert.deepEqual(references.map((entry) => entry.itemId), [second, first]);
+      assert.deepEqual(
+        references.map((entry) => entry.description),
+        ['Вторая description', 'Первая description'],
+        'у каждой способности своё описание',
+      );
+      assert.equal(references.every((entry) => entry.type === 'ability' && entry.sheetId === sheetId), true);
+      assert.equal(roll.reference?.itemId, second, 'основная ссылка указывает на первую способность пресета');
+    }
+
+    store.saveDiceRoll(firstRoll);
+    store.saveDiceRoll(secondRoll);
+    const history = store.getDiceRolls();
+    assert.equal(history.length, 2);
+    assert.equal(history.every((entry) => entry.bleachRoll?.abilityReferences?.length === 2), true);
   }));
 
 test('бросок по пресету использует сохранённую комбинацию, актуальные характеристики и динамический модификатор', () =>
@@ -524,6 +572,7 @@ test('бросок по пресету использует сохранённу
     assert.equal(roll.bleachRoll?.diceCount, 7);
     assert.equal(roll.bleachRoll?.presetName, 'Сохранённый бросок');
     assert.equal(roll.reference, null, 'без основной способности карточка способности не создаётся');
+    assert.equal(roll.bleachRoll?.abilityReferences, undefined, 'без способностей нет дополнительных карточек');
 
     // Клиент не может подменить сохранённую конфигурацию.
     assert.throws(() => bleachV4.createRoll!({
@@ -881,6 +930,357 @@ test('стоимость пресета складывается с Heilig Pfeil
       command: { type: 'dice:bleach', sheetId, presetId },
     }), /Недостаточно текущего Реяцу/);
     assert.equal(dataOf(store, sheetId).resources.reiatsu, 6, 'Heilig Pfeil не списывается, если не хватает на всю стоимость');
+  }));
+
+/* ---------- Special-effect counter cost ---------- */
+
+function effectCostData(
+  mechanics: BleachWtmMechanicId[],
+  resources: Partial<BleachWtmV4SheetData['resources']> = {},
+): BleachWtmV4SheetData {
+  const data = rollData();
+  // High mental attribute keeps max Reiatsu above every test value.
+  data.attributes.wits = 5;
+  data.abilities = mechanics.map((mechanicId, index) => mechanicAbility(mechanicId, index));
+  data.resources = { ...data.resources, ...resources };
+  return data;
+}
+
+test('старые пресеты без расхода счётчиков и некорректные записи безопасно нормализуются', () => {
+  const raw = createDefaultBleachWtmV4SheetData() as unknown as Record<string, unknown>;
+  const base = preset('legacy-effect-cost') as unknown as Record<string, unknown>;
+  raw.presets = [base];
+  assert.equal(parseBleachWtmV4SheetData(raw).presets?.[0]?.effectCosts, undefined);
+
+  raw.presets = [{
+    ...base,
+    effectCosts: [
+      { resource: 'revancha', amount: 2 },
+      { resource: 'revancha', amount: 3 },
+      { resource: 'unknown', amount: 1 },
+      { resource: 'combo', amount: 0 },
+      { resource: 'ginto', amount: -2 },
+      { resource: 'dragonScales', amount: 2.5 },
+      { resource: 'combo', amount: BLEACH_WTM_LIMITS.statMax + 10 },
+    ],
+  }];
+  assert.deepEqual(parseBleachWtmV4SheetData(raw).presets?.[0]?.effectCosts, [
+    { resource: 'revancha', amount: 5 },
+    { resource: 'combo', amount: BLEACH_WTM_LIMITS.statMax },
+  ]);
+});
+
+test('расход счётчиков сохраняется, редактируется, очищается и валидируется', () =>
+  withStore('effect-cost-crud', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Счётчики');
+    storeData(store, sheetId, effectCostData(
+      [BLEACH_WTM_MECHANIC_IDS.chadRevancha, BLEACH_WTM_MECHANIC_IDS.ishidaGinto],
+      { revancha: 3, ginto: 2 },
+    ));
+    const presetId = await createPreset(store, player, sheetId, {
+      name: 'Два счётчика',
+      effectCosts: [
+        { resource: 'revancha', amount: 1 },
+        { resource: 'ginto', amount: 2 },
+      ],
+    });
+    assert.deepEqual(
+      dataOf(store, sheetId).presets?.find((entry) => entry.id === presetId)?.effectCosts,
+      [
+        { resource: 'revancha', amount: 1 },
+        { resource: 'ginto', amount: 2 },
+      ],
+      'в пресете хранятся только ключи ресурсов и количества',
+    );
+
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:update',
+      sheetId,
+      id: presetId,
+      changes: { effectCosts: [{ resource: 'ginto', amount: 1 }] },
+    });
+    assert.deepEqual(
+      dataOf(store, sheetId).presets?.find((entry) => entry.id === presetId)?.effectCosts,
+      [{ resource: 'ginto', amount: 1 }],
+      'редактирование заменяет список расходов',
+    );
+
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:update',
+      sheetId,
+      id: presetId,
+      changes: { effectCosts: [] },
+    });
+    assert.equal(
+      dataOf(store, sheetId).presets?.find((entry) => entry.id === presetId)?.effectCosts,
+      undefined,
+      'пустой список убирает настройку и возвращает прежнее поведение',
+    );
+
+    await assert.rejects(
+      () => executeSheetCommand(store, player, {
+        type: 'sheet:bleach:preset:update',
+        sheetId,
+        id: presetId,
+        changes: { effectCosts: [{ resource: 'combo', amount: 1 }] },
+      }),
+      /отсутствует на листе/i,
+      'нельзя настроить отсутствующий на листе счётчик',
+    );
+    await assert.rejects(
+      () => executeSheetCommand(store, player, {
+        type: 'sheet:bleach:preset:update',
+        sheetId,
+        id: presetId,
+        changes: { effectCosts: [{ resource: 'revancha', amount: 0 }] },
+      }),
+      /количество/i,
+      'нулевой расход отклоняется',
+    );
+    await assert.rejects(
+      () => executeSheetCommand(store, player, {
+        type: 'sheet:bleach:preset:update',
+        sheetId,
+        id: presetId,
+        changes: {
+          effectCosts: [
+            { resource: 'revancha', amount: 1 },
+            { resource: 'revancha', amount: 2 },
+          ],
+        },
+      }),
+      /более одного раза/i,
+      'один счётчик нельзя указать дважды',
+    );
+  }));
+
+test('пресет списывает Реяцу и счётчик особым эффектом одним действием', () =>
+  withStore('effect-cost-apply', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Оплата');
+    storeData(store, sheetId, effectCostData(
+      [BLEACH_WTM_MECHANIC_IDS.chadRevancha],
+      { reiatsu: 8, revancha: 3 },
+    ));
+    const presetId = await createPreset(store, player, sheetId, {
+      name: 'Платный приём',
+      reiatsuCost: 2,
+      effectCosts: [{ resource: 'revancha', amount: 1 }],
+    });
+
+    const roll = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId, requestId: 'effect-cost-1' },
+    });
+    assert.ok(roll);
+    let after = dataOf(store, sheetId);
+    assert.equal(after.resources.reiatsu, 6, 'Реяцу списывается');
+    assert.equal(after.resources.revancha, 2, 'счётчик списывается вместе с Реяцу');
+
+    store.saveDiceRoll(roll);
+    const repeated = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId, requestId: 'effect-cost-1' },
+    });
+    assert.equal(repeated.id, roll.id);
+    after = dataOf(store, sheetId);
+    assert.equal(after.resources.reiatsu, 6, 'повторный requestId не списывает Реяцу');
+    assert.equal(after.resources.revancha, 2, 'повторный requestId не списывает счётчик');
+
+    bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId, requestId: 'effect-cost-2' },
+    });
+    after = dataOf(store, sheetId);
+    assert.equal(after.resources.reiatsu, 4);
+    assert.equal(after.resources.revancha, 1);
+  }));
+
+test('пресет списывает несколько счётчиков разных эффектов атомарно', () =>
+  withStore('effect-cost-multiple', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Много');
+    storeData(store, sheetId, effectCostData(
+      [
+        BLEACH_WTM_MECHANIC_IDS.chadRevancha,
+        BLEACH_WTM_MECHANIC_IDS.ichigoFuriousFighter,
+        BLEACH_WTM_MECHANIC_IDS.inoueDragonPrincess,
+        BLEACH_WTM_MECHANIC_IDS.ishidaGinto,
+      ],
+      { reiatsu: 8, revancha: 3, combo: 4, dragonScales: 5, ginto: 2 },
+    ));
+    const presetId = await createPreset(store, player, sheetId, {
+      effectCosts: [
+        { resource: 'revancha', amount: 2 },
+        { resource: 'combo', amount: 1 },
+        { resource: 'dragonScales', amount: 3 },
+        { resource: 'ginto', amount: 1 },
+      ],
+    });
+
+    bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId },
+    });
+    const after = dataOf(store, sheetId).resources;
+    assert.deepEqual(
+      {
+        reiatsu: after.reiatsu,
+        revancha: after.revancha,
+        combo: after.combo,
+        dragonScales: after.dragonScales,
+        ginto: after.ginto,
+      },
+      { reiatsu: 8, revancha: 1, combo: 3, dragonScales: 2, ginto: 1 },
+      'каждый настроенный счётчик списан ровно на своё количество',
+    );
+  }));
+
+test('нехватка одного счётчика отменяет весь пресет и не списывает Реяцу', () =>
+  withStore('effect-cost-insufficient', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Нехватка');
+    storeData(store, sheetId, effectCostData(
+      [BLEACH_WTM_MECHANIC_IDS.chadRevancha, BLEACH_WTM_MECHANIC_IDS.ishidaGinto],
+      { reiatsu: 8, revancha: 3, ginto: 0 },
+    ));
+    const presetId = await createPreset(store, player, sheetId, {
+      reiatsuCost: 2,
+      effectCosts: [
+        { resource: 'revancha', amount: 1 },
+        { resource: 'ginto', amount: 1 },
+      ],
+    });
+
+    assert.throws(
+      () => bleachV4.createRoll!({
+        store,
+        identity: player,
+        activeSystem,
+        randomInt: (min: number) => min,
+        command: { type: 'dice:bleach', sheetId, presetId },
+      }),
+      /Недостаточно «Гинто»/,
+    );
+    const after = dataOf(store, sheetId);
+    assert.equal(after.resources.revancha, 3, 'первый счётчик не списан частично');
+    assert.equal(after.resources.ginto, 0);
+    assert.equal(after.resources.reiatsu, 8, 'Реяцу не списывается при неудаче');
+    assert.equal(store.getDiceRolls().length, 0, 'ложный бросок не создаётся');
+  }));
+
+test('удалённый эффект или счётчик отменяет пресет без частичного списания', () =>
+  withStore('effect-cost-removed', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Удаление');
+    const data = effectCostData(
+      [BLEACH_WTM_MECHANIC_IDS.chadRevancha, BLEACH_WTM_MECHANIC_IDS.ishidaGinto],
+      { reiatsu: 8, revancha: 3, ginto: 2 },
+    );
+    storeData(store, sheetId, data);
+    const presetId = await createPreset(store, player, sheetId, {
+      reiatsuCost: 2,
+      effectCosts: [
+        { resource: 'revancha', amount: 1 },
+        { resource: 'ginto', amount: 1 },
+      ],
+    });
+
+    // Removing the mechanic is how a special effect with its counter
+    // disappears from the character sheet.
+    const afterRemoval = dataOf(store, sheetId);
+    afterRemoval.abilities = afterRemoval.abilities.filter(
+      (ability) => ability.mechanicId !== BLEACH_WTM_MECHANIC_IDS.ishidaGinto,
+    );
+    storeData(store, sheetId, afterRemoval);
+
+    assert.throws(
+      () => bleachV4.createRoll!({
+        store,
+        identity: player,
+        activeSystem,
+        randomInt: (min: number) => min,
+        command: { type: 'dice:bleach', sheetId, presetId },
+      }),
+      /Счётчик «Гинто» отсутствует на листе/i,
+    );
+    const after = dataOf(store, sheetId);
+    assert.equal(after.resources.revancha, 3, 'оставшийся счётчик не списан');
+    assert.equal(after.resources.reiatsu, 8, 'Реяцу не списывается');
+  }));
+
+test('переименование эффекта не ломает сохранённую связь со счётчиком', () =>
+  withStore('effect-cost-rename', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Переименование');
+    storeData(store, sheetId, effectCostData(
+      [BLEACH_WTM_MECHANIC_IDS.ishidaGinto],
+      { reiatsu: 8, ginto: 2 },
+    ));
+    const presetId = await createPreset(store, player, sheetId, {
+      effectCosts: [{ resource: 'ginto', amount: 1 }],
+    });
+
+    const renamed = dataOf(store, sheetId);
+    const ability = renamed.abilities.find(
+      (entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.ishidaGinto,
+    );
+    assert.ok(ability);
+    ability.name = 'Гинто (переименовано)';
+    ability.description = 'Новое описание';
+    storeData(store, sheetId, renamed);
+
+    bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId },
+    });
+    assert.equal(dataOf(store, sheetId).resources.ginto, 1, 'ссылка использует стабильный ключ ресурса');
+  }));
+
+test('два участника не могут потратить один последний заряд', () =>
+  withStore('effect-cost-concurrent', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Последний заряд');
+    storeData(store, sheetId, effectCostData(
+      [BLEACH_WTM_MECHANIC_IDS.chadRevancha],
+      { reiatsu: 8, revancha: 1 },
+    ));
+    const presetId = await createPreset(store, player, sheetId, {
+      effectCosts: [{ resource: 'revancha', amount: 1 }],
+    });
+
+    const first = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem,
+      randomInt: (min: number) => min,
+      command: { type: 'dice:bleach', sheetId, presetId, requestId: 'last-charge-player' },
+    });
+    store.saveDiceRoll(first);
+    assert.equal(dataOf(store, sheetId).resources.revancha, 0);
+
+    assert.throws(
+      () => bleachV4.createRoll!({
+        store,
+        identity: gm,
+        activeSystem,
+        randomInt: (min: number) => min,
+        command: { type: 'dice:bleach', sheetId, presetId, requestId: 'last-charge-gm' },
+      }),
+      /Недостаточно «Revancha»/,
+      'второй участник видит уже списанное серверное значение',
+    );
+    assert.equal(dataOf(store, sheetId).resources.revancha, 0, 'значение не уходит в минус');
+    assert.equal(store.getDiceRolls().length, 1, 'неуспешный бросок не попадает в историю');
   }));
 
 /* ---------- Roll history ---------- */

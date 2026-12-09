@@ -102,9 +102,43 @@ export interface BleachCatalogCategory {
   sectionId: BleachCatalogSectionId | null;
 }
 
+/**
+ * Room-level catalog access rules. Each personal rank from 2 to 5 has its own
+ * switch; ranks 0 and 1 are always available to players. Every flag defaults
+ * to true for rooms created before these settings existed.
+ */
+export interface BleachCatalogSettings {
+  allowTier2: boolean;
+  allowTier3: boolean;
+  allowTier4: boolean;
+  allowTier5: boolean;
+}
+
+/** Single place that maps an ability rank to the room access rules. */
+export function bleachCatalogTierAllowed(
+  settings: BleachCatalogSettings,
+  tier: BleachCatalogTier | null,
+): boolean {
+  switch (tier) {
+    case null:
+    case 0:
+    case 1:
+      return true;
+    case 2:
+      return settings.allowTier2;
+    case 3:
+      return settings.allowTier3;
+    case 4:
+      return settings.allowTier4;
+    case 5:
+      return settings.allowTier5;
+  }
+}
+
 export interface BleachCatalog {
   entries: BleachCatalogEntry[];
   categories: BleachCatalogCategory[];
+  settings: BleachCatalogSettings;
 }
 
 export type BleachCatalogAddEntry = { presetId: string };

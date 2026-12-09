@@ -445,6 +445,11 @@ export interface BleachRollDetails {
   dice: BleachRollDie[];
   /** Saved roll preset that produced this entry; absent for manual rolls. */
   presetName?: string;
+  /**
+   * Full snapshots of every ability selected in the preset, in preset order.
+   * Older entries may omit this and only carry the main `reference` snapshot.
+   */
+  abilityReferences?: SheetReferenceSnapshot[];
   /** Direct links of the main ability, frozen for the history card. */
   linkedAbilities?: Array<{ id: string; name: string }>;
 }

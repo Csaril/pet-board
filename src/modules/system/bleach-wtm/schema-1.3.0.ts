@@ -113,6 +113,41 @@ export function defaultBleachWtmRollPresetOptions(): BleachWtmRollPresetOptions 
 }
 
 /**
+ * Sheet resource counters exposed by the special-effects bar. These stable
+ * keys are the only values a preset may spend; display labels never leak into
+ * the saved preset, so renaming a counter cannot break the link.
+ */
+export type BleachWtmEffectCostResource = 'revancha' | 'combo' | 'dragonScales' | 'ginto';
+
+export const BLEACH_WTM_EFFECT_COST_RESOURCES = [
+  'revancha',
+  'combo',
+  'dragonScales',
+  'ginto',
+] as const satisfies readonly BleachWtmEffectCostResource[];
+
+export const BLEACH_WTM_EFFECT_COST_LABELS: Record<BleachWtmEffectCostResource, string> = {
+  revancha: 'Revancha',
+  combo: 'Комбо',
+  dragonScales: 'Чешуйки дракона',
+  ginto: 'Гинто',
+};
+
+export function isBleachWtmEffectCostResource(value: unknown): value is BleachWtmEffectCostResource {
+  return typeof value === 'string'
+    && (BLEACH_WTM_EFFECT_COST_RESOURCES as readonly string[]).includes(value);
+}
+
+/**
+ * One counter spent by a preset. Only the amount is stored; the current value
+ * is always read from the live sheet at execution time.
+ */
+export interface BleachWtmPresetEffectCost {
+  resource: BleachWtmEffectCostResource;
+  amount: number;
+}
+
+/**
  * A saved way to launch the existing `dice:bleach` roll. The preset stores the
  * user-configured numeric modifiers and mechanic toggles; automatic bonuses,
  * penalties, resources and ability effects are recalculated by the server on
@@ -137,6 +172,11 @@ export interface BleachWtmRollPreset {
    * defaults to zero so old presets keep working unchanged.
    */
   reiatsuCost?: number;
+  /**
+   * Special-effect counters spent when the preset is executed. Absent in
+   * legacy saves, so old presets keep working without any counter cost.
+   */
+  effectCosts?: BleachWtmPresetEffectCost[];
   orderIndex: number;
 }
 
@@ -494,6 +534,22 @@ function parsePresetOptions(raw: unknown): BleachWtmRollPresetOptions {
   };
 }
 
+function parsePresetEffectCosts(raw: unknown): BleachWtmPresetEffectCost[] {
+  if (!Array.isArray(raw)) return [];
+  const merged = new Map<BleachWtmEffectCostResource, number>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    if (!isBleachWtmEffectCostResource(entry.resource)) continue;
+    const amount = clampInt(entry.amount, 0, 0, BLEACH_WTM_LIMITS.statMax);
+    if (amount < 1) continue;
+    // Two rows may only appear in hand-edited data; merge them so a preset
+    // never spends the same counter twice while bypassing validation.
+    const next = Math.min(BLEACH_WTM_LIMITS.statMax, (merged.get(entry.resource) ?? 0) + amount);
+    merged.set(entry.resource, next);
+  }
+  return [...merged].map(([resource, amount]) => ({ resource, amount }));
+}
+
 function parsePresets(raw: unknown): BleachWtmRollPreset[] {
   if (!Array.isArray(raw)) return [];
   const list: BleachWtmRollPreset[] = [];
@@ -509,6 +565,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
       : entry.rollType === 'check' ? 'check' : null;
     if (!rollType) continue;
     const abilityIds = parsePresetAbilityIds(entry);
+    const effectCosts = parsePresetEffectCosts(entry.effectCosts);
     seen.add(id);
     list.push({
       id,
@@ -520,6 +577,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
       rollType,
       options: parsePresetOptions(entry.options),
       reiatsuCost: clampInt(entry.reiatsuCost, 0, 0, BLEACH_WTM_LIMITS.statMax),
+      ...(effectCosts.length ? { effectCosts } : {}),
       orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
     });
     if (list.length >= BLEACH_WTM_LIMITS.maxPresets) break;

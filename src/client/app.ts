@@ -2911,7 +2911,29 @@ function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
   return item;
 }
 
-function renderBleachAbilityContext(reference: NonNullable<DiceRollEntry['reference']>): HTMLElement {
+function abilityReferenceLink(
+  roll: DiceRollEntry,
+  reference: NonNullable<DiceRollEntry['reference']>,
+): { sheetId: string; abilityId: string } | null {
+  const sheetId = reference.sheetId ?? roll.characterId;
+  const abilityId = reference.itemId;
+  if (!sheetId || !abilityId) return null;
+  // A published NPC ability is a standalone card. Its deep link must not open
+  // the rest of the GM-owned NPC sheet for a player.
+  const referencedSheet = roomState?.sheets.find((entry) => entry.id === sheetId);
+  const hiddenNpcAbility = Boolean(
+    referencedSheet
+    && referencedSheet.systemId === 'bleach-wtm'
+    && referencedSheet.kind === 'token'
+    && identity?.role !== 'gm',
+  );
+  return hiddenNpcAbility ? null : { sheetId, abilityId };
+}
+
+function renderBleachAbilityContext(
+  roll: DiceRollEntry,
+  reference: NonNullable<DiceRollEntry['reference']>,
+): HTMLElement {
   const card = document.createElement('div');
   card.className = 'dice-entry-reference-card is-inline-ability';
   const head = document.createElement('div');
@@ -2924,12 +2946,20 @@ function renderBleachAbilityContext(reference: NonNullable<DiceRollEntry['refere
     image.loading = 'lazy';
     head.append(image);
   }
-  const name = document.createElement('strong');
+  const link = abilityReferenceLink(roll, reference);
+  const name = document.createElement(link ? 'a' : 'strong');
   name.className = 'dice-entry-reference-name';
   name.textContent = reference.name || 'Способность';
+  if (name instanceof HTMLAnchorElement && link) {
+    name.href = `#${sheetFocusHash(link.sheetId, 'abilities', link.abilityId)}`;
+    name.addEventListener('click', (event) => {
+      event.preventDefault();
+      openAbilityReference(roll, reference);
+    });
+  }
   head.append(name);
   card.append(head);
-  if (reference.description.trim()) {
+  if (reference.description?.trim()) {
     const description = document.createElement('div');
     description.className = 'dice-entry-reference-description';
     description.textContent = reference.description;
@@ -2967,7 +2997,14 @@ function renderBleachEntry(roll: DiceRollEntry): HTMLLIElement {
     detail.textContent = `${roll.characteristicName || 'Bleach-WTM'} · Успехов: ${roll.total}`;
     item.append(detail);
   }
-  if (roll.reference?.type === 'ability') item.append(renderBleachAbilityContext(roll.reference));
+  // New preset rolls carry every selected ability snapshot; older entries fall
+  // back to the single main reference. Descriptions stay inside this one entry.
+  const abilityReferences = roll.bleachRoll?.abilityReferences?.length
+    ? roll.bleachRoll.abilityReferences
+    : roll.reference?.type === 'ability' ? [roll.reference] : [];
+  for (const reference of abilityReferences) {
+    if (reference.type === 'ability') item.append(renderBleachAbilityContext(roll, reference));
+  }
   return item;
 }
 
@@ -3626,9 +3663,12 @@ function openMemoryReference(roll: DiceRollEntry): void {
   openSheetFocusLink(sheetId, 'memories', memoryId);
 }
 
-function openAbilityReference(roll: DiceRollEntry): void {
-  const sheetId = roll.reference?.sheetId ?? roll.characterId;
-  const abilityId = roll.reference?.itemId;
+function openAbilityReference(
+  roll: DiceRollEntry,
+  reference: DiceRollEntry['reference'] = roll.reference,
+): void {
+  const sheetId = reference?.sheetId ?? roll.characterId;
+  const abilityId = reference?.itemId;
   if (!sheetId || !abilityId) {
     showCanvasMessage('Ссылка на способность недоступна.', true);
     return;

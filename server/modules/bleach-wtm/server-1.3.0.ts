@@ -31,21 +31,30 @@ import {
 import {
   BLEACH_WTM_ABILITY_FOLDER_NAME_LIMIT,
   BLEACH_WTM_ABILITY_FOLDERS_MAX,
+  BLEACH_WTM_EFFECT_COST_LABELS,
+  BLEACH_WTM_EFFECT_COST_RESOURCES,
   BLEACH_WTM_LIMITS,
   BleachWtmSheetSchemaError,
+  bleachWtmHasCombo,
+  bleachWtmHasDragonScales,
+  bleachWtmHasGinto,
+  bleachWtmHasRevancha,
   calculateBleachWtmDerived,
   clampBleachWtmResources,
   createDefaultBleachWtmV4SheetData,
   defaultBleachWtmV4Characteristics,
   effectiveBleachWtmV4Gallery,
   isBleachWtmAttributeKey,
+  isBleachWtmEffectCostResource,
   isBleachWtmSkillKey,
   migrateBleachWtmToV4,
   parseBleachWtmV4SheetData,
   defaultBleachWtmRollPresetOptions,
   type BleachWtmAbility,
   type BleachWtmAbilityFolder,
+  type BleachWtmEffectCostResource,
   type BleachWtmExperienceExpense,
+  type BleachWtmPresetEffectCost,
   type BleachWtmRollPreset,
   type BleachWtmRollPresetOptions,
   type BleachWtmSpecialEffect,
@@ -257,6 +266,62 @@ function readPresetRollType(value: unknown): 'check' | 'attack' {
 function readPresetReiatsuCost(value: unknown): number {
   if (value === undefined) return 0;
   return integer(value, 'стоимость Реяцу', 0, BLEACH_WTM_LIMITS.statMax);
+}
+
+function effectCostResourceAvailable(
+  data: BleachWtmV4SheetData,
+  resource: BleachWtmEffectCostResource,
+): boolean {
+  switch (resource) {
+    case 'revancha': return bleachWtmHasRevancha(data);
+    case 'combo': return bleachWtmHasCombo(data);
+    case 'dragonScales': return bleachWtmHasDragonScales(data);
+    case 'ginto': return bleachWtmHasGinto(data);
+  }
+}
+
+/**
+ * Validates the saved counter costs against the current sheet. Only stable
+ * resource keys and positive amounts are kept; current counter values are
+ * deliberately not part of the preset.
+ */
+function readPresetEffectCosts(
+  data: BleachWtmV4SheetData,
+  value: unknown,
+): BleachWtmPresetEffectCost[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new BoardCommandError('Расход особых эффектов должен быть списком.');
+  }
+  if (value.length > BLEACH_WTM_EFFECT_COST_RESOURCES.length) {
+    throw new BoardCommandError('В пресете указано слишком много счётчиков особых эффектов.');
+  }
+  const result: BleachWtmPresetEffectCost[] = [];
+  const seen = new Set<BleachWtmEffectCostResource>();
+  for (const entry of value) {
+    if (!isRecord(entry)) {
+      throw new BoardCommandError('Некорректная настройка расхода особых эффектов.');
+    }
+    if (Object.keys(entry).some((key) => key !== 'resource' && key !== 'amount')) {
+      throw new BoardCommandError('Настройка расхода особых эффектов содержит недопустимые поля.');
+    }
+    if (!isBleachWtmEffectCostResource(entry.resource)) {
+      throw new BoardCommandError('Неизвестный счётчик особого эффекта.');
+    }
+    const label = BLEACH_WTM_EFFECT_COST_LABELS[entry.resource];
+    if (!effectCostResourceAvailable(data, entry.resource)) {
+      throw new BoardCommandError(`Счётчик «${label}» отсутствует на листе персонажа.`);
+    }
+    if (seen.has(entry.resource)) {
+      throw new BoardCommandError(`Счётчик «${label}» указан в пресете более одного раза.`);
+    }
+    seen.add(entry.resource);
+    result.push({
+      resource: entry.resource,
+      amount: integer(entry.amount, `количество для «${label}»`, 1, BLEACH_WTM_LIMITS.statMax),
+    });
+  }
+  return result;
 }
 
 function readPresetOptions(
@@ -798,7 +863,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:preset:create': {
-      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost'], 'Команда создания пресета');
+      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts'], 'Команда создания пресета');
       const data = readSheetData(sheet);
       const presets = data.presets ?? [];
       if (presets.length >= BLEACH_WTM_LIMITS.maxPresets) {
@@ -806,6 +871,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       const rollType = readPresetRollType(command.rollType);
       const abilityIds = readPresetChatAbilityIds(data, command);
+      const effectCosts = readPresetEffectCosts(data, command.effectCosts);
       const preset: BleachWtmRollPreset = {
         id: randomUUID(),
         name: text(command.name, 'Название пресета', BLEACH_WTM_LIMITS.presetName, false),
@@ -816,6 +882,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         rollType,
         options: readPresetOptions(data, rollType, command.options),
         reiatsuCost: readPresetReiatsuCost(command.reiatsuCost),
+        ...(effectCosts.length ? { effectCosts } : {}),
         orderIndex: presets.reduce((max, entry) => Math.max(max, entry.orderIndex), -1) + 1,
       };
       data.presets = [...presets, preset];
@@ -829,7 +896,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const data = readSheetData(sheet);
       const preset = findPreset(data, command.id);
       const changes = objectValue(command.changes, 'Изменения пресета');
-      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost']);
+      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения пресета содержат недопустимые поля.');
       }
@@ -865,6 +932,11 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       if (owns(changes, 'reiatsuCost')) {
         preset.reiatsuCost = readPresetReiatsuCost(changes.reiatsuCost);
+      }
+      if (owns(changes, 'effectCosts')) {
+        const effectCosts = readPresetEffectCosts(data, changes.effectCosts);
+        if (effectCosts.length) preset.effectCosts = effectCosts;
+        else delete preset.effectCosts;
       }
       saveData(store, sheet.id, data);
       return true;
@@ -1539,6 +1611,20 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     throw new BoardCommandError(`Недостаточно текущего Реяцу для применения пресета (требуется ${totalReiatsuCost}).`);
   }
 
+  // Validate every configured counter against the authoritative server state
+  // before touching anything. A single insufficient counter aborts the whole
+  // preset, so Reiatsu is never spent on a failed execution.
+  const presetEffectCosts = preset ? readPresetEffectCosts(data!, preset.effectCosts) : [];
+  for (const cost of presetEffectCosts) {
+    const available = data!.resources[cost.resource];
+    if (available < cost.amount) {
+      const label = BLEACH_WTM_EFFECT_COST_LABELS[cost.resource];
+      throw new BoardCommandError(
+        `Недостаточно «${label}» для применения пресета (требуется ${cost.amount}, доступно ${Math.max(0, available)}).`,
+      );
+    }
+  }
+
   let baseDiceCount: number;
   let label: string;
   let components: ReturnType<typeof validateBleachRollSelection>['components'] = [];
@@ -1622,12 +1708,20 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     };
   }
 
-  if (totalReiatsuCost > 0 && sheet) {
-    data!.resources.reiatsu = Math.max(BLEACH_WTM_LIMITS.resourceMin, data!.resources.reiatsu - totalReiatsuCost);
+  // Reiatsu and every counter are written in one save, i.e. one transaction.
+  // Either the whole preset is paid for or nothing changes at all.
+  if ((totalReiatsuCost > 0 || presetEffectCosts.length > 0) && sheet) {
+    if (totalReiatsuCost > 0) {
+      data!.resources.reiatsu = Math.max(BLEACH_WTM_LIMITS.resourceMin, data!.resources.reiatsu - totalReiatsuCost);
+    }
+    for (const cost of presetEffectCosts) {
+      data!.resources[cost.resource] = Math.max(0, data!.resources[cost.resource] - cost.amount);
+    }
     saveData(store, sheet.id, data!);
   }
 
   let reference: SheetReferenceSnapshot | null = null;
+  let abilityReferences: SheetReferenceSnapshot[] | undefined;
   let linkedAbilities: Array<{ id: string; name: string }> | undefined;
   let presetName: string | undefined;
   if (preset && sheet) {
@@ -1637,7 +1731,10 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
     const main = selected[0];
     if (main) {
-      reference = bleachAbilityReference(sheet, main);
+      // Every ability selected in the preset is frozen as its own reference
+      // card so the history can show all descriptions and deep links.
+      abilityReferences = selected.map((ability) => bleachAbilityReference(sheet, ability));
+      reference = abilityReferences[0] ?? null;
       const links: Array<{ id: string; name: string }> = [];
       const seen = new Set<string>([main.id]);
       for (const linked of [...selected.slice(1), ...(main.linkedAbilityIds ?? [])
@@ -1653,6 +1750,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   const bleachRoll = {
     ...details,
     ...(presetName ? { presetName } : {}),
+    ...(abilityReferences?.length ? { abilityReferences } : {}),
     ...(linkedAbilities ? { linkedAbilities } : {}),
   };
 

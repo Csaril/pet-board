@@ -7,16 +7,38 @@ import {
   BLEACH_CATALOG_TAB_LABELS,
   BLEACH_CATALOG_TIER_LABELS,
   bleachCatalogSectionsFor,
+  bleachCatalogTierAllowed,
   type BleachCatalog,
   type BleachCatalogCategory,
   type BleachCatalogEntry,
   type BleachCatalogScope,
   type BleachCatalogSectionId,
+  type BleachCatalogSettings,
   type BleachCatalogTab,
   type BleachCatalogTier,
 } from '../../../shared/bleach-catalog.js';
 
 type CatalogOpenKind = 'sheet' | 'list';
+type CatalogView = 'catalog' | 'settings';
+
+/** Purely decorative nav glyphs; labels and order stay data-driven. */
+const BLEACH_CATALOG_TAB_ICONS: Record<BleachCatalogTab, string> = {
+  personal: '◈',
+  general: '✶',
+  races: '◆',
+  npc_general: '◉',
+};
+
+/** One independent room switch per restricted personal rank. */
+const BLEACH_CATALOG_TIER_SWITCHES: ReadonlyArray<{
+  key: keyof BleachCatalogSettings;
+  label: string;
+}> = [
+  { key: 'allowTier2', label: 'Доступ к способностям 2-го ранга' },
+  { key: 'allowTier3', label: 'Доступ к способностям 3-го ранга' },
+  { key: 'allowTier4', label: 'Доступ к способностям 4-го ранга' },
+  { key: 'allowTier5', label: 'Доступ к способностям 5-го ранга' },
+];
 
 interface EntryForm {
   id?: string;
@@ -124,10 +146,12 @@ function tabsForScope(scope: BleachCatalogScope): BleachCatalogTab[] {
  */
 export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogUi {
   let overlay: HTMLDialogElement | undefined;
+  let headHost: HTMLElement | undefined;
   let contentHost: HTMLElement | undefined;
   let hierarchyHost: HTMLElement | undefined;
   let navHost: HTMLElement | undefined;
   let noticeHost: HTMLElement | undefined;
+  let activeView: CatalogView = 'catalog';
   let openKind: CatalogOpenKind | undefined;
   let openSheetId: string | undefined;
   let scope: BleachCatalogScope = 'player';
@@ -209,7 +233,9 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     const sheet = targetSheet();
     if (!sheet) return false;
     if (isGm()) return entry.scope === 'player' || sheet.kind === 'token';
+    const settings = catalog()?.settings;
     return entry.scope === 'player'
+      && (!settings || bleachCatalogTierAllowed(settings, entry.tier))
       && sheet.kind === 'character'
       && sheet.assignedPlayerId === identity().participantId;
   }
@@ -262,6 +288,7 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     const sheet = host.sheet();
     openKind = nextKind;
     openSheetId = nextKind === 'sheet' ? sheet?.id : undefined;
+    activeView = 'catalog';
     form = undefined;
     categoryForm = undefined;
     selectedCategoryId = undefined;
@@ -281,12 +308,14 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
   function close(): void {
     const node = overlay;
     overlay = undefined;
+    headHost = undefined;
     contentHost = undefined;
     hierarchyHost = undefined;
     navHost = undefined;
     noticeHost = undefined;
     openKind = undefined;
     openSheetId = undefined;
+    activeView = 'catalog';
     form = undefined;
     categoryForm = undefined;
     selectedCategoryId = undefined;
@@ -518,6 +547,118 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
     return box;
   }
 
+  function renderHeader(): void {
+    if (!headHost) return;
+    headHost.replaceChildren();
+    const title = el('div', 'bleach-catalog-title');
+    title.append(
+      el('strong', '', 'Каталог Bleach-WTM'),
+      el('span', 'bleach-catalog-subtitle', openKind === 'sheet'
+        ? 'Добавление создаёт независимую копию в открытом листе.'
+        : 'Управление пресетами комнаты.'),
+    );
+    headHost.append(title);
+
+    const tools = el('div', 'bleach-catalog-head-tools');
+    if (isGm()) {
+      const settings = actionButton('', 'secondary bleach-catalog-settings-button');
+      settings.setAttribute('aria-pressed', String(activeView === 'settings'));
+      settings.title = activeView === 'settings' ? 'Вернуться к каталогу' : 'Настройки доступа игроков';
+      const gear = el('span', 'bleach-catalog-settings-icon', '⚙');
+      gear.setAttribute('aria-hidden', 'true');
+      settings.append(gear, el('span', '', 'Настройки'));
+      settings.addEventListener('click', () => {
+        activeView = activeView === 'settings' ? 'catalog' : 'settings';
+        form = undefined;
+        categoryForm = undefined;
+        pendingDelete = undefined;
+        notice = '';
+        resetScroll();
+        render();
+      });
+      tools.append(settings);
+    }
+    const closeButton = actionButton('Закрыть', 'secondary bleach-catalog-close');
+    closeButton.addEventListener('click', close);
+    tools.append(closeButton);
+    headHost.append(tools);
+  }
+
+  function renderSettingsView(data: BleachCatalog): HTMLElement {
+    const wrap = el('div', 'bleach-catalog-settings-view');
+    const head = el('div', 'bleach-catalog-settings-head');
+    const copy = el('div');
+    copy.append(
+      el('h3', '', 'Настройки доступа игроков'),
+      el('p', 'panel-note', 'Изменения сразу применяются к каталогу игроков. Ведущий всегда видит и может добавлять все способности.'),
+    );
+    head.append(copy);
+    const back = actionButton('← К каталогу');
+    back.addEventListener('click', () => {
+      activeView = 'catalog';
+      notice = '';
+      resetScroll();
+      render();
+    });
+    head.append(back);
+    wrap.append(head);
+
+    const section = el('section', 'bleach-catalog-settings-group');
+    section.append(el('h3', '', 'Ранги способностей'));
+    section.append(el(
+      'p',
+      'panel-note',
+      'Способности 1-го ранга доступны игрокам всегда. Каждый ранг с 2-го по 5-й настраивается отдельно. Закрытие доступа не удаляет и не меняет способности, уже добавленные на листы персонажей.',
+    ));
+    const switches = el('div', 'bleach-catalog-switch-list');
+    for (const field of BLEACH_CATALOG_TIER_SWITCHES) {
+      switches.append(renderTierAccessSwitch(field.key, field.label, data.settings[field.key]));
+    }
+    section.append(switches);
+    wrap.append(section);
+    wrap.append(el(
+      'p',
+      'bleach-catalog-settings-note',
+      'Настройки хранятся в комнате и синхронизируются со всеми участниками. NPC-каталог остаётся доступен только ведущему.',
+    ));
+    return wrap;
+  }
+
+  function renderTierAccessSwitch(
+    field: keyof BleachCatalogSettings,
+    labelText: string,
+    checked: boolean,
+  ): HTMLElement {
+    const label = el('label', 'bleach-catalog-switch');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.role = 'switch';
+    input.checked = checked;
+    input.setAttribute('aria-label', labelText);
+    input.addEventListener('change', () => {
+      const next = input.checked;
+      input.disabled = true;
+      notice = '';
+      const changes: Partial<BleachCatalogSettings> = {};
+      changes[field] = next;
+      void services().commandResult('catalog:settings:update', { changes }).then((result) => {
+        input.disabled = false;
+        // A rejected update returns undefined; a successful one is followed by
+        // a fresh room broadcast that refresh() renders from.
+        if (result === undefined) {
+          input.checked = !next;
+          notice = 'Не удалось изменить настройку каталога.';
+          render();
+        }
+      });
+    });
+    label.append(
+      el('span', 'bleach-catalog-switch-label', labelText),
+      input,
+    );
+    return label;
+  }
+
   function render(): void {
     if (!overlay) {
       // A native modal dialog lives in the browser top layer, so the catalog
@@ -533,26 +674,16 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       node.addEventListener('close', () => {
         if (overlay === node) close();
       });
-      const head = el('div', 'bleach-catalog-head');
-      const title = el('div', 'bleach-catalog-title');
-      title.append(
-        el('strong', '', 'Каталог Bleach-WTM'),
-        el('span', 'bleach-catalog-subtitle', openKind === 'sheet'
-          ? 'Добавление создаёт независимую копию в открытом листе.'
-          : 'Управление пресетами комнаты.'),
-      );
-      const closeButton = el('button', 'icon-button', '×');
-      closeButton.type = 'button';
-      closeButton.title = 'Закрыть каталог';
-      closeButton.addEventListener('click', close);
-      head.append(title, closeButton);
+      headHost = el('header', 'bleach-catalog-head');
+      renderHeader();
       contentHost = el('div', 'bleach-catalog-content');
       noticeHost = el('div', 'bleach-catalog-notice');
-      node.append(head, contentHost, noticeHost);
+      node.append(headHost, contentHost, noticeHost);
       document.body.append(node);
       node.showModal();
     }
     if (!contentHost || !noticeHost) return;
+    renderHeader();
     captureScroll();
     contentHost.replaceChildren();
     noticeHost.replaceChildren();
@@ -567,23 +698,49 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
       return;
     }
 
+    if (activeView === 'settings') {
+      hierarchyHost = undefined;
+      navHost = undefined;
+      contentHost.classList.add('is-settings');
+      contentHost.append(renderSettingsView(data));
+      return;
+    }
+    contentHost.classList.remove('is-settings');
+
     const layout = el('div', 'bleach-catalog-layout');
     const nav = el('nav', 'bleach-catalog-nav');
     navHost = nav;
     nav.setAttribute('aria-label', 'Разделы каталога Bleach-WTM');
 
     if (isGm()) {
+      const switcher = el('div', 'bleach-catalog-scope-switch');
+      switcher.setAttribute('role', 'group');
+      switcher.setAttribute('aria-label', 'Раздел каталога');
       for (const option of ['player', 'npc'] as const) {
-        const button = actionButton(BLEACH_CATALOG_SCOPE_LABELS[option], option === scope ? 'bleach-catalog-nav-item active' : 'bleach-catalog-nav-item');
+        const button = el('button', 'bleach-catalog-scope-option');
+        button.type = 'button';
+        button.textContent = BLEACH_CATALOG_SCOPE_LABELS[option];
+        button.setAttribute('aria-pressed', String(option === scope));
+        if (option === scope) button.classList.add('is-active');
         button.addEventListener('click', () => setScope(option));
-        nav.append(button);
+        switcher.append(button);
       }
+      nav.append(switcher);
     } else {
       nav.append(el('span', 'bleach-catalog-scope-label', 'Способности игроков'));
     }
 
+    nav.append(el('span', 'bleach-catalog-nav-divider'));
+
     for (const tab of tabsForScope(scope)) {
-      const button = actionButton(BLEACH_CATALOG_TAB_LABELS[tab], tab === activeTab ? 'bleach-catalog-nav-item active' : 'bleach-catalog-nav-item');
+      const button = el('button', 'bleach-catalog-nav-item');
+      button.type = 'button';
+      const active = tab === activeTab;
+      if (active) button.classList.add('active');
+      button.setAttribute('aria-pressed', String(active));
+      const icon = el('span', 'bleach-catalog-nav-icon', BLEACH_CATALOG_TAB_ICONS[tab]);
+      icon.setAttribute('aria-hidden', 'true');
+      button.append(icon, el('span', 'bleach-catalog-nav-label', BLEACH_CATALOG_TAB_LABELS[tab]));
       button.addEventListener('click', () => setTab(tab));
       nav.append(button);
     }
@@ -591,6 +748,17 @@ export function createBleachCatalogUi(host: BleachCatalogUiHost): BleachCatalogU
 
     const view = el('div', 'bleach-catalog-hierarchy');
     hierarchyHost = view;
+    if (!isGm()) {
+      const closedTiers = ([2, 3, 4, 5] as const)
+        .filter((tier) => !bleachCatalogTierAllowed(data.settings, tier));
+      if (closedTiers.length > 0) {
+        view.append(el(
+          'p',
+          'bleach-catalog-lock-hint',
+          `Ведущий закрыл доступ к способностям рангов: ${closedTiers.join(', ')}. Способности 1-го ранга доступны как обычно.`,
+        ));
+      }
+    }
     const branchId: Record<BleachCatalogTab, string> = {
       personal: 'bleach-cat-personal',
       general: 'bleach-cat-general',
