@@ -355,6 +355,15 @@ let imageLoadGeneration = 0;
 const imageLoadRedraw = createFrameBatcher(() => {
   if (roomState && stage && boardLayer) drawObjects();
 });
+/**
+ * Cheap change detectors for the largest library lists. `room:state` arrives
+ * after every board mutation, but a token drag does not change the sheet,
+ * asset or token-library content. The signatures only cover fields the
+ * renderers actually read, so unrelated full-state frames skip DOM rebuilds.
+ */
+let lastSheetsCatalogSignature: string | undefined;
+let lastAssetsSignature: string | undefined;
+let lastTokensLibrarySignature: string | undefined;
 const renderedObjects = new Map<string, RenderedObject>();
 const renderedStickers = new Map<string, RenderedSticker>();
 const renderedMarkers = new Map<string, RenderedMarker>();
@@ -3342,9 +3351,48 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   return item;
 }
 
+/**
+ * Fields that change the rendered sheet catalog. HP, characteristics and the
+ * system payload are deliberately absent: opening the card reads the current
+ * sheet from `roomState` by id, so those edits do not require a new card.
+ */
+function sheetsCatalogStateSignature(): string {
+  const participants = (roomState?.participants || [])
+    .map((participant) => [participant.participantId, participant.role, participant.name].join('\u0001'))
+    .join('\u0002');
+  const sheets = (roomState?.sheets || [])
+    .filter((sheet) => sheet.kind !== 'token')
+    .map((sheet) => [
+      sheet.id,
+      sheet.characterName,
+      sheet.portraitAssetId ?? '',
+      sheet.fontFamily,
+      sheet.assignedPlayerId ?? '',
+      sheet.assignedPlayerName ?? '',
+    ].join('\u0001'))
+    .join('\u0002');
+  const system = roomState?.system;
+  return [
+    currentRoomId ?? '',
+    identity?.role ?? '',
+    identity?.participantId ?? '',
+    system?.fixed ? '1' : '0',
+    system?.id ?? '',
+    participants,
+    sheets,
+  ].join('\u0003');
+}
+
 function renderSheetsCatalog() {
+  if (!roomState || !identity) {
+    lastSheetsCatalogSignature = undefined;
+    sheetsList.replaceChildren();
+    return;
+  }
+  const signature = sheetsCatalogStateSignature();
+  if (signature === lastSheetsCatalogSignature) return;
+  lastSheetsCatalogSignature = signature;
   sheetsList.replaceChildren();
-  if (!roomState || !identity) return;
   const currentIdentity = identity;
   const sheets = [...(roomState.sheets || [])].filter((sheet) => sheet.kind !== 'token');
   if (currentIdentity.role === 'gm') {
@@ -3514,15 +3562,51 @@ async function placeTokenOnBoard(token: NechronicaToken): Promise<void> {
   }
 }
 
+/**
+ * The token library depends on the visible token/folder metadata and on which
+ * tokens are placed in each scene for the "this scene"/"other scene" badge.
+ * Moving a placement inside the same scene keeps these sets unchanged.
+ */
+function tokensLibraryStateSignature(): string {
+  const tokens = roomState?.tokens || [];
+  const folders = roomState?.tokenFolders || [];
+  const current = currentScene();
+  const placedIds = (list: BoardToken[]) => [...new Set(list.map((entry) => entry.tokenId ?? ''))].sort().join('\u0002');
+  return [
+    currentRoomId ?? '',
+    identity?.role ?? '',
+    tokenSystemEnabled() ? '1' : '0',
+    activeTokenFolderId ?? '',
+    tokens.map((token) => [
+      token.id,
+      token.name,
+      token.assetId,
+      token.sheetId,
+      token.folderId ?? '',
+      token.visibleToPlayers ? '1' : '0',
+    ].join('\u0001')).join('\u0002'),
+    folders.map((folder) => [folder.id, folder.name, folder.orderIndex].join('\u0001')).join('\u0002'),
+    placedIds(currentSceneTokens()),
+    placedIds(boardTokensInScene(current === 'battle' ? 'board' : 'battle')),
+  ].join('\u0003');
+}
+
 function renderTokensLibrary(): void {
-  tokensList.replaceChildren();
-  if (!roomState || !identity || !tokenSystemEnabled()) return;
+  if (!roomState || !identity || !tokenSystemEnabled()) {
+    lastTokensLibrarySignature = undefined;
+    tokensList.replaceChildren();
+    return;
+  }
   const tokens = roomState.tokens || [];
-  const isGm = identity.role === 'gm';
   const folders = roomState.tokenFolders || [];
   if (activeTokenFolderId && !folders.some((folder) => folder.id === activeTokenFolderId)) {
     activeTokenFolderId = undefined;
   }
+  const signature = tokensLibraryStateSignature();
+  if (signature === lastTokensLibrarySignature) return;
+  lastTokensLibrarySignature = signature;
+  tokensList.replaceChildren();
+  const isGm = identity.role === 'gm';
   if (!tokens.length && !folders.length && !isGm) {
     const empty = document.createElement('li');
     empty.className = 'sheet-catalog-empty-row';
@@ -4708,10 +4792,30 @@ function renderLayers() {
   }
 }
 
+/** Only fields displayed by the asset list and the "add" availability. */
+function assetsStateSignature(): string {
+  const assets = roomState?.assets || [];
+  const activeLayer = activeLayerId ? sceneView()?.layers.find((layer) => layer.id === activeLayerId) : undefined;
+  return [
+    currentRoomId ?? '',
+    String(roomState?.maxUploadBytes ?? ''),
+    activeLayerId ?? '',
+    activeLayer && !activeLayer.locked ? '1' : '0',
+    ...assets.map((asset) => [asset.id, asset.originalName, asset.size, asset.width, asset.height].join('\u0001')),
+  ].join('\u0002');
+}
+
 function renderAssets() {
-  assetsList.replaceChildren();
   const assets = roomState?.assets;
-  if (!assets || identity?.role !== 'gm') return;
+  if (!assets || identity?.role !== 'gm') {
+    lastAssetsSignature = undefined;
+    assetsList.replaceChildren();
+    return;
+  }
+  const signature = assetsStateSignature();
+  if (signature === lastAssetsSignature) return;
+  lastAssetsSignature = signature;
+  assetsList.replaceChildren();
   const limit = roomState?.maxUploadBytes;
   if (limit) select<HTMLElement>('#upload-limit').textContent = `${Math.round(limit / 1024 / 1024)}`;
   for (const asset of assets) {
@@ -4826,6 +4930,9 @@ function roomClosedMessage(reason: string): string {
 function closeWorkspace(message: string) {
   imageLoadGeneration += 1;
   imageLoadRedraw.cancel();
+  lastSheetsCatalogSignature = undefined;
+  lastAssetsSignature = undefined;
+  lastTokensLibrarySignature = undefined;
   for (const image of imageCache.values()) {
     image.onload = null;
     image.onerror = null;

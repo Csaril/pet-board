@@ -30,6 +30,7 @@
     "install:verify": "node dist-server/server/catalog-cli.js verify-install",
     "typecheck": "astro check && tsc -p tsconfig.server.json --noEmit",
     "bench:image-load": "node scripts/image-load-bench.mjs",
+    "bench:dom-update": "node scripts/dom-update-bench.mjs",
     "test": "node --import tsx --test server/*.test.ts src/modules/system/pbta-2d6/*.test.ts src/client/render-collections.test.ts src/client/frame-batcher.test.ts"
   },
   "dependencies": {
