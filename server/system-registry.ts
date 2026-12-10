@@ -28,6 +28,7 @@ const serverLoaders: Readonly<Record<string, () => Promise<LoadedModule>>> = {
   'nechronica@1.2.0': () => import('./modules/nechronica/server-1.2.0.js'),
   'nechronica@1.1.0': () => import('./modules/nechronica/server-1.1.0.js'),
   'nechronica@1.0.0': () => import('./modules/nechronica/server.js'),
+  'coc-7th@1.0.0': () => import('./modules/coc-7th/server.js'),
 };
 
 export const serverLoaderKeys: readonly string[] = Object.keys(serverLoaders);

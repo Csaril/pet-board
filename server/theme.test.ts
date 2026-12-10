@@ -114,8 +114,10 @@ test('theme: Bleach-WTM owns scoped ice-blue and burnt-orange palettes', async (
     const body = sliceBetween(clientSource, 'function applySystemTheme(): void {', '\n}');
     assert.match(body, /system\.id === 'nechronica'/);
     assert.match(body, /system\.id === 'bleach-wtm'/);
+    assert.match(body, /system\.id === 'coc-7th'/);
     assert.match(body, /classList\.toggle\('nechronica-theme', nechronica\)/);
     assert.match(body, /classList\.toggle\('bleach-wtm-theme', bleachWtm\)/);
+    assert.match(body, /classList\.toggle\('coc-7th-theme', coc7th\)/);
     assert.match(body, /system\?\.fixed/);
     assert.doesNotMatch(body, /localStorage|room:state|socket/i);
   });
@@ -132,5 +134,19 @@ test('theme: Bleach-WTM owns scoped ice-blue and burnt-orange palettes', async (
   await t.test('6. Token chrome follows the Bleach palette', () => {
     assert.match(styleSource, /\.bleach-wtm-theme \.token-library-thumb,[\s\S]*?border-color:\s*var\(--text-primary\)/);
     assert.match(styleSource, /\.bleach-wtm-theme \.token-image-preview/);
+  });
+
+  await t.test('7. CoC-7th keeps its archive palette and placeholder', () => {
+    const light = sliceBetween(styleSource, '.coc-7th-theme {', '}');
+    assert.match(light, /--accent:\s*#6E3F49/i);
+    assert.match(light, /--background:\s*#F1ECE3/i);
+    assert.match(light, /--surface:\s*#FAF6ED/i);
+    const dark = sliceBetween(styleSource, ':root[data-theme="dark"].coc-7th-theme,', '}');
+    assert.match(dark, /--accent:\s*#B39A6A/i);
+    assert.match(dark, /--background:\s*#261E2B/i);
+    assert.match(dark, /--surface:\s*#33283A/i);
+    assert.match(dark, /--text-primary:\s*#EAE1D2/i);
+    assert.match(styleSource, /\.coc7th-placeholder \{/);
+    assert.match(styleSource, /\.coc7th-placeholder-glyph \{/);
   });
 });

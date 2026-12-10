@@ -18,6 +18,12 @@ import {
   BLEACH_WTM_V3_SHEET_SCHEMA_VERSION,
   BLEACH_WTM_V4_SHEET_SCHEMA_VERSION,
 } from './system/bleach-wtm/module.js';
+import {
+  COC_7TH_SHEET_SCHEMA_VERSION,
+  COC_7TH_SYSTEM_ID,
+  COC_7TH_SYSTEM_NAME,
+  COC_7TH_SYSTEM_VERSION,
+} from './system/coc-7th/module.js';
 
 export interface SystemCapabilities {
   /** The system owns the second saved board scene used as its battle map. */
@@ -112,6 +118,13 @@ export const systemMetadata: readonly SystemMetadata[] = [
     version: BLEACH_WTM_SYSTEM_VERSION,
     name: BLEACH_WTM_SYSTEM_NAME,
     sheetSchemaVersion: BLEACH_WTM_SHEET_SCHEMA_VERSION,
+    capabilities: { battleMap: true, tokens: true },
+  },
+  {
+    id: COC_7TH_SYSTEM_ID,
+    version: COC_7TH_SYSTEM_VERSION,
+    name: COC_7TH_SYSTEM_NAME,
+    sheetSchemaVersion: COC_7TH_SHEET_SCHEMA_VERSION,
     capabilities: { battleMap: true, tokens: true },
   },
 ] as const;

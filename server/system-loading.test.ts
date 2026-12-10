@@ -75,6 +75,8 @@ test('system metadata is trusted, exact and contains no implementation imports',
     'bleach-wtm@1.0.0',
     'bleach-wtm@1.1.0',
     'bleach-wtm@1.2.0',
+    'bleach-wtm@1.3.0',
+    'coc-7th@1.0.0',
     'nechronica@1.0.0',
     'nechronica@1.1.0',
     'nechronica@1.2.0',
@@ -102,13 +104,13 @@ test('only the exact id@version pair resolves; no implicit upgrade or downgrade'
   assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.3.0');
   assert.equal(findLatestSystemMetadata('nechronica')?.sheetSchemaVersion, 3);
   assert.equal(findLatestSystemMetadata('unknown'), undefined);
-  assert.deepEqual(systemMetadataOptions().map((entry) => entry.id).sort(), ['bleach-wtm', 'nechronica', 'pbta-2d6']);
+  assert.deepEqual(systemMetadataOptions().map((entry) => entry.id).sort(), ['bleach-wtm', 'coc-7th', 'nechronica', 'pbta-2d6']);
   assert.equal(systemMetadataOptions().find((entry) => entry.id === 'nechronica')?.version, '1.3.0');
 });
 
 test('server loader allowlist loads exact versions and caches a code promise', async () => {
   clearSystemServerCacheForTests();
-  assert.deepEqual([...serverLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...serverLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'bleach-wtm@1.3.0', 'coc-7th@1.0.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.deepEqual(loadedSystemKeys(), []);
 
   const first = loadSystemServer('pbta-2d6', '1.0.0');
@@ -156,7 +158,7 @@ test('server loader rejects unknown ids and mismatched versions with a migration
 
 test('client loader allowlist caches the module promise but not a UI instance', async () => {
   clearClientModuleCacheForTests();
-  assert.deepEqual([...clientLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
+  assert.deepEqual([...clientLoaderKeys].sort(), ['bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'bleach-wtm@1.3.0', 'coc-7th@1.0.0', 'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0']);
   assert.equal(isClientModuleCached('pbta-2d6', '1.0.0'), false);
 
   const first = loadSystemClient('pbta-2d6', '1.0.0');
@@ -367,8 +369,8 @@ test('Bleach-WTM loads 1.2.0 and keeps 1.1.0 and 1.0.0 frozen', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tabletop-load-bleach-'));
   const store = new RoomStore(dir, 'Bleach-WTM');
   try {
-    assert.equal(findLatestSystemMetadata('bleach-wtm')?.version, '1.2.0');
-    assert.equal(findLatestSystemMetadata('bleach-wtm')?.sheetSchemaVersion, 3);
+    assert.equal(findLatestSystemMetadata('bleach-wtm')?.version, '1.3.0');
+    assert.equal(findLatestSystemMetadata('bleach-wtm')?.sheetSchemaVersion, 4);
     store.initializeSystem('bleach-wtm', '1.2.0');
     assert.equal(store.capabilities.battleMap, true);
     assert.equal(store.capabilities.tokens, true);

@@ -866,7 +866,12 @@ test('28. loaders keep exact pairs, the 1.0.0 module has no migration hook and P
   assert.equal(pbta.migrateRoomSheets, undefined);
   assert.deepEqual(
     [...clientLoaderKeys].sort(),
-    ['nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0', 'pbta-2d6@1.0.0'],
+    [
+      'bleach-wtm@1.0.0', 'bleach-wtm@1.1.0', 'bleach-wtm@1.2.0', 'bleach-wtm@1.3.0',
+      'coc-7th@1.0.0',
+      'nechronica@1.0.0', 'nechronica@1.1.0', 'nechronica@1.2.0', 'nechronica@1.3.0',
+      'pbta-2d6@1.0.0',
+    ],
   );
   assert.equal(findLatestSystemMetadata('nechronica')?.version, '1.3.0');
   assert.equal(findSystemMetadata('nechronica', '1.0.0')?.sheetSchemaVersion, 1);

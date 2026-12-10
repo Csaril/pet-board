@@ -1467,6 +1467,185 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .bleach-wtm-theme .token-library-thumb,
 .bleach-wtm-theme .token-image-preview,
 .bleach-wtm-theme .token-tools { border-color: var(--text-primary); }
+/*
+ * CoC-7th owns a scoped "secret society archive" palette: aged paper, wine and
+ * brass in light mode, deep plum and lilac in dark mode. It is applied to the
+ * whole shell only while the room is pinned to this system; no new fonts,
+ * dependencies or global palette changes are introduced.
+ */
+.coc-7th-theme {
+  color-scheme: light;
+  --background: #F1ECE3;
+  --workspace-background: #E8E1D5;
+  --surface: #FAF6ED;
+  --surface-secondary: #F0E9DC;
+  --surface-tertiary: #E6DDCD;
+  --content-surface: #FBF7EF;
+  --border: #D6CBB8;
+  --border-subtle: #E7DFD1;
+  --border-strong: #BBAE98;
+  --text-primary: #241F26;
+  --text-secondary: #5F5560;
+  --text-tertiary: #7A707B;
+  --text-body: #3C333D;
+  --text-label: #6B5F6C;
+  --accent: #6E3F49;
+  --accent-hover: #59323A;
+  --accent-contrast: #FFFFFF;
+  --accent-text: #6E3F49;
+  --accent-soft: #F0E3E2;
+  --accent-border: #C3A6A2;
+  --hover: #EFE7DA;
+  --hover-bg: #F6F0E5;
+  --disabled: #EDE6D9;
+  --disabled-text: #8B8081;
+  --input-background: #FFFDF8;
+  --input-border: #D6CBB8;
+  --danger: #963F44;
+  --danger-strong: #7A3035;
+  --danger-hover: #68282D;
+  --danger-text: #8C3A3F;
+  --danger-border: #DFC3C2;
+  --danger-soft: #FBF1EF;
+  --danger-disabled-bg: #E8D9D6;
+  --danger-disabled-text: #9B7B7A;
+  --warning: #8A6A2F;
+  --warning-text: #755827;
+  --warning-soft: #F8F0DC;
+  --warning-border: #DFCEA5;
+  --success: #4E6B54;
+  --success-text: #3D5542;
+  --success-soft: #F0F5EF;
+  --success-border: #C6D4C5;
+  --overlay: #241F26CC;
+  --muted: var(--text-secondary);
+  --line: #D6CBB8;
+  --focus-ring: #6E3F4922;
+  --focus-ring-strong: #6E3F4955;
+  --shadow-soft: #241F260A;
+  --shadow-panel: #241F261F;
+  --shadow-float: #241F2633;
+  --shadow-control: #241F2612;
+}
+:root[data-theme="dark"].coc-7th-theme,
+:root[data-theme="dark"] .coc-7th-theme {
+  color-scheme: dark;
+  --background: #261E2B;
+  --workspace-background: #211A25;
+  --surface: #33283A;
+  --surface-secondary: #3B2D40;
+  --surface-tertiary: #46364C;
+  --content-surface: #302636;
+  --border: #54445A;
+  --border-subtle: #3F3144;
+  --border-strong: #6A5771;
+  --text-primary: #EAE1D2;
+  --text-secondary: #C4B7C6;
+  --text-tertiary: #A293A6;
+  --text-body: #DCD1DD;
+  --text-label: #C0B1C2;
+  --accent: #B39A6A;
+  --accent-hover: #CBB27F;
+  --accent-contrast: #221A26;
+  --accent-text: #D8C28F;
+  --accent-soft: #3E3242;
+  --accent-border: #7C6850;
+  --hover: #3B2D40;
+  --hover-bg: #2E2433;
+  --disabled: #2C2231;
+  --disabled-text: #948A97;
+  --input-background: #2A2130;
+  --input-border: #54445A;
+  --danger: #C9787D;
+  --danger-strong: #9C4A50;
+  --danger-hover: #D48A8E;
+  --danger-text: #E0A3A6;
+  --danger-border: #6C4148;
+  --danger-soft: #3A272E;
+  --danger-disabled-bg: #3A2B31;
+  --danger-disabled-text: #9A7E82;
+  --warning: #C9A96A;
+  --warning-text: #DEC28A;
+  --warning-soft: #3A3024;
+  --warning-border: #6A5636;
+  --success: #7FAF8A;
+  --success-text: #AAD3B3;
+  --success-soft: #26322B;
+  --success-border: #4C6654;
+  --overlay: #000000B8;
+  --muted: var(--text-secondary);
+  --line: #54445A;
+  --focus-ring: #B39A6A33;
+  --focus-ring-strong: #B39A6A66;
+  --shadow-soft: #00000033;
+  --shadow-panel: #00000066;
+  --shadow-float: #00000080;
+  --shadow-control: #00000040;
+}
+.coc-7th-theme .note-dialog,
+.coc-7th-theme .compact-dialog,
+.coc-7th-theme .asset-picker-dialog,
+.coc-7th-theme .floating-sheet-panel,
+.coc-7th-theme .sheet-roll-panel,
+.coc-7th-theme .note-entry,
+.coc-7th-theme .dice-entry,
+.coc-7th-theme .sheet-ability,
+.coc-7th-theme .token-library-item,
+.coc-7th-theme .sheet-catalog-item,
+.coc-7th-theme .asset-picker-item,
+.coc-7th-theme .layer-item { background: var(--content-surface); }
+.coc-7th-theme button:focus-visible,
+.coc-7th-theme input:focus-visible,
+.coc-7th-theme select:focus-visible,
+.coc-7th-theme textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.coc-7th-theme button:disabled { border-color: var(--border); background: var(--disabled); color: var(--disabled-text); cursor: default; }
+.coc-7th-theme .battle-preview-banner { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning-text); }
+.coc-7th-theme .dice-new-count { background: var(--accent); color: var(--accent-contrast); }
+.coc7th-placeholder {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 132px;
+  padding: 20px 18px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 88% 16%, var(--accent-soft), transparent 60%),
+    var(--surface-secondary);
+}
+.coc7th-placeholder::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  pointer-events: none;
+}
+.coc7th-placeholder-glyph {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--accent-border);
+  border-radius: 50%;
+  background: var(--content-surface);
+  color: var(--accent);
+  font-size: 26px;
+  line-height: 1;
+}
+.coc7th-placeholder-note {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
 .dice-entry-reference-card { display: grid; gap: 4px; padding: 7px 8px; border-radius: 7px; background: var(--surface-secondary); }
 .dice-entry-reference-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dice-reference-image { width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }

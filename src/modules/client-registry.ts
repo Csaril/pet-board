@@ -24,6 +24,7 @@ const clientLoaders: Readonly<Record<string, () => Promise<{ createClientModule:
   'nechronica@1.2.0': () => import('./system/nechronica/client-1.2.0.js'),
   'nechronica@1.1.0': () => import('./system/nechronica/client-1.1.0.js'),
   'nechronica@1.0.0': () => import('./system/nechronica/client.js'),
+  'coc-7th@1.0.0': () => import('./system/coc-7th/client.js'),
 };
 
 export const clientLoaderKeys: readonly string[] = Object.keys(clientLoaders);

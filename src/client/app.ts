@@ -467,8 +467,10 @@ function applySystemTheme(): void {
   const system = roomState?.system;
   const nechronica = Boolean(system?.fixed && system.id === 'nechronica' && system.version);
   const bleachWtm = Boolean(system?.fixed && system.id === 'bleach-wtm' && system.version);
+  const coc7th = Boolean(system?.fixed && system.id === 'coc-7th' && system.version);
   document.documentElement.classList.toggle('nechronica-theme', nechronica);
   document.documentElement.classList.toggle('bleach-wtm-theme', bleachWtm);
+  document.documentElement.classList.toggle('coc-7th-theme', coc7th);
 }
 
 async function loadBoardFonts(): Promise<void> {
