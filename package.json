@@ -29,7 +29,8 @@
     "install:list": "node dist-server/server/catalog-cli.js install-list",
     "install:verify": "node dist-server/server/catalog-cli.js verify-install",
     "typecheck": "astro check && tsc -p tsconfig.server.json --noEmit",
-    "test": "node --import tsx --test server/*.test.ts src/modules/system/pbta-2d6/*.test.ts src/client/render-collections.test.ts"
+    "bench:image-load": "node scripts/image-load-bench.mjs",
+    "test": "node --import tsx --test server/*.test.ts src/modules/system/pbta-2d6/*.test.ts src/client/render-collections.test.ts src/client/frame-batcher.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

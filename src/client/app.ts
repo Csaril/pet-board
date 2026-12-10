@@ -15,6 +15,7 @@ import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } f
 import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerRequest, SheetGalleryRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
 import { makeSheetPortrait, renderBleachRollCard, sheetInitial, sheetSection } from './sheet-dom.js';
 import { groupItemsByVisibleLayer } from './render-collections.js';
+import { createFrameBatcher } from './frame-batcher.js';
 import { BoardRevision, mergeBoardSnapshot, applySheetUpdate } from './room-sync.js';
 import { rejectAllPending } from './pending-commands.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
@@ -332,6 +333,28 @@ let openMenuTrigger: HTMLButtonElement | undefined;
 let topbarLayoutFrame: number | undefined;
 let boardFontsLoaded = false;
 const imageCache = new Map<string, HTMLImageElement>();
+/**
+ * Konva throws while painting a cached <img> that ended in the broken state.
+ * Until bytes arrive (and for assets that failed) the board receives a
+ * drawable transparent 1x1 image, so one bad asset can never stop the rest of
+ * the scene from being painted. The real element replaces it on the next
+ * successfully batched redraw.
+ */
+const blankBoardImage = new Image();
+blankBoardImage.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+function drawableBoardImage(image: HTMLImageElement): HTMLImageElement {
+  return image.complete && image.naturalWidth > 0 ? image : blankBoardImage;
+}
+/**
+ * Image decoding and network completion are independent of a room state frame.
+ * A burst of assets used to rebuild the whole Konva scene once per loaded
+ * image. One shared animation-frame batch now rebuilds it at most once per
+ * frame, while a late load still schedules the next frame.
+ */
+let imageLoadGeneration = 0;
+const imageLoadRedraw = createFrameBatcher(() => {
+  if (roomState && stage && boardLayer) drawObjects();
+});
 const renderedObjects = new Map<string, RenderedObject>();
 const renderedStickers = new Map<string, RenderedSticker>();
 const renderedMarkers = new Map<string, RenderedMarker>();
@@ -1187,12 +1210,22 @@ function fitAllObjects() {
 function cachedImage(assetId: string): HTMLImageElement {
   const cached = imageCache.get(assetId);
   if (cached) return cached;
+  const loadGeneration = imageLoadGeneration;
   const image = new Image();
   image.crossOrigin = 'use-credentials';
-  image.src = assetUrl(assetId);
-  image.onload = () => { if (roomState) drawObjects(); };
-  image.onerror = () => showCanvasMessage('Не удалось загрузить изображение. Проверьте доступ к ресурсу.', true);
+  image.onload = () => {
+    image.onload = null;
+    image.onerror = null;
+    if (loadGeneration === imageLoadGeneration && roomState && stage && boardLayer) imageLoadRedraw.request();
+  };
+  image.onerror = () => {
+    image.onload = null;
+    image.onerror = null;
+    if (imageCache.get(assetId) === image) imageCache.delete(assetId);
+    if (loadGeneration === imageLoadGeneration && roomState) showCanvasMessage('Не удалось загрузить изображение. Проверьте доступ к ресурсу.', true);
+  };
   imageCache.set(assetId, image);
+  image.src = assetUrl(assetId);
   return image;
 }
 
@@ -1275,8 +1308,9 @@ function drawObjects() {
           context.rect(rect.x, rect.y, rect.width, rect.height);
         } } : {}),
       });
-      const imageNode = new Konva.Image({ image: htmlImage, listening: pickable });
-      updateImageNode(imageNode, item, htmlImage);
+      const boardImage = drawableBoardImage(htmlImage);
+      const imageNode = new Konva.Image({ image: boardImage, listening: pickable });
+      updateImageNode(imageNode, item, boardImage);
       const cropRect = cropToDisplayRect(item.crop, item.width, item.height, item.flipX, item.flipY);
       const cropShades = [0, 1, 2, 3].map(() => new Konva.Rect({ fill: '#1119', listening: false, perfectDrawEnabled: false }));
       const border = new Konva.Rect({ ...cropRect, stroke: editingCrop ? '#426c59' : layer.locked ? '#bd7b20' : '#1684d4', strokeWidth: 2, dash: [5, 3], listening: editingCrop, strokeEnabled: false, fill: editingCrop ? '#ffffff01' : undefined, draggable: editingCrop && identity?.role === 'gm' && !layer.locked });
@@ -1347,7 +1381,7 @@ function drawObjects() {
         const crop = tokenCoverCrop(asset, token.width, token.height);
         const bitmap = cachedImage(token.assetId);
         const image = new Konva.Image({
-          image: bitmap, x: 0, y: 0, width: token.width, height: token.height,
+          image: drawableBoardImage(bitmap), x: 0, y: 0, width: token.width, height: token.height,
           ...(crop ? { crop } : {}), listening: false,
         });
         circle.add(image);
@@ -1519,7 +1553,7 @@ function drawObjects() {
       if (marker.type === 'image' && marker.assetId) {
         const image = cachedImage(marker.assetId);
         group.add(new Konva.Rect({ width: markerWidth, height: markerHeight, fill: '#fff', cornerRadius: 5, stroke: '#426c59', strokeWidth: 2 }));
-        group.add(new Konva.Image({ x: 2, y: 2, width: Math.max(1, markerWidth - 4), height: Math.max(1, markerHeight - 4), image, listening: false }));
+        group.add(new Konva.Image({ x: 2, y: 2, width: Math.max(1, markerWidth - 4), height: Math.max(1, markerHeight - 4), image: drawableBoardImage(image), listening: false }));
       } else {
         group.add(new Konva.Rect({ width: markerWidth, height: markerHeight, fill: '#fffdf4', stroke: '#52645a', strokeWidth: 1.5, cornerRadius: 5, shadowColor: '#17231a', shadowBlur: 4, shadowOpacity: .15, shadowOffsetY: 2 }));
         group.add(new Konva.Text({ x: 8, y: 0, width: Math.max(1, markerWidth - 16), height: markerHeight, text: marker.text.slice(0, 60), fontSize: 13, fontFamily: canvasFontFamily(marker.fontFamily), fill: '#202722', wrap: 'word', ellipsis: true, verticalAlign: 'middle', align: 'center', listening: false }));
@@ -4790,6 +4824,12 @@ function roomClosedMessage(reason: string): string {
 }
 
 function closeWorkspace(message: string) {
+  imageLoadGeneration += 1;
+  imageLoadRedraw.cancel();
+  for (const image of imageCache.values()) {
+    image.onload = null;
+    image.onerror = null;
+  }
   systemActivationKey = undefined;
   systemActivation = undefined;
   systemHost.deactivate();
