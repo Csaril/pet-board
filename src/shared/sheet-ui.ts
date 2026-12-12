@@ -10,6 +10,20 @@ export interface SheetRollContext {
   characteristicBonus: number;
   characterId: string;
   characterOwnerId: string;
+  /**
+   * Present when the window was opened from a system-defined sheet value such
+   * as a CoC skill, characteristic, sanity or luck check. The core keeps this
+   * opaque and only forwards it to the module's roll controls.
+   */
+  check?: SheetCheckRollContext;
+}
+
+/** Generic descriptor for a difficulty taken from a sheet value. */
+export interface SheetCheckRollContext {
+  kind: string;
+  key: string;
+  name: string;
+  difficulty: number;
 }
 
 export type SheetPanelMode = 'view' | 'edit';

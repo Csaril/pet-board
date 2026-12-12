@@ -7,7 +7,7 @@ import { clampRect, cropToDisplayRect, displayRectToCrop, lockTransformScales, t
 import { isImagePickable, isLayerPickable } from '../shared/layer-selection.js';
 import { menuIsWithin, overflowGroupCount, placePopover } from '../shared/menu.js';
 import { isRoomId } from '../shared/room.js';
-import { buildSheetRollContext, canChangeSheetStructure, clampFloatingPosition, DEFAULT_SHEET_PANEL_MODE, readSheetPanelPreference, readSheetRollPanelPreference, toggleSheetMode, writeSheetPanelPreference, writeSheetRollPanelPreference, type SheetPanelMode, type SheetPanelPreference } from '../shared/sheet-ui.js';
+import { buildSheetRollContext, canChangeSheetStructure, clampFloatingPosition, DEFAULT_SHEET_PANEL_MODE, readSheetPanelPreference, readSheetRollPanelPreference, toggleSheetMode, writeSheetPanelPreference, writeSheetRollPanelPreference, type SheetCheckRollContext, type SheetPanelMode, type SheetPanelPreference, type SheetRollContext } from '../shared/sheet-ui.js';
 import { parseSheetFocusHash, sheetFocusHash, sheetMemoryHash, sheetMemoryUrl, type SheetFocusLink } from '../shared/sheet-links.js';
 import { SystemHost } from '../modules/client-host.js';
 import { loadSystemClient } from '../modules/client-registry.js';
@@ -113,6 +113,7 @@ const sheetPanel = select<HTMLElement>('#sheet-panel');
 const floatingPanelLayer = select<HTMLElement>('#floating-panel-layer');
 const sheetCollapse = select<HTMLButtonElement>('#sheet-collapse');
 const sheetContent = select<HTMLElement>('#sheet-content');
+const sheetEmptyState = select<HTMLElement>('#sheet-empty-state');
 const sheetHeaderActions = select<HTMLElement>('#sheet-header-actions');
 const sheetNameHeading = select<HTMLElement>('#sheet-name-heading');
 const sheetOwnerLabel = select<HTMLElement>('#sheet-owner');
@@ -120,6 +121,10 @@ const sheetSystemLabel = select<HTMLElement>('#sheet-system');
 const sheetPortrait = select<HTMLImageElement>('#sheet-portrait');
 const sheetPortraitFallback = select<HTMLElement>('#sheet-portrait-fallback');
 const sheetEditToggle = select<HTMLButtonElement>('#sheet-edit-toggle');
+const sheetSettingsToggle = select<HTMLButtonElement>('#sheet-settings');
+const sheetSettingsPanel = select<HTMLElement>('#sheet-settings-panel');
+const sheetSettingsContent = select<HTMLElement>('#sheet-settings-content');
+const sheetSettingsClose = select<HTMLButtonElement>('#sheet-settings-close');
 const sheetMessage = select<HTMLElement>('#sheet-message');
 const sheetRollPanel = select<HTMLElement>('#sheet-roll-panel');
 const sheetRollName = select<HTMLElement>('#sheet-roll-name');
@@ -137,6 +142,7 @@ floatingPanelLayer.append(
   drawingPanel,
   sheetPanel,
   sheetRollPanel,
+  sheetSettingsPanel,
 );
 const topbar = select<HTMLElement>('.topbar');
 const topbarBrand = select<HTMLElement>('.topbar-brand');
@@ -301,8 +307,10 @@ let placingToken = false;
 let sheetAssetPickerRequest: SheetAssetPickerRequest | undefined;
 let openSheetId: string | undefined;
 let sheetPanelCompact = false;
-type SheetPresentationMode = 'standard' | 'token-mini' | 'token-overview' | 'player-token-overview';
+type SheetPresentationMode = 'standard' | 'token-mini' | 'token-overview' | 'player-token-overview' | 'coc-player';
 let sheetPresentationMode: SheetPresentationMode = 'standard';
+/** True while a CoC-7th player keeps their assigned-sheet sidebar open. */
+let cocPlayerSidebarOpen = false;
 let openSheetOverride: CharacterSheet | undefined;
 let sheetDialogMode: SheetPanelMode = DEFAULT_SHEET_PANEL_MODE;
 let sheetGeneration = 0;
@@ -312,7 +320,7 @@ let openOwnSheetAfterCreate = false;
 let pendingSheetRestoreId: string | undefined;
 let pendingFocusLink: SheetFocusLink | undefined = parseSheetFocusHash(location.hash);
 let pendingSheetFocus: (SheetFocusTarget & { sheetId: string }) | undefined;
-let pendingRollContext: { characteristicName: string; characteristicBonus: number; characterId: string; characterOwnerId: string } | undefined;
+let pendingRollContext: SheetRollContext | undefined;
 let noteDropDepth = 0;
 let knownDiceRollIds: Set<string> | undefined;
 let unseenDiceRolls = 0;
@@ -682,7 +690,8 @@ function connect() {
           }
         }
       }
-      if (openSheetId === updated.id) renderSheetPanel();
+      if (cocPlayerSidebarOpen && isCocPlayer()) syncCocPlayerSheetPanel();
+      else if (openSheetId === updated.id) renderSheetPanel();
       return;
     }
     if (message.type !== 'room:state' || !message.identity) return;
@@ -841,6 +850,7 @@ const systemHost = new SystemHost({
         sheet: sheetContent,
         sheetHeaderActions,
         rollControlsHome: systemRollControlsHome,
+        sheetSettings: sheetSettingsContent,
       },
       services: {
         command: (type, data) => runCommand(type, data),
@@ -849,6 +859,7 @@ const systemHost = new SystemHost({
         getState: currentSystemRoomView,
         getIdentity: () => currentSystemIdentity() ?? fallbackIdentity,
         openRoll: (sheet, key, characteristicName) => prepareSheetRoll(sheet, key, characteristicName),
+        openCheck: (sheet, check) => prepareSheetCheckRoll(sheet, check),
         getPendingRoll: () => pendingRollContext,
         clearPendingRoll: () => { pendingRollContext = undefined; },
         openAbilityAssetPicker: (abilityId, assetId) => {
@@ -2322,8 +2333,10 @@ function saveSheetPanelPreference(preservePosition = false): void {
 }
 
 function setSheetCollapsed(collapsed: boolean, persist = true): void {
+  const cocPlayer = sheetPanel.classList.contains('is-coc-player-sheet');
   sheetPanel.classList.toggle('is-collapsed', collapsed);
-  sheetCollapse.textContent = collapsed ? '▸' : '–';
+  // On the left-hand CoC rail the arrows point towards the edge and back.
+  sheetCollapse.textContent = cocPlayer ? (collapsed ? '›' : '‹') : collapsed ? '▸' : '–';
   sheetCollapse.title = collapsed ? 'Развернуть лист' : 'Свернуть лист';
   sheetCollapse.setAttribute('aria-label', sheetCollapse.title);
   sheetCollapse.setAttribute('aria-expanded', String(!collapsed));
@@ -2413,6 +2426,10 @@ function openSheetRollPanel(characteristicName: string): void {
   sheetRollName.textContent = characteristicName;
   const sheet = openSheetId ? (roomState?.sheets || []).find((entry) => entry.id === openSheetId) : undefined;
   sheetRollPanel.classList.toggle('nechronica-theme', sheet?.systemId === 'nechronica');
+  // A system check carries its own difficulty, so let the mounted module
+  // refresh its controls (name, locked difficulty, submit payload) before the
+  // controls are moved into the shared window.
+  if (pendingRollContext?.check) systemHost.renderRollControls();
   const controls = systemRollControlsHome.firstElementChild ?? sheetRollControls.firstElementChild;
   if (controls && controls.parentElement !== sheetRollControls) sheetRollControls.append(controls);
   sheetRollPanel.hidden = false;
@@ -2425,7 +2442,10 @@ function closeSheetRollPanel(): void {
   sheetRollPanel.classList.remove('nechronica-theme');
   const controls = sheetRollControls.firstElementChild;
   if (controls && controls.parentElement !== systemRollControlsHome) systemRollControlsHome.append(controls);
+  const hadCheck = Boolean(pendingRollContext?.check);
   pendingRollContext = undefined;
+  // Leaving a sheet check restores the module's manual d100 controls.
+  if (hadCheck) systemHost.renderRollControls();
 }
 
 function saveLayerPanelPreference(collapsed: boolean): void {
@@ -2462,7 +2482,7 @@ function setupParticipantUi(participantId: string): void {
   }
 }
 
-function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll' | 'drawing'): void {
+function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll' | 'sheet-settings' | 'drawing'): void {
   const bringToFront = () => {
     // The compact token sheet is a fixed sidebar, not a floating window.
     if (panel.classList.contains('is-compact-sheet')) return;
@@ -2497,6 +2517,7 @@ function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dic
       if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
       if (key === 'sheet') saveSheetPanelPreference();
       else if (key === 'sheet-roll') saveSheetRollPanelPreference();
+      else if (key === 'sheet-settings') { /* The settings window keeps its position for this open session only. */ }
       else if (identity?.participantId && key !== 'drawing') saveFloatingPanel(panel, identity.participantId, key);
     };
     handle.addEventListener('pointermove', move);
@@ -2547,8 +2568,12 @@ function updateBoard(state: RoomMessage) {
   } else if (pendingSheetRestoreId) {
     const restoreId = pendingSheetRestoreId;
     pendingSheetRestoreId = undefined;
-    const sheet = state.sheets.find((entry) => entry.id === restoreId);
-    if (sheet) openSheet(sheet, sheet.kind === 'token');
+    // CoC players open their sheet only through the dedicated sidebar button,
+    // so a stale floating-panel preference must never recreate it as a window.
+    if (!isCocPlayer()) {
+      const sheet = state.sheets.find((entry) => entry.id === restoreId);
+      if (sheet) openSheet(sheet, sheet.kind === 'token');
+    }
   }
   if (identity) {
     if (!view?.layers.some((layer) => layer.id === activeLayerId)) {
@@ -2567,6 +2592,7 @@ function updateBoard(state: RoomMessage) {
   refreshCreateToggle();
   updateTokenUi();
   updateSheetsCatalogButton();
+  updateCocPlayerSheetControls();
   updateDrawingAvailability();
   scheduleTopbarLayout();
   updateBattleControls();
@@ -2576,7 +2602,8 @@ function updateBoard(state: RoomMessage) {
   renderInitiativePanel();
   renderSheetsCatalog();
   renderTokensLibrary();
-  if (openSheetId) renderSheetPanel();
+  if (cocPlayerSidebarOpen && isCocPlayer()) syncCocPlayerSheetPanel();
+  else if (openSheetId) renderSheetPanel();
   if (sheetGalleryDialog.open) renderSheetGallery();
   if (tokenDialog.open) {
     const linkedSheet = tokenDialogGallerySheet();
@@ -3185,11 +3212,39 @@ function renderBleachEntry(roll: DiceRollEntry): HTMLLIElement {
   return item;
 }
 
+function renderCocEntry(roll: DiceRollEntry): HTMLLIElement {
+  const details = roll.cocRoll;
+  const item = document.createElement('li');
+  item.className = `dice-entry dice-entry-coc${details ? ` is-${details.degree}` : ''}`;
+  const title = document.createElement('div'); title.className = 'dice-entry-top';
+  const actor = roll.actorName && roll.actorName !== roll.authorName ? `${roll.authorName} за ${roll.actorName}` : roll.authorName;
+  const heading = document.createElement('span'); heading.textContent = `${actor} · Проверка d100`;
+  const time = document.createElement('time'); time.className = 'dice-entry-time'; time.dateTime = roll.createdAt;
+  time.textContent = new Date(roll.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  title.append(heading);
+  if (isHistoricalRoll(roll)) appendHistoricalBadge(title);
+  title.append(time);
+  item.append(title);
+
+  // The CoC module owns the card styling; the core keeps the shared heading and
+  // history entry. A missing module or legacy record falls back to plain text.
+  const systemCard = systemHost.instance?.renderRollEntry?.(roll);
+  if (systemCard) item.append(systemCard);
+  else if (details) {
+    const detail = document.createElement('div');
+    detail.className = 'dice-entry-detail';
+    detail.textContent = `Сложность ${details.difficulty} · Выбрано ${details.selected} · ${details.degree}`;
+    item.append(detail);
+  }
+  return item;
+}
+
 function renderDiceEntry(roll: DiceRollEntry): HTMLLIElement {
   if (roll.kind === 'sheet-reference') return renderSheetReferenceEntry(roll);
   if (roll.kind === 'ability-use') return renderAbilityEntry(roll);
   if (roll.kind === 'nechronica') return renderNechronicaEntry(roll);
   if (roll.kind === 'bleach') return renderBleachEntry(roll);
+  if (roll.kind === 'coc') return renderCocEntry(roll);
   const item = document.createElement('li'); item.className = 'dice-entry';
   const title = document.createElement('div'); title.className = 'dice-entry-top';
   const label = roll.kind === 'free' ? `${roll.actorName} · свободный бросок` : roll.authorId === roll.actorId ? `${roll.actorName} · PbtA` : `${roll.authorName} за ${roll.actorName} · PbtA`;
@@ -3932,6 +3987,183 @@ function positionCompactSheetPanel(): void {
   sheetPanel.style.bottom = '0';
 }
 
+function positionCocPlayerSheetPanel(): void {
+  // Fixed full-height left workspace: the sheet covers the room top bar, never
+  // pans with the board and always starts at the browser's top edge.
+  sheetPanel.style.left = '0';
+  sheetPanel.style.top = '0';
+  sheetPanel.style.right = 'auto';
+  sheetPanel.style.bottom = '0';
+}
+
+function positionSidebarSheetPanel(): void {
+  if (sheetPresentationMode === 'coc-player') positionCocPlayerSheetPanel();
+  else positionCompactSheetPanel();
+}
+
+/**
+ * The settings window is a regular draggable floating panel. It opens next to
+ * the player sidebar so it never replaces or resizes the sheet itself.
+ */
+function currentSheetForSettings(): CharacterSheet | undefined {
+  if (!openSheetId) return undefined;
+  if (openSheetOverride?.id === openSheetId) return openSheetOverride;
+  return (roomState?.sheets || []).find((entry) => entry.id === openSheetId);
+}
+
+function refreshSheetSettings(sheet: CharacterSheet): void {
+  if (sheetSettingsPanel.hidden) return;
+  systemHost.renderSettings(sheet, { canEdit: canEditSheet(sheet) });
+}
+
+function positionSheetSettingsPanel(): void {
+  const rect = measureFloatingPanel(sheetSettingsPanel);
+  const width = rect.width || Math.min(360, Math.max(0, window.innerWidth - 24));
+  const height = rect.height || Math.min(260, Math.max(0, window.innerHeight - 24));
+  const anchor = sheetPanel.hidden ? undefined : sheetPanel.getBoundingClientRect();
+  let x = anchor ? anchor.right + 14 : 16;
+  if (x + width > window.innerWidth - 12) x = Math.max(12, window.innerWidth - width - 12);
+  const y = anchor ? anchor.top + 12 : 80;
+  const position = clampFloatingPosition(x, y, width, height, window.innerWidth, window.innerHeight);
+  sheetSettingsPanel.style.left = `${position.x}px`;
+  sheetSettingsPanel.style.top = `${position.y}px`;
+  sheetSettingsPanel.style.right = 'auto';
+  sheetSettingsPanel.style.bottom = 'auto';
+}
+
+function openSheetSettingsPanel(): void {
+  const sheet = currentSheetForSettings();
+  if (!sheet || sheet.systemId !== 'coc-7th') return;
+  systemHost.renderSettings(sheet, { canEdit: canEditSheet(sheet) });
+  if (sheetSettingsPanel.hidden) {
+    sheetSettingsPanel.hidden = false;
+    positionSheetSettingsPanel();
+  }
+  raiseFloatingPanel(sheetSettingsPanel);
+  sheetSettingsToggle.setAttribute('aria-expanded', 'true');
+}
+
+function closeSheetSettingsPanel(): void {
+  if (sheetSettingsPanel.hidden) return;
+  sheetSettingsPanel.hidden = true;
+  sheetSettingsToggle.setAttribute('aria-expanded', 'false');
+}
+
+/** Players in a CoC-7th room get one fixed sheet sidebar instead of the catalog. */
+function isCocPlayer(): boolean {
+  return identity?.role === 'player'
+    && roomState?.system.fixed === true
+    && roomState.system.id === 'coc-7th';
+}
+
+/** The only character sheet a CoC player may see is their own assignment. */
+function cocPlayerAssignedSheet(): CharacterSheet | undefined {
+  if (!identity || !roomState || !isCocPlayer()) return undefined;
+  const participantId = identity.participantId;
+  return (roomState.sheets || []).find((sheet) =>
+    sheet.kind === 'character' && sheet.assignedPlayerId === participantId);
+}
+
+function updateCocSheetToggleState(): void {
+  select<HTMLButtonElement>('#coc-sheet-toggle')
+    .setAttribute('aria-expanded', String(cocPlayerSidebarOpen && !sheetPanel.hidden));
+}
+
+/**
+ * Keeps the top bar in sync with the active room. The regular catalog entry is
+ * replaced by the single «Лист» button only for CoC-7th players; the GM keeps
+ * the familiar list, create, assign and edit flow unchanged.
+ */
+function updateCocPlayerSheetControls(): void {
+  const cocPlayer = isCocPlayer();
+  const sheetsToggle = select<HTMLButtonElement>('#sheets-toggle');
+  const cocToggle = select<HTMLButtonElement>('#coc-sheet-toggle');
+  sheetsToggle.hidden = cocPlayer;
+  cocToggle.hidden = !cocPlayer;
+  if (cocPlayer) {
+    sheetsPanel.hidden = true;
+    sheetsToggle.setAttribute('aria-expanded', 'false');
+  } else if (cocPlayerSidebarOpen) {
+    // The room moved away from CoC-7th; never leave a player-specific sidebar
+    // attached to another system.
+    closeSheetPanel();
+  }
+  updateCocSheetToggleState();
+}
+
+/**
+ * Empty state for a CoC player without an assignment. It reuses the same
+ * static sidebar and system renderer shell, so assigning a sheet later only
+ * swaps the content — no room reload or re-login is required.
+ */
+function renderCocPlayerEmptyPanel(): void {
+  cocPlayerSidebarOpen = true;
+  openSheetId = undefined;
+  openSheetOverride = undefined;
+  sheetPresentationMode = 'coc-player';
+  sheetPanelCompact = true;
+  sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
+  sheetGeneration += 1;
+  editingAbilityId = undefined;
+  systemRollControlsHome.hidden = false;
+  closeSheetRollPanel();
+  systemHost.closeTransientUi();
+  sheetPanel.hidden = false;
+  sheetPanel.classList.add('is-compact-sheet', 'is-coc-player-sheet', 'is-coc-empty');
+  sheetPanel.classList.remove('is-token-sheet', 'is-token-viewer', 'is-token-viewer-player', 'nechronica-theme', 'bleach-theme', 'is-collapsed');
+  sheetCollapse.hidden = true;
+  sheetNameHeading.textContent = 'Лист персонажа';
+  sheetNameHeading.title = '';
+  applyBoardFont(sheetNameHeading, undefined);
+  sheetOwnerLabel.textContent = 'Персонаж не назначен';
+  sheetOwnerLabel.title = sheetOwnerLabel.textContent;
+  sheetSystemLabel.textContent = 'Call of Cthulhu · 7-я редакция';
+  sheetSystemLabel.title = sheetSystemLabel.textContent;
+  delete sheetPortrait.dataset.assetId;
+  sheetPortrait.hidden = true;
+  sheetPortrait.removeAttribute('src');
+  sheetPortraitFallback.hidden = false;
+  sheetPortraitFallback.textContent = '?';
+  sheetEditToggle.hidden = true;
+  sheetEditToggle.setAttribute('aria-pressed', 'false');
+  sheetSettingsToggle.hidden = true;
+  sheetSettingsToggle.setAttribute('aria-expanded', 'false');
+  closeSheetSettingsPanel();
+  sheetTokenPlace.hidden = true;
+  sheetHeaderActions.replaceChildren();
+  sheetContent.replaceChildren();
+  sheetContent.hidden = true;
+  sheetEmptyState.hidden = false;
+  sheetMessage.textContent = '';
+  positionCocPlayerSheetPanel();
+  raiseFloatingPanel(sheetPanel);
+  updateCocSheetToggleState();
+}
+
+/** Reflects assignment changes without re-opening the room or losing state. */
+function syncCocPlayerSheetPanel(): void {
+  if (!cocPlayerSidebarOpen || !isCocPlayer()) return;
+  const assigned = cocPlayerAssignedSheet();
+  if (!assigned) {
+    renderCocPlayerEmptyPanel();
+    return;
+  }
+  const sameSheet = !sheetPanel.hidden
+    && openSheetId === assigned.id
+    && sheetPresentationMode === 'coc-player'
+    && sheetPanel.classList.contains('is-coc-player-sheet');
+  if (sameSheet) renderSheetPanel();
+  else openSheet(assigned, true, 'coc-player');
+  updateCocSheetToggleState();
+}
+
+function openCocPlayerSheet(): void {
+  if (!isCocPlayer()) return;
+  cocPlayerSidebarOpen = true;
+  syncCocPlayerSheetPanel();
+  updateCocSheetToggleState();
+}
+
 /**
  * The compact sidebar overwrites the inline geometry with viewport edges.
  * When the user returns to a regular sheet, the saved floating position is
@@ -3960,13 +4192,22 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   const wasHidden = sheetPanel.hidden;
   const wasCompact = sheetPanelCompact;
   const modeChanged = compact !== sheetPanelCompact;
+  const cocPlayer = presentation === 'coc-player';
+  if (cocPlayer) cocPlayerSidebarOpen = true;
   sheetPanelCompact = compact;
   sheetPresentationMode = presentation;
   openSheetOverride = sheet.kind === 'token' && presentation === 'player-token-overview' ? sheet : undefined;
   sheetPanel.classList.toggle('is-token-viewer', isReadOnlyTokenOverview(presentation, sheet));
   sheetPanel.classList.toggle('is-token-viewer-player', presentation === 'player-token-overview');
   sheetPanel.classList.toggle('is-compact-sheet', compact);
+  sheetPanel.classList.toggle('is-coc-player-sheet', cocPlayer);
   sheetPanel.classList.toggle('is-token-sheet', compact && sheet.kind === 'token');
+  sheetPanel.classList.remove('is-coc-empty');
+  sheetCollapse.hidden = !cocPlayer && compact;
+  sheetSettingsToggle.hidden = sheet.systemId !== 'coc-7th';
+  if (sheet.systemId !== 'coc-7th') closeSheetSettingsPanel();
+  sheetEmptyState.hidden = true;
+  sheetContent.hidden = false;
   // The fixed sidebar is always expanded when it opens.
   if (compact && sheetPanel.classList.contains('is-collapsed')) setSheetCollapsed(false, false);
   openSheetId = sheet.id;
@@ -3979,18 +4220,21 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   renderSheetPanel();
   // Switching tokens in the already open panel must not re-position or
   // re-measure it: only a real open/mode change touches the geometry.
-  if (compact) positionCompactSheetPanel();
+  if (compact) positionSidebarSheetPanel();
   else {
     if (wasCompact) restoreFloatingSheetGeometry();
     if (wasHidden || modeChanged) clampFloatingPanel(sheetPanel);
   }
   if (!compact) saveSheetPanelPreference();
+  updateCocSheetToggleState();
 }
 
 function closeSheetPanel() {
   closeSheetRollPanel();
+  closeSheetSettingsPanel();
   systemHost.closeTransientUi();
   const wasCompact = sheetPanelCompact;
+  cocPlayerSidebarOpen = false;
   sheetGeneration += 1;
   openSheetId = undefined;
   openSheetOverride = undefined;
@@ -3999,29 +4243,61 @@ function closeSheetPanel() {
   sheetPanel.hidden = true;
   sheetPanelCompact = false;
   systemRollControlsHome.hidden = false;
-  sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
+  sheetCollapse.hidden = false;
+  sheetSettingsToggle.hidden = true;
+  sheetSettingsToggle.setAttribute('aria-expanded', 'false');
+  sheetEmptyState.hidden = true;
+  sheetContent.hidden = false;
+  sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-coc-player-sheet', 'is-coc-empty', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
   saveSheetPanelPreference(wasCompact);
+  updateCocSheetToggleState();
 }
 
-function prepareSheetRoll(sheet: CharacterSheet, key: SheetCharacteristicKey, characteristicName: string) {
-  if (!identity || !roomState || !canPrepareSheetRoll(sheet)) return;
+function canOpenSheetRoll(sheet: CharacterSheet): boolean {
+  if (!identity || !roomState || !canPrepareSheetRoll(sheet)) return false;
   const active = roomState.system;
   if (!active.fixed || !active.id || !active.version
     || sheet.systemId !== active.id || sheet.systemVersion !== active.version) {
     showCanvasMessage('В комнате не закреплена доступная игровая система.', true);
-    return;
+    return false;
   }
   const assignedPlayerId = sheet.assignedPlayerId;
   if (!assignedPlayerId) {
     showCanvasMessage('Лист не назначен игроку — бросок недоступен.', true);
-    return;
+    return false;
   }
   if (identity.role === 'gm' && !roomState.participants.some((participant) => participant.participantId === assignedPlayerId && participant.role === 'player')) {
     showCanvasMessage('Назначенный игрок не подключён, бросок от его имени недоступен.', true);
-    return;
+    return false;
   }
+  return true;
+}
+
+function prepareSheetRoll(sheet: CharacterSheet, key: SheetCharacteristicKey, characteristicName: string) {
+  if (!canOpenSheetRoll(sheet)) return;
   pendingRollContext = buildSheetRollContext(sheet, key, characteristicName);
   openSheetRollPanel(characteristicName);
+}
+
+/**
+ * Opens the same core roll window for a system-defined value. The difficulty
+ * travels with the check so the module can lock the field; the server still
+ * re-resolves it from `systemData` when the roll is submitted.
+ */
+function prepareSheetCheckRoll(sheet: CharacterSheet, check: SheetCheckRollContext) {
+  if (!canOpenSheetRoll(sheet)) return;
+  if (!Number.isSafeInteger(check.difficulty) || check.difficulty < 0 || check.difficulty > 9999) {
+    showCanvasMessage('У проверки нет корректного значения — бросок недоступен.', true);
+    return;
+  }
+  pendingRollContext = {
+    characteristicName: check.name,
+    characteristicBonus: check.difficulty,
+    characterId: sheet.id,
+    characterOwnerId: sheet.assignedPlayerId ?? '',
+    check: { ...check },
+  };
+  openSheetRollPanel(check.name);
 }
 
 function renderSheetPanel() {
@@ -4030,21 +4306,55 @@ function renderSheetPanel() {
       ? openSheetOverride
       : (roomState?.sheets || []).find((entry) => entry.id === openSheetId)
     : undefined;
+  if (cocPlayerSidebarOpen && sheetPresentationMode === 'coc-player') {
+    const assigned = cocPlayerAssignedSheet();
+    if (!assigned) {
+      renderCocPlayerEmptyPanel();
+      return;
+    }
+    if (!sheet) {
+      openSheet(assigned, true, 'coc-player');
+      return;
+    }
+  }
   if (!sheet || !identity || !roomState) {
     const wasCompact = sheetPanelCompact;
+    cocPlayerSidebarOpen = false;
     openSheetId = undefined;
     openSheetOverride = undefined;
     sheetPresentationMode = 'standard';
     systemRollControlsHome.hidden = false;
     sheetPanel.hidden = true;
     sheetPanelCompact = false;
-    sheetPanel.classList.remove('nechronica-theme', 'bleach-theme', 'is-compact-sheet', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
+    sheetCollapse.hidden = false;
+    sheetSettingsToggle.hidden = true;
+    closeSheetSettingsPanel();
+    sheetEmptyState.hidden = true;
+    sheetContent.hidden = false;
+    sheetPanel.classList.remove('nechronica-theme', 'bleach-theme', 'is-compact-sheet', 'is-coc-player-sheet', 'is-coc-empty', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
     sheetHeaderActions.replaceChildren();
     closeSheetRollPanel();
     systemHost.closeTransientUi();
     saveSheetPanelPreference(wasCompact);
+    updateCocSheetToggleState();
     return;
   }
+  const cocPlayer = sheetPresentationMode === 'coc-player';
+  sheetPanel.classList.toggle('is-coc-player-sheet', cocPlayer);
+  sheetPanel.classList.remove('is-coc-empty');
+  // The CoC player rail is collapsible; compact token sheets keep the shared
+  // compact header without the collapse control.
+  sheetCollapse.hidden = !cocPlayer && sheetPanelCompact;
+  sheetSettingsToggle.hidden = sheet.systemId !== 'coc-7th';
+  if (cocPlayer) {
+    const collapsed = sheetPanel.classList.contains('is-collapsed');
+    sheetCollapse.textContent = collapsed ? '›' : '‹';
+    sheetCollapse.title = collapsed ? 'Развернуть лист' : 'Свернуть лист';
+    sheetCollapse.setAttribute('aria-label', sheetCollapse.title);
+  }
+  if (sheet.systemId !== 'coc-7th') closeSheetSettingsPanel();
+  sheetEmptyState.hidden = true;
+  sheetContent.hidden = false;
   sheetPanel.classList.toggle('nechronica-theme', sheet.systemId === 'nechronica');
   sheetPanel.classList.toggle('bleach-theme', sheet.systemId === 'bleach-wtm');
   sheetPanel.classList.toggle('is-token-sheet', sheetPanelCompact && sheet.kind === 'token');
@@ -4083,7 +4393,19 @@ function renderSheetPanel() {
     sheetPortraitFallback.textContent = sheetInitial(sheet.characterName || sheet.assignedPlayerName || sheet.creatorName);
   }
   sheetEditToggle.hidden = !canEdit;
-  sheetEditToggle.textContent = sheetDialogMode === 'edit' ? 'Просмотр' : sheetPanelCompact ? 'Ред.' : 'Редактировать';
+  if (cocPlayer) {
+    // The CoC header is icon-only; the state stays visible through the pressed
+    // style and the tooltip.
+    const editing = sheetDialogMode === 'edit';
+    sheetEditToggle.textContent = '✎';
+    sheetEditToggle.title = editing ? 'Вернуться в режим просмотра' : 'Редактировать лист';
+    sheetEditToggle.setAttribute('aria-label', sheetEditToggle.title);
+    sheetEditToggle.classList.toggle('is-active', editing);
+  } else {
+    sheetEditToggle.textContent = sheetDialogMode === 'edit' ? 'Просмотр' : sheetPanelCompact ? 'Ред.' : 'Редактировать';
+    sheetEditToggle.title = sheetDialogMode === 'edit' ? 'Вернуться в режим просмотра' : 'Редактировать лист';
+    sheetEditToggle.classList.remove('is-active');
+  }
   sheetEditToggle.setAttribute('aria-pressed', String(sheetDialogMode === 'edit'));
   const ownCharacterSheet = identity?.role === 'player'
     && tokenSystemEnabled()
@@ -4134,6 +4456,7 @@ function renderSheetPanel() {
 
   const active = roomState.system;
   if (!active.id || !active.version || sheet.systemId !== active.id || sheet.systemVersion !== active.version) {
+    closeSheetSettingsPanel();
     const mismatch = sheetSection('Лист персонажа', 'sheet-placeholder-section');
     const note = document.createElement('p');
     note.className = 'panel-note';
@@ -4160,6 +4483,9 @@ function renderSheetPanel() {
       : sheet.systemId === 'bleach-wtm' ? canEdit : canPrepareSheetRoll(sheet),
     ...(focus ? { focus: { collection: focus.collection, id: focus.id } } : {}),
   });
+  // POW or any other sheet field may change while the settings window is open;
+  // refresh its derived values together with the main sheet.
+  refreshSheetSettings(sheet);
   if (focus) pendingSheetFocus = undefined;
 }
 
@@ -4960,8 +5286,13 @@ function closeWorkspace(message: string) {
   pendingSheetRestoreId = undefined; pendingFocusLink = undefined; pendingSheetFocus = undefined; knownDiceRollIds = undefined; unseenDiceRolls = 0;
   camera = { x: 0, y: 0, scale: 1 }; hasRestoredCamera = false; panGesture = undefined; openMenuTrigger = undefined;
   closeSheetRollPanel();
+  closeSheetSettingsPanel();
   sheetPanel.hidden = true;
-  sheetPanel.classList.remove('nechronica-theme');
+  cocPlayerSidebarOpen = false;
+  sheetEmptyState.hidden = true;
+  sheetContent.hidden = false;
+  sheetCollapse.hidden = false;
+  sheetPanel.classList.remove('nechronica-theme', 'is-coc-player-sheet', 'is-coc-empty');
   openSheetId = undefined; editingAbilityId = undefined; pendingRollContext = undefined; openOwnSheetAfterCreate = false;
   sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   uiPreferencesParticipantId = undefined;
@@ -5096,6 +5427,11 @@ select<HTMLButtonElement>('#sheets-toggle').addEventListener('click', () => {
   select<HTMLButtonElement>('#sheets-toggle').setAttribute('aria-expanded', String(!sheetsPanel.hidden));
   if (!sheetsPanel.hidden) renderSheetsCatalog();
 });
+select<HTMLButtonElement>('#coc-sheet-toggle').addEventListener('click', () => {
+  if (!isCocPlayer()) return;
+  if (cocPlayerSidebarOpen && !sheetPanel.hidden) closeSheetPanel();
+  else openCocPlayerSheet();
+});
 select<HTMLButtonElement>('#sheets-close').addEventListener('click', () => {
   sheetsPanel.hidden = true;
   select<HTMLButtonElement>('#sheets-toggle').setAttribute('aria-expanded', 'false');
@@ -5188,6 +5524,16 @@ select<HTMLButtonElement>('#token-remove').addEventListener('click', () => {
 });
 sheetTokenPlace.addEventListener('click', () => void placeOwnSheetToken());
 select<HTMLButtonElement>('#sheet-close').addEventListener('click', closeSheetPanel);
+sheetSettingsToggle.addEventListener('click', openSheetSettingsPanel);
+sheetSettingsClose.addEventListener('click', closeSheetSettingsPanel);
+// A collapsed CoC rail restores the sheet from anywhere on the strip, while
+// the arrow button itself keeps its explicit toggle behaviour.
+sheetPanel.addEventListener('click', (event) => {
+  if (sheetPanel.hidden || !sheetPanel.classList.contains('is-collapsed')) return;
+  if (!sheetPanel.classList.contains('is-coc-player-sheet')) return;
+  if (event.target instanceof Element && event.target.closest('button')) return;
+  setSheetCollapsed(false);
+});
 select<HTMLButtonElement>('#sheet-roll-close').addEventListener('click', closeSheetRollPanel);
 select<HTMLButtonElement>('#sheet-roll-reset').addEventListener('click', resetSheetRollPanelPosition);
 sheetCollapse.addEventListener('click', () => setSheetCollapsed(!sheetPanel.classList.contains('is-collapsed')));
@@ -5195,7 +5541,7 @@ sheetEditToggle.addEventListener('click', () => {
   sheetDialogMode = toggleSheetMode(sheetDialogMode);
   sheetGeneration += 1;
   renderSheetPanel();
-  if (sheetPanelCompact) positionCompactSheetPanel();
+  if (sheetPanelCompact) positionSidebarSheetPanel();
   else clampFloatingPanel(sheetPanel);
   saveSheetPanelPreference();
 });
@@ -5205,6 +5551,7 @@ makeFloatingPanelDraggable(initiativePanel, 'initiative');
 makeFloatingPanelDraggable(drawingPanel, 'drawing');
 makeFloatingPanelDraggable(sheetPanel, 'sheet');
 makeFloatingPanelDraggable(sheetRollPanel, 'sheet-roll');
+makeFloatingPanelDraggable(sheetSettingsPanel, 'sheet-settings');
 window.addEventListener('hashchange', () => {
   const link = parseSheetFocusHash(location.hash);
   if (!link) return;
@@ -5221,7 +5568,7 @@ window.addEventListener('resize', () => {
     if (identity?.participantId) saveFloatingPanel(panel, identity.participantId, key);
   }
   if (!sheetPanel.hidden) {
-    if (sheetPanelCompact) positionCompactSheetPanel();
+    if (sheetPanelCompact) positionSidebarSheetPanel();
     else {
       clampFloatingPanel(sheetPanel);
       saveSheetPanelPreference();
@@ -5231,6 +5578,7 @@ window.addEventListener('resize', () => {
     clampFloatingPanel(sheetRollPanel);
     saveSheetRollPanelPreference();
   }
+  if (!sheetSettingsPanel.hidden) clampFloatingPanel(sheetSettingsPanel);
 });
 select<HTMLButtonElement>('#layers-collapse').addEventListener('click', () => setLayersCollapsed(true));
 layersExpandButton.addEventListener('click', () => setLayersCollapsed(false));

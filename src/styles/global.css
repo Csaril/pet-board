@@ -1646,6 +1646,48 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   font-size: 13px;
   line-height: 1.5;
 }
+/* CoC-7th d100 check: compact menu in the roll-tools panel and history card. */
+.coc-roll-controls { gap: 7px; }
+.coc-roll-eyebrow { margin: 0; color: var(--text-tertiary); }
+.coc-roll-field { display: grid; gap: 4px; }
+.coc-roll-field input { width: 100%; }
+.coc-roll-field input.is-locked {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-secondary));
+  color: var(--accent-text);
+  font-weight: 700;
+  cursor: default;
+}
+.coc-roll-hint { margin: -2px 0 2px; }
+.coc-roll-modifier { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.coc-roll-modifier-button { height: 32px; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.coc-roll-modifier-button:hover { border-color: var(--border-strong); background: var(--hover); }
+.coc-roll-modifier-button.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent); }
+.coc-roll-modifier-button.is-active.is-bonus { border-color: var(--success-border); background: var(--success-soft); color: var(--success-text); box-shadow: inset 0 0 0 1px var(--success); }
+.coc-roll-modifier-button.is-active.is-penalty { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger-text); box-shadow: inset 0 0 0 1px var(--danger); }
+.coc-roll-caption { margin: 0; color: var(--text-label); font-size: 10px; }
+.coc-roll-submit { margin-top: 2px; }
+.coc-roll-card { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 8px; background: var(--surface-secondary); }
+.coc-roll-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.coc-roll-badge { padding: 1px 7px; border-radius: 999px; background: var(--surface-tertiary); color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.coc-roll-degree { color: var(--text-primary); font-size: 12px; font-weight: 700; }
+.coc-roll-meta { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 0; }
+.coc-roll-meta div { display: flex; align-items: baseline; gap: 5px; }
+.coc-roll-meta dt { margin: 0; color: var(--text-tertiary); font-size: 10px; }
+.coc-roll-meta dd { margin: 0; color: var(--text-primary); font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 700; }
+.coc-roll-values { color: var(--text-label); font-size: 10px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.coc-roll-selected { color: var(--text-body); font-size: 11px; font-variant-numeric: tabular-nums; }
+.coc-roll-selected strong { color: var(--text-primary); font-size: 13px; }
+.coc-roll-card.is-extreme-success { border-left-color: var(--success); }
+.coc-roll-card.is-extreme-success .coc-roll-degree { color: var(--success-text); }
+.coc-roll-card.is-hard-success { border-left-color: var(--accent); }
+.coc-roll-card.is-hard-success .coc-roll-degree { color: var(--accent-text); }
+.coc-roll-card.is-success { border-left-color: var(--accent-border); }
+.coc-roll-card.is-success .coc-roll-degree { color: var(--accent-text); }
+.coc-roll-card.is-failure { border-left-color: var(--warning-border); }
+.coc-roll-card.is-failure .coc-roll-degree { color: var(--warning-text); }
+.coc-roll-card.is-critical-failure { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface-secondary)); }
+.coc-roll-card.is-critical-failure .coc-roll-degree { color: var(--danger-text); font-weight: 800; }
 .dice-entry-reference-card { display: grid; gap: 4px; padding: 7px 8px; border-radius: 7px; background: var(--surface-secondary); }
 .dice-entry-reference-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dice-reference-image { width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
@@ -4901,3 +4943,1081 @@ button.secondary.bleach-wtm-effects-add:hover {
 
 /* Keep native select arrows clear of labels across themes and compact panels. */
 :root select { padding-right: max(22px, 1.8em); }
+
+/* CoC-7th player sheet: a fixed full-height left workspace above the table.
+   It intentionally opts out of floating-window geometry and dragging; the
+   compact-sheet rules already disable the drag handle. */
+.floating-sheet-panel.is-coc-player-sheet,
+.floating-sheet-panel.is-coc-player-sheet:has(.nechronica-header) {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(600px, 92vw);
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: 12px 0 28px var(--shadow-soft);
+}
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-heading {
+  flex: 0 0 auto;
+  min-height: 52px;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-secondary) 72%, var(--surface));
+  cursor: default;
+  touch-action: auto;
+}
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-heading:active { cursor: default; }
+/* The portrait and name live in the sheet body, so the header is a compact
+   control bar only. The archive title is the only text that stays in it. */
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-identity,
+.floating-sheet-panel.is-coc-player-sheet .panel-grip { display: none; }
+.coc-sheet-brand {
+  display: none;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--accent-text);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.floating-sheet-panel.is-coc-player-sheet .coc-sheet-brand {
+  display: block;
+  flex: 1 1 auto;
+  padding-left: 2px;
+}
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed .coc-sheet-brand { display: none; }
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-actions {
+  margin-left: auto;
+  align-items: center;
+  gap: 6px;
+}
+/* The shared compact header hides the collapse control; the CoC rail needs it. */
+.floating-sheet-panel.is-coc-player-sheet.is-compact-sheet #sheet-collapse { display: block; }
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-actions > button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  margin: 0;
+  padding: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 1;
+}
+.floating-sheet-panel.is-coc-player-sheet #sheet-edit-toggle {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+.floating-sheet-panel.is-coc-player-sheet #sheet-edit-toggle:hover {
+  border-color: var(--accent-border);
+  background: var(--hover-bg);
+}
+.floating-sheet-panel.is-coc-player-sheet #sheet-edit-toggle.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-title h2 { font-size: 16px; }
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 16px 20px;
+}
+
+/* Collapsed CoC rail: a slim strip that only carries the expand arrow. */
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed {
+  width: 48px;
+  border-right: 1px solid var(--border);
+  box-shadow: 4px 0 18px var(--shadow-soft);
+}
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed .sheet-panel-heading {
+  flex: 1 1 auto;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 0;
+  padding: 10px 0;
+  border-bottom: 0;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--surface)) 0%, var(--surface) 55%);
+  cursor: pointer;
+}
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed .sheet-panel-actions {
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+}
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed .sheet-panel-actions > :not(#sheet-collapse) {
+  display: none;
+}
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed #sheet-collapse {
+  width: 38px;
+  height: 54px;
+  flex: 0 0 54px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 21px;
+}
+.floating-sheet-panel.is-coc-player-sheet.is-collapsed #sheet-collapse:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+/* Separately opened settings window. It reuses the shared floating-panel shell
+   and never changes the sheet sidebar geometry. */
+.coc-sheet-settings {
+  width: min(430px, calc(100vw - 24px));
+  max-height: min(78vh, 620px);
+}
+.coc-sheet-settings .coc-settings-heading {
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-secondary) 72%, var(--surface));
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.coc-sheet-settings .coc-settings-heading:active { cursor: grabbing; }
+.coc-sheet-settings .coc-settings-heading .panel-grip { padding-top: 3px; }
+.coc-sheet-settings .sheet-panel-title { min-width: 0; flex: 1; }
+.coc-sheet-settings .sheet-panel-title .eyebrow { margin: 0 0 2px; }
+.coc-sheet-settings .sheet-panel-title h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coc-settings-body {
+  flex: 1 1 auto;
+  min-height: 220px;
+  padding: 12px 14px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.coc-settings-content { width: 100%; }
+
+/* ------------------------- sheet settings window -------------------------- */
+.coc-settings-layout {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.coc-settings-states,
+.coc-settings-derived-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.coc-settings-group {
+  min-width: 0;
+  padding: 8px 9px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-secondary) 50%, transparent);
+}
+.coc-settings-group-physical { border-left: 2px solid var(--accent-border); }
+.coc-settings-group-mental { border-left: 2px solid var(--danger-border); }
+.coc-settings-group-title {
+  margin: 0 0 7px;
+  color: var(--accent-text);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.coc-settings-group-mental .coc-settings-group-title { color: var(--danger-text); }
+.coc-settings-state-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.coc-settings-state-btn {
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input-background);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: border-color .12s ease, background-color .12s ease, color .12s ease, box-shadow .12s ease;
+}
+.coc-settings-state-btn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.coc-settings-state-btn.is-active[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 26%, transparent);
+}
+.coc-settings-state-mental.is-active[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--danger) 72%, var(--border));
+  background: var(--danger);
+  color: var(--accent-contrast);
+}
+.coc-settings-state-btn:disabled { opacity: .62; }
+.coc-settings-derived-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 66px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-secondary) 50%, transparent);
+  text-align: center;
+}
+.coc-settings-derived-label {
+  color: var(--text-label);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.coc-settings-derived-value {
+  margin-top: 3px;
+  color: var(--accent-text);
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.coc-settings-derived-value.is-placeholder { color: var(--text-tertiary); }
+.coc-settings-derived-block .coc-settings-base-input {
+  width: 72px;
+  height: 28px;
+  margin-top: 4px;
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.coc-settings-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.coc-settings-special {
+  display: flex;
+  min-height: 148px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--border-subtle) 34%, transparent) 0 1px, transparent 1px 9px),
+    color-mix(in srgb, var(--surface-secondary) 42%, transparent);
+}
+.coc-settings-special-title {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 7px;
+  border-right: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--accent-soft) 62%, transparent);
+  color: var(--accent-text);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.coc-settings-special-body { flex: 1 1 auto; min-width: 0; }
+.coc-settings-side {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.coc-settings-side .coc-settings-derived-block {
+  min-height: 0;
+  padding: 7px 8px;
+}
+.coc-settings-side .coc-settings-derived-value { font-size: 17px; }
+
+/* Assignment placeholder inside the same sidebar shell. */
+.sheet-empty-state {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: min(60vh, 420px);
+  padding: 30px 20px;
+  text-align: center;
+}
+.sheet-empty-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.sheet-empty-hint {
+  margin: 0;
+  max-width: 32ch;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.floating-sheet-panel.is-coc-player-sheet.is-coc-empty .sheet-portrait-wrap {
+  border-color: var(--border-subtle);
+  background: var(--surface-secondary);
+}
+.floating-sheet-panel.is-coc-player-sheet.is-coc-empty .sheet-portrait-fallback { font-size: 18px; }
+
+@media (max-width: 720px) {
+  .floating-sheet-panel.is-coc-player-sheet { width: min(600px, calc(100vw - 8px)); }
+}
+
+/* Keep the player name and character name stacked despite the compact-shell
+   header rule, which normally places the title in one row. */
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.floating-sheet-panel.is-coc-player-sheet .sheet-panel-title h2 { max-width: 100%; }
+
+/* CoC-7th 1.0.0 structural sheet.
+   The top block and the tab bar are flex-fixed children; only the tab body is
+   a scroll container. `:has` keeps every rule scoped to this sheet, so other
+   systems and the shared core panel geometry stay untouched. */
+.floating-sheet-panel:not(.is-coc-player-sheet):has(.coc7th-sheet) {
+  width: min(880px, calc(100vw - 24px));
+  max-height: min(92vh, 960px);
+}
+.sheet-panel-body:has(.coc7th-sheet) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+/* The shared panel body normally owns horizontal padding. This sheet applies its
+   own padding to the fixed top and the scroll body, so both frames stay aligned. */
+.floating-sheet-panel .sheet-panel-body:has(.coc7th-sheet) { padding: 0; }
+.sheet-content:has(.coc7th-sheet) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.coc7th-sheet {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  color: var(--text-body);
+  background: var(--surface);
+}
+
+/* ------------------------------ fixed top ------------------------------ */
+.coc7th-top {
+  flex: 0 0 auto;
+  padding: 10px 14px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, var(--surface)) 0%, var(--surface) 72%);
+}
+.coc7th-top-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  margin-bottom: 7px;
+  text-align: center;
+}
+.coc7th-top-title {
+  margin: 0;
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.coc7th-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 10px;
+}
+.coc7th-top-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 7px;
+}
+
+/* ---------------------------- field primitives ---------------------------- */
+.coc7th-characteristics {
+  display: grid;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-secondary) 58%, transparent);
+}
+.coc7th-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  min-height: 22px;
+  gap: 8px;
+}
+/* Each characteristic row mirrors the rounded, roomy skill rows: its own
+   soft outline, a small inset on both sides, and the value kept away from the
+   right edge. */
+.coc7th-characteristics .coc7th-field {
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 78%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 34%, transparent);
+}
+.coc7th-field-label {
+  min-width: 0;
+  color: var(--text-label);
+  font-size: 10.5px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+/* Only the eight characteristic names are emphasized; other sheet labels keep
+   their existing weight. */
+.coc7th-characteristics .coc7th-field-label { font-weight: 700; }
+.coc7th-field-value {
+  min-width: 30px;
+  padding-right: 2px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.coc7th-field-value.is-empty { color: var(--text-tertiary); }
+.coc7th-input {
+  width: 46px;
+  height: 23px;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.coc7th-input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.coc7th-input[type="number"]::-webkit-outer-spin-button,
+.coc7th-input[type="number"]::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
+.coc7th-input-text {
+  width: 100%;
+  text-align: left;
+}
+/* Quick-edit values look like sheet text until the player points at them. */
+.coc7th-quick-input {
+  width: 34px;
+  height: 21px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: text;
+  transition: border-color .12s ease, background-color .12s ease, box-shadow .12s ease;
+}
+.coc7th-quick-input:hover {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+.coc7th-quick-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.coc7th-sheet.is-editing .coc7th-quick-input {
+  border-color: var(--input-border);
+  background: var(--input-background);
+}
+.coc7th-panel {
+  min-width: 0;
+  padding: 6px 8px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-secondary) 38%, transparent);
+}
+.coc7th-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--accent-text);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+/* ------------------------- parameters and sanity ------------------------- */
+.coc7th-parameters-panel { padding-bottom: 8px; }
+.coc7th-parameters {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.coc7th-parameter-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.coc7th-parameter-name {
+  color: var(--text-label);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+.coc7th-parameter-vital {
+  margin: 0 -3px;
+  padding: 3px 4px 4px;
+  border-left: 2px solid var(--accent-border);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.coc7th-parameter-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+/* Vitals use roomy fields with internal placeholders instead of external
+   labels. Every field keeps its own surface, so current and maximum read as
+   two distinct values inside one row. */
+.coc7th-quick-input.coc7th-vital-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 5px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.coc7th-vital-input::placeholder {
+  color: var(--text-tertiary);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  opacity: 1;
+}
+.coc7th-quick-input.coc7th-vital-input:hover {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--surface) 68%, var(--input-background));
+}
+.coc7th-quick-input.coc7th-vital-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.coc7th-luck-input { width: 100%; }
+.coc7th-parameter-luck {
+  gap: 3px;
+  padding: 4px 5px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 46%, transparent);
+}
+.coc7th-parameter-luck .coc7th-parameter-name { padding-left: 1px; }
+.coc7th-parameter-luck .coc7th-quick-value {
+  display: block;
+  width: 100%;
+  text-align: center;
+}
+.coc7th-quick-value {
+  min-width: 32px;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.coc7th-quick-value.is-empty { color: var(--text-tertiary); }
+
+/* The accent covers only the title and the three sanity metrics. Madness and
+   state below stay on the ordinary panel surface. */
+.coc7th-sanity-panel { padding-bottom: 8px; }
+.coc7th-sanity-highlight {
+  margin: 0 -3px;
+  padding: 7px 9px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent-border) 58%, var(--border-subtle));
+  border-left: 2px solid var(--accent-border);
+  border-radius: 9px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--surface-secondary)) 0%, color-mix(in srgb, var(--surface-secondary) 42%, transparent) 100%);
+}
+.coc7th-sanity-highlight > .coc7th-section-title {
+  color: var(--accent-text);
+  font-size: 10px;
+  margin-bottom: 5px;
+}
+.coc7th-sanity-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.coc7th-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.coc7th-metric-label {
+  color: var(--text-tertiary);
+  font-size: 7.5px;
+  letter-spacing: 0;
+  line-height: 1.1;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.coc7th-metric .coc7th-input {
+  width: 100%;
+  height: 22px;
+  padding: 0 2px;
+}
+.coc7th-metric-value {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.coc7th-metric-value.is-placeholder { color: var(--text-tertiary); }
+.coc7th-subsection {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 82%, transparent);
+}
+.coc7th-subsection-title {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-label);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.coc7th-madness-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.coc7th-madness-button {
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.coc7th-madness-button:disabled {
+  opacity: .62;
+  cursor: not-allowed;
+}
+.coc7th-state-input {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  max-height: 92px;
+  margin: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.35;
+  resize: vertical;
+}
+.coc7th-state-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.coc7th-state-text {
+  min-height: 22px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-body);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+}
+.coc7th-state-text.is-empty { color: var(--text-tertiary); }
+
+/* ------------------------------- portrait -------------------------------- */
+.coc7th-top-col-center { align-items: stretch; }
+.coc7th-portrait-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+}
+.coc7th-portrait-frame {
+  display: grid;
+  width: 100%;
+  max-width: 150px;
+  aspect-ratio: 4 / 5;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--accent) 15%, var(--surface-secondary)), var(--surface-secondary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--surface) 70%, transparent);
+}
+.coc7th-portrait,
+.coc7th-portrait.sheet-portrait-fallback {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.coc7th-portrait.sheet-portrait-fallback {
+  display: grid;
+  place-items: center;
+  color: var(--accent-text);
+  font-size: 34px;
+  font-weight: 700;
+  background:
+    radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 68%),
+    var(--surface-secondary);
+}
+.coc7th-nameplate,
+.coc7th-name-input {
+  width: 100%;
+  max-width: 170px;
+  min-width: 0;
+}
+.coc7th-nameplate {
+  padding: 2px 6px 4px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--accent-border);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+}
+.coc7th-name-input {
+  height: 27px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.coc7th-portrait-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+.coc7th-portrait-button {
+  width: auto;
+  height: 24px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 9.5px;
+}
+
+/* ------------------------------- tab bar --------------------------------- */
+.coc7th-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 8px 14px 9px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-secondary) 46%, var(--surface));
+}
+.coc7th-tab {
+  height: 30px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.coc7th-tab:hover { background: var(--hover); color: var(--text-primary); }
+.coc7th-tab.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* --------------------------- scrollable body ------------------------------ */
+.coc7th-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px 18px;
+  scrollbar-gutter: stable;
+}
+.coc7th-tab-panel[hidden] { display: none; }
+.coc7th-skills { min-width: 0; }
+.coc7th-skills-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(146px, 1fr));
+  align-items: start;
+  gap: 0 12px;
+  min-width: 462px;
+}
+.coc7th-skill-column {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.coc7th-skill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  align-items: center;
+  min-width: 0;
+  height: 27px;
+  gap: 5px;
+  padding: 0 4px 0 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent);
+  border-radius: 4px;
+}
+.coc7th-skill-row:nth-child(even) {
+  background: color-mix(in srgb, var(--surface-secondary) 42%, transparent);
+}
+/* View-mode rows are the check trigger: a compact hover/focus affordance, no
+   extra button per skill. Inputs inside the row keep their editing cursor. */
+.coc7th-rollable {
+  cursor: pointer;
+  transition: background-color .12s ease, box-shadow .12s ease;
+}
+.coc7th-rollable:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-border) 55%, transparent);
+}
+.coc7th-rollable:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.coc7th-rollable input,
+.coc7th-rollable textarea,
+.coc7th-rollable select { cursor: text; }
+.coc7th-rollable.is-roll-disabled { cursor: not-allowed; }
+.coc7th-rollable.is-roll-disabled:hover {
+  background: transparent;
+  box-shadow: none;
+}
+.coc7th-rollable.is-roll-disabled .coc7th-skill-name,
+.coc7th-rollable.is-roll-disabled .coc7th-field-label,
+.coc7th-rollable.is-roll-disabled .coc7th-metric-label { color: var(--text-tertiary); }
+.coc7th-skill-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-body);
+  font-size: 10px;
+  letter-spacing: -.015em;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coc7th-skill-value {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.coc7th-skill-value.is-empty { color: var(--text-tertiary); }
+.coc7th-skill-row .coc7th-input {
+  width: 100%;
+  height: 21px;
+  padding: 0 2px;
+  font-size: 10.5px;
+}
+/* User-added skills extend only the third column. */
+.coc7th-skill-column-group {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 6px;
+}
+.coc7th-custom-skill-row {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.coc7th-custom-skill-row.is-editing {
+  grid-template-columns: minmax(0, 1fr) 36px 20px;
+  gap: 4px;
+  padding-right: 3px;
+}
+.coc7th-skill-name-input {
+  width: 100%;
+  height: 21px;
+  padding: 0 4px;
+  text-align: left;
+  font-size: 10px;
+}
+.coc7th-skill-name.is-empty {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+.coc7th-skill-remove {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.coc7th-skill-remove:hover {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.coc7th-skill-remove:disabled { opacity: .5; cursor: wait; }
+.coc7th-add-skill {
+  justify-self: start;
+  width: auto;
+  height: 25px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px dashed var(--accent-border);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.coc7th-add-skill:hover {
+  border-style: solid;
+  background: var(--accent-soft);
+}
+.coc7th-add-skill:disabled { opacity: .6; cursor: wait; }
+.coc7th-placeholder {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: min(42vh, 280px);
+  color: var(--text-tertiary);
+  text-align: center;
+}
+.coc7th-placeholder-glyph {
+  color: var(--accent-border);
+  font-size: 22px;
+  line-height: 1;
+}
+.coc7th-placeholder-text {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: .03em;
+}
+.coc7th-sheet-error { padding: 14px; }
+
+/* --------------------------- responsive compaction ------------------------- */
+@media (max-width: 560px) {
+  .coc7th-top { padding: 8px 10px 9px; }
+  .coc7th-top-grid { gap: 6px; }
+  .coc7th-top-col { gap: 6px; }
+  .coc7th-characteristics { padding: 4px; }
+  .coc7th-field-label { font-size: 9.5px; }
+  .coc7th-input { width: 40px; font-size: 10.5px; }
+  .coc7th-panel { padding: 5px 6px 6px; }
+  .coc7th-parameter-pair { gap: 3px; }
+  .coc7th-quick-input { width: 100%; }
+  .coc7th-vital-input { height: 28px; font-size: 12px; }
+  .coc7th-sanity-metrics { gap: 2px; }
+  .coc7th-metric-label { font-size: 6.4px; letter-spacing: -.12em; }
+  .coc7th-tabs { padding: 7px 10px 8px; }
+  .coc7th-tab { font-size: 10.5px; }
+  .coc7th-tab-body { padding: 8px 10px 16px; }
+  .coc7th-skills-grid { gap: 0 8px; min-width: 438px; }
+  .coc7th-skill-row { grid-template-columns: minmax(0, 1fr) 34px; gap: 4px; padding-left: 6px; }
+}
+@media (max-height: 680px) {
+  .coc7th-top { padding-top: 7px; padding-bottom: 8px; }
+  .coc7th-portrait-frame { max-width: 112px; }
+  .coc7th-nameplate, .coc7th-name-input { max-width: 150px; }
+  .coc7th-portrait-actions { display: none; }
+  .coc7th-top-col { gap: 5px; }
+  .coc7th-field { min-height: 20px; }
+}

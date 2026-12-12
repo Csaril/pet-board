@@ -77,6 +77,7 @@ import '../styles/global.css';
             <span class="topbar-group-label">Персонажи</span>
             <div class="topbar-group-actions">
               <button id="sheets-toggle" class="tool-button menu-item" type="button" aria-controls="sheets-panel" aria-expanded="false"><span class="topbar-nav-icon" aria-hidden="true">▤</span> Листы</button>
+              <button id="coc-sheet-toggle" class="tool-button menu-item" type="button" aria-controls="sheet-panel" aria-expanded="false" hidden><span class="topbar-nav-icon" aria-hidden="true">▤</span> Лист</button>
             </div>
           </section>
           <section class="topbar-group" data-topbar-group="tokens" aria-label="Токены" hidden>
@@ -369,30 +370,51 @@ import '../styles/global.css';
             <p id="sheet-system" class="panel-note"></p>
           </div>
         </div>
+        <p class="coc-sheet-brand">Архив тайного общества</p>
         <div class="sheet-panel-actions">
           <div id="sheet-header-actions" class="sheet-header-actions"></div>
           <button id="sheet-token-place" type="button" data-player-only="true" hidden>Добавить токен на доску</button>
-          <button id="sheet-edit-toggle" type="button">Редактировать</button>
           <button id="sheet-collapse" class="icon-button" type="button" aria-label="Свернуть лист" aria-expanded="true" title="Свернуть лист">–</button>
-          <button id="sheet-close" class="icon-button" type="button" aria-label="Закрыть лист">×</button>
+          <button id="sheet-settings" class="icon-button" type="button" aria-label="Настройки листа" title="Настройки листа" aria-haspopup="dialog" aria-expanded="false" hidden>⚙︎</button>
+          <button id="sheet-edit-toggle" type="button">Редактировать</button>
+          <button id="sheet-close" class="icon-button" type="button" aria-label="Закрыть лист" title="Закрыть лист">×</button>
         </div>
       </div>
       <div id="sheet-panel-body" class="sheet-panel-body">
         <p id="sheet-message" class="message" role="status" aria-live="polite"></p>
+        <div id="sheet-empty-state" class="sheet-empty-state" hidden>
+          <p class="sheet-empty-title">Вам пока не назначен персонаж</p>
+          <p class="sheet-empty-hint">Попросите ведущего назначить вам лист персонажа.</p>
+        </div>
         <div id="sheet-content" class="sheet-content"></div>
       </div>
     </aside>
-    <aside id="sheet-roll-panel" class="sheet-roll-panel" aria-label="Окно броска по характеристике" hidden>
+    <aside id="sheet-roll-panel" class="sheet-roll-panel" aria-label="Окно броска" hidden>
       <div class="sheet-roll-heading" data-panel-drag-handle>
         <span class="panel-grip" aria-hidden="true">⠿</span>
         <div class="sheet-roll-title">
-          <p class="eyebrow">Проверка характеристики</p>
+          <p class="eyebrow">Проверка</p>
           <h2 id="sheet-roll-name">Характеристика</h2>
         </div>
         <button id="sheet-roll-reset" class="icon-button panel-reset" type="button" title="Вернуть окно броска на место" aria-label="Вернуть окно броска на место">⌖</button>
         <button id="sheet-roll-close" class="icon-button" type="button" aria-label="Закрыть окно броска">×</button>
       </div>
       <div id="sheet-roll-controls" class="sheet-roll-controls"></div>
+    </aside>
+    <aside id="sheet-settings-panel" class="floating-sheet-panel coc-sheet-settings" aria-label="Настройки" hidden>
+      <div class="sheet-panel-heading coc-settings-heading" data-panel-drag-handle>
+        <span class="panel-grip" aria-hidden="true">⠿</span>
+        <div class="sheet-panel-title">
+          <p class="eyebrow">Лист персонажа</p>
+          <h2>Настройки</h2>
+        </div>
+        <div class="sheet-panel-actions">
+          <button id="sheet-settings-close" class="icon-button" type="button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
+        </div>
+      </div>
+      <div class="sheet-panel-body coc-settings-body">
+        <div id="sheet-settings-content" class="coc-settings-content"></div>
+      </div>
     </aside>
     <dialog id="asset-picker-dialog" class="asset-picker-dialog">
       <div class="note-dialog-heading"><div><p class="eyebrow">Общие ресурсы</p><h2>Изображения</h2></div><button id="asset-picker-close" class="icon-button" type="button" aria-label="Закрыть окно выбора">×</button></div>

@@ -553,6 +553,40 @@ export interface BleachReactionSnapshot {
   cancelledByName: string | null;
 }
 
+/** CoC-7th d100 success grades, from best to worst. */
+export type CocDegree = 'extreme-success' | 'hard-success' | 'success' | 'failure' | 'critical-failure';
+
+/** Which sheet value an automatic CoC-7th check was opened from. */
+export type CocCheckKind = 'characteristic' | 'skill' | 'custom-skill' | 'sanity' | 'luck';
+
+/** Frozen identity of the sheet value used by an automatic check. */
+export interface CocCheckDetails {
+  kind: CocCheckKind;
+  /** Skill key, characteristic key, custom-skill id, or `sanity` / `luck`. */
+  key: string;
+  /** Human-readable name shown in the shared roll history. */
+  name: string;
+}
+
+/** Frozen details of one CoC-7th d100 check, stored with its history entry. */
+export interface CocRollDetails {
+  /**
+   * Difficulty used for the check. Manual rolls accept 1–100; automatic sheet
+   * checks keep the exact stored value, so a legitimate 0 stays 0.
+   */
+  difficulty: number;
+  /** Bonus (+) or penalty (−), from −2 to +2. */
+  modifier: -2 | -1 | 0 | 1 | 2;
+  /** Every independent d100 result in roll order. */
+  rolls: number[];
+  /** The single result kept after choosing the best or worst die. */
+  selected: number;
+  /** Final grade decided by the selected result and the difficulty. */
+  degree: CocDegree;
+  /** Present for checks started from a sheet value; absent on manual rolls. */
+  check?: CocCheckDetails | null;
+}
+
 export type DiceRollEntry = {
   id: string;
   authorId: string;
@@ -560,7 +594,7 @@ export type DiceRollEntry = {
   actorId: string;
   actorName: string;
   createdAt: string;
-  kind: 'pbta' | 'free' | 'ability-use' | 'sheet-reference' | 'nechronica' | 'bleach';
+  kind: 'pbta' | 'free' | 'ability-use' | 'sheet-reference' | 'nechronica' | 'bleach' | 'coc';
   /** System ownership recorded by the server. Free core rolls keep both values null. */
   systemId: string | null;
   systemVersion: string | null;
@@ -591,6 +625,8 @@ export type DiceRollEntry = {
   reference?: SheetReferenceSnapshot | null;
   /** Bleach-WTM d10 + Reiryoku roll details; absent/null for other roll kinds. */
   bleachRoll?: BleachRollDetails | null;
+  /** CoC-7th d100 check details; absent/null for other roll kinds. */
+  cocRoll?: CocRollDetails | null;
   /** Command request identifier used for idempotent attack/reaction submission. */
   requestId?: string | null;
   /** Frozen attack snapshot for Bleach-WTM 1.2.0 attack rolls. */

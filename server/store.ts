@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
 import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
@@ -202,6 +202,13 @@ function parseBleachRollDetails(value: unknown): BleachRollDetails | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   return parsed as BleachRollDetails;
 }
+function parseCocRollDetails(value: unknown): CocRollDetails | null {
+  if (typeof value !== 'string' || !value) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed as CocRollDetails;
+}
 function parseBleachAttackSnapshot(value: unknown): BleachAttackSnapshot | null {
   if (typeof value !== 'string' || !value) return null;
   let parsed: unknown;
@@ -241,7 +248,8 @@ function toDiceRollEntry(row: Record<string, unknown>): DiceRollEntry {
     abilityDescription: row.ability_description === null || row.ability_description === undefined ? null : String(row.ability_description),
     abilityFontFamily: row.ability_font_family === null || row.ability_font_family === undefined ? null : safeFont(row.ability_font_family),
     reference: parseSheetReference(row.reference_json),
-    bleachRoll: parseBleachRollDetails(row.roll_data_json),
+    bleachRoll: row.kind === 'bleach' ? parseBleachRollDetails(row.roll_data_json) : null,
+    cocRoll: row.kind === 'coc' ? parseCocRollDetails(row.roll_data_json) : null,
     requestId: row.request_id === null || row.request_id === undefined ? null : String(row.request_id),
     bleachAttack: parseBleachAttackSnapshot(row.attack_data_json),
     bleachReaction: parseBleachReactionSnapshot(row.reaction_data_json),
@@ -444,7 +452,7 @@ export class RoomStore {
         actor_id TEXT NOT NULL,
         actor_name TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica', 'bleach')),
+        kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica', 'bleach', 'coc')),
         system_id TEXT,
         system_version TEXT,
         dice_json TEXT NOT NULL,
@@ -865,7 +873,7 @@ export class RoomStore {
       })();
     }
     const diceSchema = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dice_rolls'").get() as { sql: string } | undefined;
-    if (diceSchema && (!diceSchema.sql.includes("'ability-use'") || !diceSchema.sql.includes("'sheet-reference'") || !diceSchema.sql.includes("'nechronica'") || !diceSchema.sql.includes("'bleach'") || !diceSchema.sql.includes('roll_data_json'))) {
+    if (diceSchema && (!diceSchema.sql.includes("'ability-use'") || !diceSchema.sql.includes("'sheet-reference'") || !diceSchema.sql.includes("'nechronica'") || !diceSchema.sql.includes("'bleach'") || !diceSchema.sql.includes("'coc'") || !diceSchema.sql.includes('roll_data_json'))) {
       const copyColumns = (this.db.pragma('table_info(dice_rolls)') as Array<{ name: string }>).map((column) => column.name);
       this.db.pragma('foreign_keys = OFF');
       try {
@@ -879,7 +887,7 @@ export class RoomStore {
             actor_id TEXT NOT NULL,
             actor_name TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica', 'bleach')),
+            kind TEXT NOT NULL CHECK (kind IN ('pbta', 'free', 'ability-use', 'sheet-reference', 'nechronica', 'bleach', 'coc')),
             system_id TEXT,
             system_version TEXT,
             dice_json TEXT NOT NULL,
@@ -1249,7 +1257,9 @@ export class RoomStore {
         abilityName: entry.abilityName, abilityAssetId: entry.abilityAssetId, abilitySummary: entry.abilitySummary,
         abilityDescription: entry.abilityDescription, abilityFontFamily: entry.abilityFontFamily,
         reference: entry.reference ? JSON.stringify(entry.reference) : null,
-        bleachRoll: entry.bleachRoll ? JSON.stringify(entry.bleachRoll) : null,
+        bleachRoll: entry.cocRoll
+          ? JSON.stringify(entry.cocRoll)
+          : entry.bleachRoll ? JSON.stringify(entry.bleachRoll) : null,
         requestId: entry.requestId ?? null,
         bleachAttack: entry.bleachAttack ? JSON.stringify(entry.bleachAttack) : null,
         bleachReaction: entry.bleachReaction ? JSON.stringify(entry.bleachReaction) : null,
@@ -2199,7 +2209,12 @@ export class RoomStore {
     const assignedRows = this.db.prepare(`SELECT * FROM character_sheets
       WHERE assigned_player_id IS NOT NULL AND system_id = ? AND system_version = ? AND sheet_kind = 'character'
       ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(active.id, active.version) as SheetRow[];
-    const assignedIds = new Set(assignedRows.map((row) => row.id));
+    // CoC-7th players receive exactly their own assignment, never another
+    // player's character sheet. Other systems keep their existing projection.
+    const visibleAssignedRows = active.id === 'coc-7th'
+      ? assignedRows.filter((row) => row.assigned_player_id === identity.participantId)
+      : assignedRows;
+    const assignedIds = new Set(visibleAssignedRows.map((row) => row.id));
     const tokenIds = (memo?.visibleTokenSheetIds ?? this.playerVisibleTokenSheetIds())
       .filter((id) => !assignedIds.has(id));
     const tokenRows = tokenIds.length
@@ -2207,7 +2222,13 @@ export class RoomStore {
           WHERE id IN (${tokenIds.map(() => '?').join(', ')}) AND system_id = ? AND system_version = ?
           ORDER BY character_name COLLATE NOCASE ASC, updated_at DESC`).all(...tokenIds, active.id, active.version) as SheetRow[]
       : [];
-    return this.hydrateSheets([...assignedRows, ...tokenRows]).map((sheet) => projectBleachSheetForViewer(
+    // A visible board token may point at a player's character sheet. CoC players
+    // already receive their own assigned sheet above, so only token-kind NPC
+    // sheets may enter the projection through the token path.
+    const visibleTokenRows = active.id === 'coc-7th'
+      ? tokenRows.filter((row) => row.sheet_kind === 'token')
+      : tokenRows;
+    return this.hydrateSheets([...visibleAssignedRows, ...visibleTokenRows]).map((sheet) => projectBleachSheetForViewer(
       projectSheetForViewer(sheet, identity.role),
       identity.role,
     ));
@@ -2225,6 +2246,10 @@ export class RoomStore {
     const visible = (sheet.kind === 'character' && sheet.assignedPlayerId !== null)
       || (visibleTokenSheetIds ? visibleTokenSheetIds.has(sheet.id) : this.playerVisibleTokenSheetIds().includes(sheet.id));
     if (!visible) return undefined;
+    // CoC-7th players may open only their own character sheet; visible token
+    // sheets stay reachable exactly as before.
+    if (active.id === 'coc-7th' && sheet.kind === 'character'
+      && sheet.assignedPlayerId !== identity.participantId) return undefined;
     return projectBleachSheetForViewer(projectSheetForViewer(sheet, identity.role), identity.role);
   }
   /**
@@ -2255,6 +2280,10 @@ export class RoomStore {
     const active = this.fixedSystem;
     if (!active || sheet.systemId !== active.id || sheet.systemVersion !== active.version) return undefined;
     if (identity.role === 'gm') return sheet;
+    // CoC-7th players may open only their own character sheet. Token-kind NPC
+    // sheets remain reachable through the existing visibility rules below.
+    if (active.id === 'coc-7th' && sheet.kind === 'character'
+      && sheet.assignedPlayerId !== identity.participantId) return undefined;
     if (sheet.kind === 'character' && sheet.assignedPlayerId) {
       return projectBleachSheetForViewer(projectSheetForViewer(sheet, identity.role), identity.role);
     }

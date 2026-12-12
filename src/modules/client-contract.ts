@@ -1,7 +1,7 @@
 import type { BoardAsset, BoardFontFamily, BoardToken, CharacterSheet, DiceRollEntry, SheetCharacteristicKey } from '../shared/board.js';
 import type { NechronicaCatalog } from '../shared/nechronica-catalog.js';
 import type { BleachCatalog } from '../shared/bleach-catalog.js';
-import type { SheetRollContext } from '../shared/sheet-ui.js';
+import type { SheetCheckRollContext, SheetRollContext } from '../shared/sheet-ui.js';
 
 export type SystemRole = 'gm' | 'player';
 
@@ -63,6 +63,15 @@ export interface SystemSheetRenderOptions {
 }
 
 /**
+ * Options for the separately opened sheet settings window. It deliberately
+ * has no `editing` flag: settings are editable independently of the main
+ * sheet's view/edit mode.
+ */
+export interface SystemSettingsRenderOptions {
+  canEdit: boolean;
+}
+
+/**
  * A system-owned request to use the core image picker. The module supplies the
  * current asset and a callback, so the core keeps one picker and one asset ACL
  * path for every system.
@@ -111,6 +120,11 @@ export interface SystemClientServices {
   getIdentity(): SystemIdentity;
   /** Prepares a roll from the sheet and opens the core roll window. */
   openRoll(sheet: CharacterSheet, key: SheetCharacteristicKey, characteristicName: string): void;
+  /**
+   * Opens the same core roll window for a system-defined sheet value whose
+   * difficulty is already resolved (CoC skills, characteristics, sanity, luck).
+   */
+  openCheck(sheet: CharacterSheet, check: SheetCheckRollContext): void;
   getPendingRoll(): SheetRollContext | undefined;
   clearPendingRoll(): void;
   /** Opens the shared image picker in the "ability artwork" mode. */
@@ -144,6 +158,8 @@ export interface SystemClientContext {
     sheetHeaderActions: HTMLElement;
     /** The module puts its own roll controls here; the core moves them into the roll panel. */
     rollControlsHome: HTMLElement;
+    /** Content slot of the separately opened «Настройки» window. */
+    sheetSettings: HTMLElement;
   };
   services: SystemClientServices;
 }
@@ -157,6 +173,12 @@ export interface SystemClientModule {
    */
   readonly ownsProfile?: boolean;
   renderSheet?(sheet: CharacterSheet, options: SystemSheetRenderOptions): void;
+  /**
+   * System-owned content for the separate «Настройки» floating window. The
+   * core supplies the container and calls this whenever the open sheet or its
+   * settings window needs to be refreshed.
+   */
+  renderSheetSettings?(sheet: CharacterSheet, options: SystemSettingsRenderOptions): void;
   renderRollControls?(): void;
   /**
    * System-owned card content for one shared-history entry. Returning undefined

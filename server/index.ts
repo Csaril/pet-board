@@ -282,6 +282,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   };
 
   const INCREMENTAL_SHEET_COMMANDS = new Set([
+    'sheet:coc:field',
     'sheet:bleach:resource:set',
     'sheet:bleach:stats:update',
     'sheet:bleach:profile:update',
@@ -327,7 +328,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         return;
       }
       const gmPayload = JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: rawSheet });
-      let playerPayload: string | null | undefined;
+      // Player projections are not identical any more: CoC-7th players see only
+      // their own assignment. Cache per participant instead of reusing the first
+      // player's snapshot for the whole room.
+      const playerPayloads = new Map<string, string | null>();
       for (const [sessionId, connections] of map) {
         const identity = store.getSession(sessionId);
         if (!identity) continue;
@@ -335,13 +339,16 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         if (identity.role === 'gm') {
           payload = gmPayload;
         } else {
-          if (playerPayload === undefined) {
+          if (!playerPayloads.has(identity.participantId)) {
             const visibleSheet = store.getSheetForViewer(sheetId, identity);
-            playerPayload = visibleSheet
-              ? JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: visibleSheet })
-              : null;
+            playerPayloads.set(
+              identity.participantId,
+              visibleSheet
+                ? JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: visibleSheet })
+                : null,
+            );
           }
-          payload = playerPayload;
+          payload = playerPayloads.get(identity.participantId) ?? null;
         }
         if (!payload) continue;
         for (const socket of connections) if (socket.readyState === 1) socket.send(payload);
@@ -839,7 +846,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
         let updatedSheetId: string | undefined;
-        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach') {
+        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
         } else if (input.type === 'sheet:token:place' || (typeof input.type === 'string' && (input.type.startsWith('token:') || input.type.startsWith('board-token:')))) {

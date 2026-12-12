@@ -6,7 +6,7 @@ import type {
   SystemRuntimeInfo,
 } from './client-contract.js';
 import type { CharacterSheet } from '../shared/board.js';
-import type { SystemSheetRenderOptions } from './client-contract.js';
+import type { SystemSettingsRenderOptions, SystemSheetRenderOptions } from './client-contract.js';
 
 export type SystemActivationResult =
   | { status: 'mounted' }
@@ -110,6 +110,11 @@ export class SystemHost {
 
   renderSheet(sheet: CharacterSheet, options: SystemSheetRenderOptions): void {
     this.mounted?.instance.renderSheet?.(sheet, options);
+  }
+
+  /** Renders the system-owned content of the separate «Настройки» window. */
+  renderSettings(sheet: CharacterSheet, options: SystemSettingsRenderOptions): void {
+    this.mounted?.instance.renderSheetSettings?.(sheet, options);
   }
 
   /** True when the mounted module draws its own profile/header controls. */
