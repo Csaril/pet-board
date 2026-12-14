@@ -291,6 +291,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:effect:update',
     'sheet:bleach:effect:delete',
     'sheet:bleach:images:set',
+    'sheet:bleach:image:crop',
     'sheet:bleach:preset:create',
     'sheet:bleach:preset:update',
     'sheet:bleach:preset:delete',
@@ -298,6 +299,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:ability:update',
     'sheet:bleach:ability:delete',
     'sheet:bleach:ability:move',
+    'sheet:bleach:ability:reorder',
     'sheet:bleach:ability-folder:create',
     'sheet:bleach:ability-folder:rename',
     'sheet:bleach:ability-folder:delete',
@@ -846,7 +848,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
         let updatedSheetId: string | undefined;
-        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc') {
+        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc' || input.type === 'dice:coc:attack') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
         } else if (input.type === 'sheet:token:place' || (typeof input.type === 'string' && (input.type.startsWith('token:') || input.type.startsWith('board-token:')))) {

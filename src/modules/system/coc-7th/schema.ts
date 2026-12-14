@@ -116,6 +116,56 @@ export const COC_CONDITION_KEYS = ['wounded', 'dying', 'temporaryInsanity', 'ind
 export type CocConditionKey = (typeof COC_CONDITION_KEYS)[number];
 export type CocConditions = Record<CocConditionKey, boolean>;
 
+/* ----------------------------- combat data ------------------------------ */
+
+export type CocWeaponKind = 'melee' | 'ranged';
+export type CocDamageBonusMode = 'full' | 'half' | 'none';
+export type CocSkillRefKind = 'skill' | 'custom-skill';
+
+/**
+ * One user-entered weapon. Game values are stored as text exactly as typed;
+ * the server only validates their structure and the damage notation.
+ */
+export interface CocWeapon {
+  id: string;
+  name: string;
+  kind: CocWeaponKind;
+  skillKind: CocSkillRefKind;
+  /** Built-in skill key or the id of a custom skill; empty when not chosen. */
+  skillKey: string;
+  damage: string;
+  summary: string;
+  description: string;
+  imageAssetId: string | null;
+  special: string;
+  /** Melee only: how much of the character's damage bonus the weapon applies. */
+  dbMode: CocDamageBonusMode;
+  /** Optional free-text weapon subtype (useful for ranged weapons). */
+  subtype: string;
+  /** Ranged description fields; stored only, no automatic mechanics. */
+  range: string;
+  rateOfFire: string;
+  ammoCurrent: number | null;
+  ammoMax: number | null;
+  malfunction: string;
+}
+
+export interface CocSpell {
+  id: string;
+  name: string;
+  /** Free-text cost such as «3 очка магии + особые условия». */
+  cost: string;
+  summary: string;
+  description: string;
+  imageAssetId: string | null;
+}
+
+/** A stable reference to one weapon or spell in the quick-access list. */
+export interface CocQuickAccessEntry {
+  kind: 'weapon' | 'spell';
+  id: string;
+}
+
 export interface Coc7thSheetData {
   schemaVersion: typeof COC_7TH_SHEET_SCHEMA_VERSION;
   characteristics: CocCharacteristicValues;
@@ -126,7 +176,7 @@ export interface Coc7thSheetData {
   luck: number | null;
   sanity: CocPair;
   /**
-   * Manually tracked starting Sanity («Баз. Рассудок»). It is stored on its
+   * Manually tracked starting Sanity («Базовый Рассудок»). It is stored on its
    * own and no longer follows POW. `null` means «not initialized yet» so a
    * legacy sheet can fall back to POW until it is first written.
    */
@@ -138,15 +188,39 @@ export interface Coc7thSheetData {
   customSkills: CocCustomSkill[];
   /** Manual physical/mental state switches; additive and never derived. */
   conditions: CocConditions;
+  /** Character age used only for the Speed penalty. Null means «not set». */
+  age: number | null;
+  /** Additive combat collections; old sheets parse as empty lists. */
+  weapons: CocWeapon[];
+  spells: CocSpell[];
+  /** Only added weapons/spells; the built-in unarmed attack is never stored. */
+  quickAccess: CocQuickAccessEntry[];
 }
 
 export const COC_CUSTOM_SKILL_LIMIT = 100;
 export const COC_CUSTOM_SKILL_NAME_MAX = 120;
+export const COC_WEAPON_LIMIT = 100;
+export const COC_SPELL_LIMIT = 100;
+export const COC_QUICK_ACCESS_LIMIT = 40;
+export const COC_WEAPON_NAME_MAX = 120;
+export const COC_WEAPON_SUMMARY_MAX = 240;
+export const COC_WEAPON_TEXT_MAX = 4000;
+export const COC_WEAPON_DAMAGE_MAX = 120;
+export const COC_WEAPON_SUBTYPE_MAX = 120;
+export const COC_WEAPON_RANGE_MAX = 120;
+export const COC_WEAPON_RATE_MAX = 120;
+export const COC_WEAPON_MALFUNCTION_MAX = 120;
+export const COC_WEAPON_SPECIAL_MAX = 1000;
+export const COC_SPELL_NAME_MAX = 120;
+export const COC_SPELL_COST_MAX = 240;
+export const COC_SPELL_SUMMARY_MAX = 240;
+export const COC_SPELL_TEXT_MAX = 4000;
 
 /** Top-level keys the sheet owns; everything else is preserved verbatim. */
 const SHEET_KEYS = new Set<string>([
   'schemaVersion', 'characteristics', 'parameters', 'health', 'magic',
   'luck', 'sanity', 'baseSanity', 'madness', 'state', 'skills', 'customSkills', 'conditions',
+  'age', 'weapons', 'spells', 'quickAccess',
 ]);
 
 export class Coc7thSheetSchemaError extends Error {
@@ -218,6 +292,112 @@ function customSkillsFrom(value: unknown): CocCustomSkill[] {
   return skills;
 }
 
+function longTextOrEmpty(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.slice(0, max) : '';
+}
+
+function assetIdOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 && value.length <= 64 ? value : null;
+}
+
+function weaponKindFrom(value: unknown): CocWeaponKind {
+  return value === 'ranged' ? 'ranged' : 'melee';
+}
+
+function dbModeFrom(value: unknown): CocDamageBonusMode {
+  return value === 'half' || value === 'none' ? value : 'full';
+}
+
+function skillKindFrom(value: unknown): CocSkillRefKind {
+  return value === 'custom-skill' ? 'custom-skill' : 'skill';
+}
+
+function weaponsFrom(value: unknown): CocWeapon[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const weapons: CocWeapon[] = [];
+  for (const entry of value) {
+    if (weapons.length >= COC_WEAPON_LIMIT) break;
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.slice(0, 64) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    weapons.push({
+      id,
+      name: textOrEmpty(entry.name, COC_WEAPON_NAME_MAX),
+      kind: weaponKindFrom(entry.kind),
+      skillKind: skillKindFrom(entry.skillKind),
+      skillKey: textOrEmpty(entry.skillKey, 64),
+      damage: textOrEmpty(entry.damage, COC_WEAPON_DAMAGE_MAX),
+      summary: textOrEmpty(entry.summary, COC_WEAPON_SUMMARY_MAX),
+      description: longTextOrEmpty(entry.description, COC_WEAPON_TEXT_MAX),
+      imageAssetId: assetIdOrNull(entry.imageAssetId),
+      special: longTextOrEmpty(entry.special, COC_WEAPON_SPECIAL_MAX),
+      dbMode: dbModeFrom(entry.dbMode),
+      subtype: textOrEmpty(entry.subtype, COC_WEAPON_SUBTYPE_MAX),
+      range: textOrEmpty(entry.range, COC_WEAPON_RANGE_MAX),
+      rateOfFire: textOrEmpty(entry.rateOfFire, COC_WEAPON_RATE_MAX),
+      ammoCurrent: numericOrNull(entry.ammoCurrent),
+      ammoMax: numericOrNull(entry.ammoMax),
+      malfunction: textOrEmpty(entry.malfunction, COC_WEAPON_MALFUNCTION_MAX),
+    });
+  }
+  return weapons;
+}
+
+function spellsFrom(value: unknown): CocSpell[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const spells: CocSpell[] = [];
+  for (const entry of value) {
+    if (spells.length >= COC_SPELL_LIMIT) break;
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.slice(0, 64) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    spells.push({
+      id,
+      name: textOrEmpty(entry.name, COC_SPELL_NAME_MAX),
+      cost: textOrEmpty(entry.cost, COC_SPELL_COST_MAX),
+      summary: textOrEmpty(entry.summary, COC_SPELL_SUMMARY_MAX),
+      description: longTextOrEmpty(entry.description, COC_SPELL_TEXT_MAX),
+      imageAssetId: assetIdOrNull(entry.imageAssetId),
+    });
+  }
+  return spells;
+}
+
+/**
+ * Quick-access links are resolved against the parsed collections, so a link to
+ * a deleted weapon or spell disappears without breaking the sheet. Duplicate
+ * links and malformed entries are dropped.
+ */
+function quickAccessFrom(
+  value: unknown,
+  weapons: readonly CocWeapon[],
+  spells: readonly CocSpell[],
+): CocQuickAccessEntry[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const entries: CocQuickAccessEntry[] = [];
+  for (const entry of value) {
+    if (entries.length >= COC_QUICK_ACCESS_LIMIT) break;
+    if (!isRecord(entry)) continue;
+    const kind = entry.kind === 'weapon' ? 'weapon' : entry.kind === 'spell' ? 'spell' : null;
+    const id = typeof entry.id === 'string' ? entry.id.slice(0, 64) : '';
+    if (!kind || !id) continue;
+    const exists = kind === 'weapon'
+      ? weapons.some((weapon) => weapon.id === id)
+      : spells.some((spell) => spell.id === id);
+    if (!exists) continue;
+    const key = `${kind}:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ kind, id });
+  }
+  return entries;
+}
+
 export function defaultCoc7thSheetData(): Coc7thSheetData {
   return {
     schemaVersion: COC_7TH_SHEET_SCHEMA_VERSION,
@@ -233,6 +413,10 @@ export function defaultCoc7thSheetData(): Coc7thSheetData {
     skills: emptySkills(),
     customSkills: [],
     conditions: conditionsFrom(undefined),
+    age: null,
+    weapons: [],
+    spells: [],
+    quickAccess: [],
   };
 }
 
@@ -294,6 +478,8 @@ export function parseCoc7thSheetData(value: unknown): Coc7thSheetData {
   }
 
   const rawMadness = isRecord(source.madness) ? source.madness : {};
+  const weapons = weaponsFrom(source.weapons);
+  const spells = spellsFrom(source.spells);
   const parsed: Coc7thSheetData = {
     schemaVersion: COC_7TH_SHEET_SCHEMA_VERSION,
     characteristics,
@@ -311,6 +497,10 @@ export function parseCoc7thSheetData(value: unknown): Coc7thSheetData {
     skills,
     customSkills: customSkillsFrom(source.customSkills),
     conditions: conditionsFrom(source.conditions),
+    age: numericOrNull(source.age),
+    weapons,
+    spells,
+    quickAccess: quickAccessFrom(source.quickAccess, weapons, spells),
   };
   // Preserve additive top-level fields written by a future compatible release.
   for (const [key, entry] of Object.entries(source)) {

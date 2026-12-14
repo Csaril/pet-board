@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import type { BoardAsset, BoardAssetUsage, BoardBackground, BleachTokenStatus, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardAssetUsage, BoardBackground, BleachTokenStatus, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, ImageCrop, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
 import { BOARD_SHAPE_COLORS, BOARD_SHAPE_STROKE_WIDTHS } from '../shared/board.js';
 import { cameraForBounds, isValidCamera, screenToWorld, zoomKeepingScreenPoint } from '../shared/camera.js';
 import { BOARD_FONT_OPTIONS, canvasFontFamily, cssFontFamily, isBoardFontFamily } from '../shared/fonts.js';
@@ -13,7 +13,7 @@ import { SystemHost } from '../modules/client-host.js';
 import { loadSystemClient } from '../modules/client-registry.js';
 import { findLatestSystemMetadata, findSystemMetadata, systemMetadataOptions } from '../modules/manifest.js';
 import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerRequest, SheetGalleryRequest, SystemIdentity, SystemRoomView, SystemRuntimeInfo } from '../modules/client-contract.js';
-import { makeSheetPortrait, renderBleachRollCard, sheetInitial, sheetSection } from './sheet-dom.js';
+import { applyImageCropStyle, makeSheetPortrait, renderBleachRollCard, sheetAssetCrop, sheetInitial, sheetSection } from './sheet-dom.js';
 import { groupItemsByVisibleLayer } from './render-collections.js';
 import { createFrameBatcher } from './frame-batcher.js';
 import { BoardRevision, mergeBoardSnapshot, applySheetUpdate } from './room-sync.js';
@@ -689,6 +689,8 @@ function connect() {
             updateTokenDialogPreview();
           }
         }
+      } else if (updated.systemId === 'bleach-wtm') {
+        drawObjects();
       }
       if (cocPlayerSidebarOpen && isCocPlayer()) syncCocPlayerSheetPanel();
       else if (openSheetId === updated.id) renderSheetPanel();
@@ -1257,12 +1259,21 @@ function findAsset(assetId: string): BoardAsset | undefined {
 }
 
 /** Cover-crop in source pixels so a token fills its circle without stretching. */
-function tokenCoverCrop(asset: BoardAsset | undefined, width: number, height: number): CropRect | undefined {
+function tokenCoverCrop(asset: BoardAsset | undefined, width: number, height: number, crop?: ImageCrop): CropRect | undefined {
   if (!asset || asset.width <= 0 || asset.height <= 0) return undefined;
-  const scale = Math.max(width / asset.width, height / asset.height);
+  const baseScale = Math.max(width / asset.width, height / asset.height);
+  const zoom = crop ? Math.max(1, Math.min(4, crop.zoom)) : 1;
+  const scale = baseScale * zoom;
   const cropWidth = width / scale;
   const cropHeight = height / scale;
-  return { x: (asset.width - cropWidth) / 2, y: (asset.height - cropHeight) / 2, width: cropWidth, height: cropHeight };
+  const cx = (crop ? Math.max(0, Math.min(1, crop.x)) : 0.5) * asset.width;
+  const cy = (crop ? Math.max(0, Math.min(1, crop.y)) : 0.5) * asset.height;
+  return {
+    x: Math.max(0, Math.min(asset.width - cropWidth, cx - cropWidth / 2)),
+    y: Math.max(0, Math.min(asset.height - cropHeight, cy - cropHeight / 2)),
+    width: cropWidth,
+    height: cropHeight,
+  };
 }
 
 function canMove(item: BoardImage, layer: BoardLayer): boolean {
@@ -1400,7 +1411,9 @@ function drawObjects() {
       const asset = token.assetId ? findAsset(token.assetId) : undefined;
       const defeated = token.statuses.includes('defeated');
       if (token.assetId) {
-        const crop = tokenCoverCrop(asset, token.width, token.height);
+        const linkedSheet = token.sheetId ? roomState?.sheets?.find((entry) => entry.id === token.sheetId) : undefined;
+        const customCrop = linkedSheet?.systemId === 'bleach-wtm' ? sheetAssetCrop(linkedSheet, token.assetId) : undefined;
+        const crop = tokenCoverCrop(asset, token.width, token.height, customCrop);
         const bitmap = cachedImage(token.assetId);
         const image = new Konva.Image({
           image: drawableBoardImage(bitmap), x: 0, y: 0, width: token.width, height: token.height,
@@ -2944,7 +2957,9 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
   const kindLabel = reference?.type === 'ability' ? 'Способность'
     : reference?.type === 'body' ? 'Часть тела'
       : reference?.type === 'memory' ? 'Воспоминание'
-        : 'Уза';
+        : reference?.type === 'weapon' ? 'Оружие'
+          : reference?.type === 'spell' ? 'Заклинание'
+            : 'Уза';
   const actor = roll.actorName && roll.actorName !== roll.authorName ? `${roll.authorName} за ${roll.actorName}` : roll.authorName;
   const heading = document.createElement('span'); heading.textContent = `${actor} · ${kindLabel}`;
   const time = document.createElement('time'); time.className = 'dice-entry-time'; time.dateTime = roll.createdAt;
@@ -2970,6 +2985,11 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
   const memoryId = reference?.type === 'memory' ? reference.itemId : null;
   const abilitySheetId = reference?.type === 'ability' && reference.sheetId && reference.itemId ? reference.sheetId : null;
   const abilityItemId = reference?.type === 'ability' && reference.sheetId && reference.itemId ? reference.itemId : null;
+  const focusCollection: 'weapons' | 'spells' | null = reference?.type === 'weapon'
+    ? 'weapons'
+    : reference?.type === 'spell' ? 'spells' : null;
+  const focusSheetId = focusCollection ? reference?.sheetId ?? roll.characterId : null;
+  const focusItemId = focusCollection ? reference?.itemId ?? null : null;
   // A published NPC ability is a standalone card. Its deep link must not open
   // the rest of the GM-owned NPC sheet for a player.
   const referencedSheet = abilitySheetId ? roomState?.sheets.find((entry) => entry.id === abilitySheetId) : undefined;
@@ -2980,7 +3000,7 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
     && identity?.role !== 'gm',
   );
   const hasDeepLink = Boolean(
-    !hiddenNpcAbility && ((memorySheetId && memoryId) || (abilitySheetId && abilityItemId)),
+    !hiddenNpcAbility && ((memorySheetId && memoryId) || (abilitySheetId && abilityItemId) || (focusSheetId && focusItemId)),
   );
   const name = document.createElement(hasDeepLink ? 'a' : 'strong');
   name.className = 'dice-entry-reference-name';
@@ -2996,6 +3016,12 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
     name.addEventListener('click', (event) => {
       event.preventDefault();
       openAbilityReference(roll);
+    });
+  } else if (name instanceof HTMLAnchorElement && focusCollection && focusSheetId && focusItemId) {
+    name.href = `#${sheetFocusHash(focusSheetId, focusCollection, focusItemId)}`;
+    name.addEventListener('click', (event) => {
+      event.preventDefault();
+      openSheetFocusLink(focusSheetId, focusCollection, focusItemId);
     });
   }
   head.append(name);
@@ -3053,6 +3079,16 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
       open.className = 'secondary';
       open.textContent = 'Открыть способность';
       open.addEventListener('click', () => openAbilityReference(roll));
+      actions.append(open);
+      card.append(actions);
+    } else if (focusCollection && focusSheetId && focusItemId) {
+      const actions = document.createElement('div');
+      actions.className = 'dice-entry-reference-actions';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'secondary';
+      open.textContent = focusCollection === 'weapons' ? 'Открыть карточку оружия' : 'Открыть карточку заклинания';
+      open.addEventListener('click', () => openSheetFocusLink(focusSheetId, focusCollection, focusItemId));
       actions.append(open);
       card.append(actions);
     }
@@ -3323,7 +3359,8 @@ function makeCreateSheetButton(): HTMLButtonElement {
 function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'sheet-catalog-item';
-  const portrait = makeSheetPortrait(sheet.portraitAssetId, sheet.characterName || 'Без имени', 'sheet-catalog-portrait', assetUrl);
+  const portraitCrop = sheet.systemId === 'bleach-wtm' ? sheetAssetCrop(sheet, sheet.portraitAssetId) : undefined;
+  const portrait = makeSheetPortrait(sheet.portraitAssetId, sheet.characterName || 'Без имени', 'sheet-catalog-portrait', assetUrl, portraitCrop);
   const copy = document.createElement('div');
   copy.className = 'sheet-catalog-copy';
   const owner = document.createElement('span');
@@ -3685,6 +3722,10 @@ function renderTokensLibrary(): void {
     thumb.decoding = 'async';
     thumb.src = assetUrl(token.assetId);
     thumb.alt = '';
+    const linkedSheet = token.sheetId ? roomState?.sheets?.find((entry) => entry.id === token.sheetId) : undefined;
+    if (linkedSheet?.systemId === 'bleach-wtm') {
+      applyImageCropStyle(thumb, sheetAssetCrop(linkedSheet, token.assetId));
+    }
     const copy = document.createElement('div');
     copy.className = 'token-library-copy';
     const name = document.createElement('strong');
@@ -3940,7 +3981,11 @@ function createOwnSheet() {
   void runCommand('sheet:create', { characterName: name.trim() });
 }
 
-function openSheetFocusLink(sheetId: string, collection: 'memories' | 'abilities', itemId: string): void {
+function openSheetFocusLink(
+  sheetId: string,
+  collection: 'memories' | 'abilities' | 'weapons' | 'spells',
+  itemId: string,
+): void {
   const sheet = roomState?.sheets.find((entry) => entry.id === sheetId);
   if (!sheet) {
     showCanvasMessage('Лист персонажа недоступен или у вас нет прав на просмотр.', true);
@@ -4382,11 +4427,16 @@ function renderSheetPanel() {
       sheetPortrait.dataset.assetId = sheet.portraitAssetId;
       sheetPortrait.src = assetUrl(sheet.portraitAssetId);
     }
+    applyImageCropStyle(
+      sheetPortrait,
+      sheet.systemId === 'bleach-wtm' ? sheetAssetCrop(sheet, sheet.portraitAssetId) : undefined,
+    );
     sheetPortrait.alt = `Портрет ${sheet.characterName || sheet.assignedPlayerName || sheet.creatorName}`;
     sheetPortrait.hidden = false;
     sheetPortraitFallback.hidden = true;
   } else {
     delete sheetPortrait.dataset.assetId;
+    applyImageCropStyle(sheetPortrait, undefined);
     sheetPortrait.hidden = true;
     sheetPortrait.removeAttribute('src');
     sheetPortraitFallback.hidden = false;
@@ -4661,12 +4711,17 @@ function openAssetPicker(mode: AssetPickerMode) {
   if (!assetPickerDialog.open) assetPickerDialog.showModal();
 }
 
+let sheetGalleryCropState: { assetId: string; crop: ImageCrop } | undefined;
+
 function renderSheetGallery(): void {
   const grid = select<HTMLElement>('#sheet-gallery-grid');
   grid.replaceChildren();
   const request = sheetGalleryRequest;
   if (!request) return;
   const view = request.getView();
+  if (sheetGalleryCropState && (!view.canEdit || !request.crop || !view.images.some((img) => img.assetId === sheetGalleryCropState?.assetId))) {
+    sheetGalleryCropState = undefined;
+  }
   select<HTMLElement>('#sheet-gallery-heading').textContent = view.images.length
     ? `Изображения персонажа · ${view.images.length}`
     : 'Изображения персонажа';
@@ -4676,6 +4731,111 @@ function renderSheetGallery(): void {
     ? 'В галерее пока нет изображений. Добавьте одно или несколько из библиотеки комнаты.'
     : 'К листу пока не прикреплены изображения.';
   select<HTMLButtonElement>('#sheet-gallery-add').hidden = !view.canEdit;
+
+  if (sheetGalleryCropState && view.canEdit && request.crop) {
+    const cropTarget = sheetGalleryCropState;
+    const editor = document.createElement('div');
+    editor.className = 'sheet-gallery-cropper';
+    const stage = document.createElement('div');
+    stage.className = 'sheet-gallery-crop-stage';
+    const stageImg = document.createElement('img');
+    stageImg.src = assetUrl(cropTarget.assetId);
+    stageImg.alt = '';
+    stageImg.draggable = false;
+    stage.append(stageImg);
+
+    const side = document.createElement('div');
+    side.className = 'sheet-gallery-crop-side';
+    const previewWrap = document.createElement('div');
+    previewWrap.className = 'sheet-gallery-crop-preview';
+    const previewImg = document.createElement('img');
+    previewImg.src = assetUrl(cropTarget.assetId);
+    previewImg.alt = '';
+    previewWrap.append(previewImg);
+
+    const previewLabel = document.createElement('span');
+    previewLabel.className = 'panel-note';
+    previewLabel.textContent = 'Мини-портрет 1:1';
+
+    const zoomLabel = document.createElement('label');
+    zoomLabel.className = 'sheet-gallery-crop-zoom';
+    zoomLabel.textContent = `Масштаб: ${cropTarget.crop.zoom.toFixed(2)}×`;
+    const zoomInput = document.createElement('input');
+    zoomInput.type = 'range';
+    zoomInput.min = '1';
+    zoomInput.max = '3';
+    zoomInput.step = '0.05';
+    zoomInput.value = String(cropTarget.crop.zoom);
+    zoomLabel.append(zoomInput);
+
+    const hint = document.createElement('span');
+    hint.className = 'panel-note';
+    hint.textContent = 'Перетащите изображение в квадрате.';
+
+    const syncCropVisuals = (): void => {
+      applyImageCropStyle(stageImg, cropTarget.crop);
+      applyImageCropStyle(previewImg, cropTarget.crop);
+      zoomLabel.firstChild!.textContent = `Масштаб: ${cropTarget.crop.zoom.toFixed(2)}×`;
+    };
+    syncCropVisuals();
+
+    let dragStart: { x: number; y: number; cx: number; cy: number } | undefined;
+    stage.addEventListener('pointerdown', (event) => {
+      dragStart = { x: event.clientX, y: event.clientY, cx: cropTarget.crop.x, cy: cropTarget.crop.y };
+      stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener('pointermove', (event) => {
+      if (!dragStart) return;
+      const dx = (event.clientX - dragStart.x) / 140;
+      const dy = (event.clientY - dragStart.y) / 140;
+      cropTarget.crop.x = Math.max(0, Math.min(1, dragStart.cx - dx));
+      cropTarget.crop.y = Math.max(0, Math.min(1, dragStart.cy - dy));
+      syncCropVisuals();
+    });
+    const endDrag = (): void => { dragStart = undefined; };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+
+    zoomInput.addEventListener('input', () => {
+      cropTarget.crop.zoom = Math.max(1, Math.min(3, Number.parseFloat(zoomInput.value) || 1));
+      syncCropVisuals();
+    });
+
+    const buttons = document.createElement('div');
+    buttons.className = 'sheet-gallery-crop-actions';
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.textContent = 'Сохранить';
+    saveBtn.addEventListener('click', () => {
+      const saved = { ...cropTarget.crop };
+      const id = cropTarget.assetId;
+      sheetGalleryCropState = undefined;
+      request.crop?.(id, saved);
+      renderSheetGallery();
+    });
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'secondary';
+    resetBtn.textContent = 'Сбросить';
+    resetBtn.addEventListener('click', () => {
+      const id = cropTarget.assetId;
+      sheetGalleryCropState = undefined;
+      request.crop?.(id, null);
+      renderSheetGallery();
+    });
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'secondary';
+    cancelBtn.textContent = 'Отмена';
+    cancelBtn.addEventListener('click', () => {
+      sheetGalleryCropState = undefined;
+      renderSheetGallery();
+    });
+    buttons.append(saveBtn, resetBtn, cancelBtn);
+    side.append(previewWrap, previewLabel, zoomLabel, hint, buttons);
+    editor.append(stage, side);
+    grid.append(editor);
+  }
 
   for (const image of view.images) {
     const selected = image.assetId === view.selectedAssetId;
@@ -4706,6 +4866,20 @@ function renderSheetGallery(): void {
         choose.addEventListener('click', () => request.select(image.assetId));
         actions.append(choose);
       }
+      if (request.crop) {
+        const cropBtn = document.createElement('button');
+        cropBtn.type = 'button';
+        cropBtn.className = 'secondary';
+        cropBtn.textContent = 'Кадрировать';
+        cropBtn.addEventListener('click', () => {
+          sheetGalleryCropState = {
+            assetId: image.assetId,
+            crop: image.crop ? { ...image.crop } : { x: 0.5, y: 0.5, zoom: 1 },
+          };
+          renderSheetGallery();
+        });
+        actions.append(cropBtn);
+      }
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'danger-text';
@@ -4721,6 +4895,7 @@ function renderSheetGallery(): void {
 
 function openSheetGallery(request: SheetGalleryRequest): void {
   sheetGalleryRequest = request;
+  sheetGalleryCropState = undefined;
   renderSheetGallery();
   if (!sheetGalleryDialog.open) sheetGalleryDialog.showModal();
 }

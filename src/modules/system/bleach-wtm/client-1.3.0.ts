@@ -400,7 +400,11 @@ export function createClientModule(): SystemClientModule {
       try { data = parseBleachWtmV4SheetData(sheet.systemData); }
       catch { return { images: [], selectedAssetId: bleachWtmSelectedAssetId(sheet), canEdit: false }; }
       return {
-        images: galleryFor(sheet, data).map((image) => ({ assetId: image.assetId, label: imageLabel(image.assetId) })),
+        images: galleryFor(sheet, data).map((image) => ({
+          assetId: image.assetId,
+          label: imageLabel(image.assetId),
+          ...(image.crop ? { crop: image.crop } : {}),
+        })),
         selectedAssetId: bleachWtmSelectedAssetId(sheet),
         canEdit: canManage(sheet),
       };
@@ -452,6 +456,19 @@ export function createClientModule(): SystemClientModule {
         }
         const nextSelected = assetId === selected ? null : selected;
         void saveGallery(sheet, remaining, nextSelected, 'Изображение откреплено от листа.');
+      },
+      crop(assetId, nextCrop) {
+        const sheet = findSheet(initialSheet.id) ?? initialSheet;
+        void (async () => {
+          const result = await context?.services.commandResult('sheet:bleach:image:crop', {
+            sheetId: sheet.id,
+            assetId,
+            crop: nextCrop,
+          });
+          if (result !== undefined) {
+            context?.services.message(nextCrop ? 'Кадрирование сохранено.' : 'Кадрирование сброшено.');
+          }
+        })();
       },
     };
 
@@ -1936,7 +1953,56 @@ export function createClientModule(): SystemClientModule {
       rollButton,
     );
     section.append(formGrid);
-    toolsSync = sync;
+
+    const fixedBox = el('div', 'bleach-wtm-fixed-damage-box');
+    fixedBox.append(el('strong', 'bleach-wtm-fixed-damage-title', 'Нанести урон'));
+    let fixedDamageValue = 10;
+    const damageInput = el('input');
+    damageInput.type = 'number';
+    damageInput.min = '1';
+    damageInput.max = '10000';
+    damageInput.step = '1';
+    damageInput.value = '10';
+    damageInput.setAttribute('aria-label', 'Фиксированный урон');
+    const damageBtn = el('button', 'secondary bleach-wtm-fixed-damage-btn', 'Нанести 10 урона');
+    damageBtn.type = 'button';
+    const syncFixed = (): void => {
+      const valid = Number.isSafeInteger(fixedDamageValue) && fixedDamageValue >= 1 && fixedDamageValue <= 10_000;
+      const gm = context?.identity.role === 'gm';
+      const assigned = gm ? undefined : assignedCharacterSheet();
+      damageBtn.disabled = !valid || (!gm && !assigned);
+      damageBtn.textContent = valid ? `Нанести ${fixedDamageValue} урона` : 'Нанести урон';
+    };
+    damageInput.addEventListener('input', () => {
+      const parsed = Number.parseInt(damageInput.value, 10);
+      fixedDamageValue = Number.isSafeInteger(parsed) ? parsed : 0;
+      syncFixed();
+    });
+    damageBtn.addEventListener('click', () => {
+      if (!Number.isSafeInteger(fixedDamageValue) || fixedDamageValue < 1 || fixedDamageValue > 10_000) {
+        services().message('Урон должен быть целым числом от 1 до 10000.', true);
+        return;
+      }
+      const gm = context?.identity.role === 'gm';
+      const assigned = gm ? undefined : assignedCharacterSheet();
+      if (!gm && !assigned) {
+        services().message('Нет назначенного листа персонажа.', true);
+        return;
+      }
+      void services().command('dice:bleach', {
+        mode: 'fixed-damage',
+        damage: fixedDamageValue,
+        ...(assigned ? { sheetId: assigned.sheet.id } : {}),
+      });
+    });
+    fixedBox.append(labeled('Урон', damageInput), damageBtn);
+    section.append(fixedBox);
+
+    toolsSync = () => {
+      sync();
+      syncFixed();
+    };
+    syncFixed();
     return section;
   }
 
@@ -3170,8 +3236,9 @@ export function createClientModule(): SystemClientModule {
     wrap.append(resultsHost);
 
     let focusFound = false;
+    let draggingAbility: { id: string; groupKey: string } | undefined;
 
-    const renderAbilityCard = (ability: BleachWtmAbility, folderBadgeName?: string): HTMLElement => {
+    const renderAbilityCard = (ability: BleachWtmAbility, folderBadgeName?: string, groupKey?: string): HTMLElement => {
       const card = el('article', 'bleach-wtm-ability-card');
       card.dataset.abilityId = ability.id;
       if (ability.id === focusId) {
@@ -3180,6 +3247,71 @@ export function createClientModule(): SystemClientModule {
       }
 
       const head = el('div', 'bleach-wtm-ability-head');
+      if (options.editing && options.canEdit && groupKey) {
+        card.draggable = true;
+        const grip = el('span', 'bleach-wtm-ability-drag', '⋮⋮');
+        grip.title = 'Перетащить для изменения порядка';
+        grip.setAttribute('aria-hidden', 'true');
+        head.append(grip);
+        card.addEventListener('dragstart', (event) => {
+          const target = event.target;
+          if (target instanceof HTMLElement && target.closest('button, input, select, textarea, a')) {
+            event.preventDefault();
+            return;
+          }
+          draggingAbility = { id: ability.id, groupKey };
+          card.classList.add('is-dragging');
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', ability.id);
+          }
+        });
+        card.addEventListener('dragend', () => {
+          draggingAbility = undefined;
+          card.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after');
+          for (const node of resultsHost.querySelectorAll('.is-drop-before, .is-drop-after')) {
+            node.classList.remove('is-drop-before', 'is-drop-after');
+          }
+        });
+        card.addEventListener('dragover', (event) => {
+          if (!draggingAbility || draggingAbility.groupKey !== groupKey || draggingAbility.id === ability.id) return;
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          const rect = card.getBoundingClientRect();
+          const before = event.clientY < rect.top + rect.height / 2;
+          card.classList.toggle('is-drop-before', before);
+          card.classList.toggle('is-drop-after', !before);
+        });
+        card.addEventListener('dragleave', () => {
+          card.classList.remove('is-drop-before', 'is-drop-after');
+        });
+        card.addEventListener('drop', (event) => {
+          if (!draggingAbility || draggingAbility.groupKey !== groupKey || draggingAbility.id === ability.id) return;
+          event.preventDefault();
+          const rect = card.getBoundingClientRect();
+          const before = event.clientY < rect.top + rect.height / 2;
+          const movingId = draggingAbility.id;
+          draggingAbility = undefined;
+          card.classList.remove('is-drop-before', 'is-drop-after');
+          const ids = data.abilities.map((entry) => entry.id);
+          const fromIndex = ids.indexOf(movingId);
+          if (fromIndex < 0) return;
+          ids.splice(fromIndex, 1);
+          let toIndex = ids.indexOf(ability.id);
+          if (toIndex < 0) return;
+          if (!before) toIndex += 1;
+          ids.splice(toIndex, 0, movingId);
+          void sendOptimisticSheetCommand('sheet:bleach:ability:reorder', { orderedIds: ids }, (draft) => {
+            const byId = new Map(draft.abilities.map((entry) => [entry.id, entry]));
+            draft.abilities = ids
+              .map((id, idx) => {
+                const item = byId.get(id);
+                return item ? { ...item, orderIndex: idx } : undefined;
+              })
+              .filter((entry): entry is BleachWtmAbility => Boolean(entry));
+          });
+        });
+      }
       head.append(makeSheetPortrait(ability.imageAssetId, ability.name, 'bleach-wtm-ability-thumb', services().assetUrl));
       const titleWrap = el('div', 'bleach-wtm-ability-title');
       const title = el('strong', 'bleach-wtm-ability-name', ability.name);
@@ -3303,7 +3435,7 @@ export function createClientModule(): SystemClientModule {
         unsortedSection.append(el('p', 'panel-note', folders.length ? 'Нет несортированных способностей.' : 'Способности пока не добавлены.'));
       } else {
         const list = el('div', 'bleach-wtm-abilities-list');
-        for (const ability of unsorted) list.append(renderAbilityCard(ability));
+        for (const ability of unsorted) list.append(renderAbilityCard(ability, undefined, '__unsorted__'));
         unsortedSection.append(list);
       }
       resultsHost.append(unsortedSection);
@@ -3379,7 +3511,7 @@ export function createClientModule(): SystemClientModule {
               body.append(el('p', 'panel-note', 'В этой папке пока нет способностей.'));
             } else {
               const list = el('div', 'bleach-wtm-abilities-list');
-              for (const ability of folderAbilities) list.append(renderAbilityCard(ability));
+              for (const ability of folderAbilities) list.append(renderAbilityCard(ability, undefined, folder.id));
               body.append(list);
             }
             if (options.editing) {
@@ -3842,7 +3974,10 @@ export function createClientModule(): SystemClientModule {
 
   function renderReactionActions(attack: DiceRollEntry): HTMLElement {
     const actions = el('div', 'bleach-reaction-actions');
-    for (const kind of ['block', 'dodge', 'accept'] as const) {
+    const kinds: readonly BleachReactionKind[] = attack.bleachAttack?.undodgeable
+      ? ['block', 'accept']
+      : ['block', 'dodge', 'accept'];
+    for (const kind of kinds) {
       const button = el('button', `secondary bleach-reaction-action is-${kind}`, reactionKindLabel(kind));
       button.type = 'button';
       if (kind === 'block' && attack.bleachAttack?.unblockable) {
@@ -3932,8 +4067,15 @@ export function createClientModule(): SystemClientModule {
         );
       }
     } else {
+      const parentAttack = (services().getState().diceRolls ?? []).find((entry) => entry.id === reaction.attackId)?.bleachAttack;
       const speed = reaction.speed;
-      if (speed === null) {
+      if (parentAttack?.fixedDamage) {
+        details.append(
+          el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'),
+          el('span', '', `Фиксированный урон: ${reaction.attackWeaponDamage}`),
+          el('strong', 'bleach-reaction-damage', `Входящий урон: ${reaction.incomingDamage}`),
+        );
+      } else if (speed === null) {
         details.append(
           el('span', '', 'Бросок не выполняется, Рейреку не расходуется.'),
           el('span', '', `Атака: ${reaction.attackSuccesses} успехов · урон оружия ${reaction.attackWeaponDamage}`),
@@ -3971,14 +4113,27 @@ export function createClientModule(): SystemClientModule {
 
   function renderAttackCard(roll: DiceRollEntry): HTMLElement {
     const attack = roll.bleachAttack!;
-    const card = el('article', 'bleach-attack-card');
-    const summary = el('div', 'bleach-attack-summary');
-    summary.append(
-      el('strong', '', 'АТАКА ·'),
-      el('span', '', `Урон оружия: ${attack.weaponDamage}`),
-    );
-    card.append(summary);
-    if (roll.bleachRoll) card.append(renderBleachRollCard(roll.bleachRoll));
+    const card = el('article', `bleach-attack-card${attack.fixedDamage ? ' is-fixed-damage' : ''}`);
+    if (attack.fixedDamage) {
+      const summary = el('div', 'bleach-attack-summary');
+      summary.append(el('strong', '', `Атака: ${attack.label || 'Неизбежная опасность'}`));
+      const metrics = el('div', 'bleach-fixed-damage-metrics');
+      metrics.append(
+        el('span', '', 'Кубики: 0'),
+        el('span', '', 'Успехи: 0'),
+        el('strong', 'bleach-fixed-damage-value', `Урон: ${attack.weaponDamage}`),
+      );
+      const restriction = el('div', 'bleach-fixed-damage-restriction', 'Уклонение невозможно');
+      card.append(summary, metrics, restriction);
+    } else {
+      const summary = el('div', 'bleach-attack-summary');
+      summary.append(
+        el('strong', '', 'АТАКА ·'),
+        el('span', '', `Урон оружия: ${attack.weaponDamage}`),
+      );
+      card.append(summary);
+      if (roll.bleachRoll) card.append(renderBleachRollCard(roll.bleachRoll));
+    }
     card.append(renderReactionActions(roll));
 
     const reactions = (services().getState().diceRolls ?? [])
@@ -4081,6 +4236,22 @@ export function createClientModule(): SystemClientModule {
     tabBody.addEventListener('scroll', () => {
       if (currentSheet) tabScrollPositions.set(scrollKey(currentSheet.id, bodyTab), tabBody.scrollTop);
     });
+    if (options.editing && options.canEdit) {
+      const renameRow = el('label', 'bleach-wtm-rename-row');
+      renameRow.append(el('span', 'bleach-wtm-rename-label', 'Имя персонажа'));
+      const renameInput = el('input', 'bleach-wtm-rename-input');
+      renameInput.type = 'text';
+      renameInput.maxLength = 80;
+      renameInput.value = sheet.characterName;
+      renameInput.placeholder = 'Без имени';
+      renameInput.dataset.bleachField = 'sheet:characterName';
+      renameInput.addEventListener('change', () => {
+        if (renameInput.value === sheet.characterName) return;
+        void services().command('sheet:update', { id: sheet.id, changes: { characterName: renameInput.value } });
+      });
+      renameRow.append(renameInput);
+      tabBody.append(renameRow);
+    }
     if (activeTab === 'Приёмы') tabBody.append(renderTechniquesTab(data, options));
     else if (activeTab === 'Характеристики') tabBody.append(renderStatsTab(data, options));
     else if (activeTab === 'Способности') tabBody.append(renderAbilitiesTab(data, options));

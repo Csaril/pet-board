@@ -1,4 +1,4 @@
-import type { BoardAsset, BoardFontFamily, BoardToken, CharacterSheet, DiceRollEntry, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardFontFamily, BoardToken, CharacterSheet, DiceRollEntry, ImageCrop, SheetCharacteristicKey } from '../shared/board.js';
 import type { NechronicaCatalog } from '../shared/nechronica-catalog.js';
 import type { BleachCatalog } from '../shared/bleach-catalog.js';
 import type { SheetCheckRollContext, SheetRollContext } from '../shared/sheet-ui.js';
@@ -46,7 +46,7 @@ export interface SystemRoomView {
   bleachCatalog?: BleachCatalog;
 }
 
-export type SheetFocusCollection = 'abilities' | 'body' | 'fetters' | 'memories';
+export type SheetFocusCollection = 'abilities' | 'body' | 'fetters' | 'memories' | 'weapons' | 'spells';
 
 /** One-shot request from a deep link to reveal a concrete sheet record. */
 export interface SheetFocusTarget {
@@ -93,6 +93,7 @@ export interface SheetGalleryPickerRequest {
 export interface SheetGalleryImage {
   assetId: string;
   label?: string;
+  crop?: ImageCrop;
 }
 
 /** Current state of a sheet gallery, re-read after every room update. */
@@ -108,6 +109,7 @@ export interface SheetGalleryRequest {
   add(): void;
   select(assetId: string): void;
   remove(assetId: string): void;
+  crop?(assetId: string, crop: ImageCrop | null): void;
 }
 
 export interface SystemClientServices {

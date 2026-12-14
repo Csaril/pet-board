@@ -167,7 +167,8 @@ function parseSheetReference(value: unknown): SheetReferenceSnapshot | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const source = parsed as Record<string, unknown>;
   const type = source.type;
-  if (type !== 'ability' && type !== 'body' && type !== 'fetter' && type !== 'memory') return null;
+  if (type !== 'ability' && type !== 'body' && type !== 'fetter' && type !== 'memory'
+    && type !== 'weapon' && type !== 'spell') return null;
   const optional = (key: string): string | null => typeof source[key] === 'string' ? source[key] as string : null;
   const snapshot: SheetReferenceSnapshot = {
     type,
@@ -189,7 +190,8 @@ function parseSheetReference(value: unknown): SheetReferenceSnapshot | null {
     snapshot.sheetId = optional('sheetId');
     snapshot.itemId = optional('itemId');
     snapshot.number = typeof source.number === 'number' && Number.isSafeInteger(source.number) ? source.number : null;
-  } else if (type === 'ability' && (typeof source.sheetId === 'string' || typeof source.itemId === 'string')) {
+  } else if ((type === 'ability' || type === 'weapon' || type === 'spell')
+    && (typeof source.sheetId === 'string' || typeof source.itemId === 'string')) {
     snapshot.sheetId = optional('sheetId');
     snapshot.itemId = optional('itemId');
   }

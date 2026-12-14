@@ -1,4 +1,4 @@
-import type { BleachRollDetails } from '../shared/board.js';
+import type { BleachRollDetails, CharacterSheet, ImageCrop } from '../shared/board.js';
 
 /** Generic sheet DOM building blocks shared by the core and system client modules. */
 export function sheetSection(title: string, className: string): HTMLElement {
@@ -71,13 +71,55 @@ export function sheetInitial(name: string): string {
   return (name.trim()[0] || '?').toUpperCase();
 }
 
-export function makeSheetPortrait(assetId: string | null, name: string, className: string, resolveAssetUrl: (id: string) => string): HTMLElement {
+export function sheetAssetCrop(sheet: CharacterSheet | undefined, assetId: string | null): ImageCrop | undefined {
+  if (!sheet || !assetId || !sheet.systemData || typeof sheet.systemData !== 'object') return undefined;
+  const images = (sheet.systemData as { images?: unknown }).images;
+  if (!Array.isArray(images)) return undefined;
+  for (const entry of images) {
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate = entry as { assetId?: unknown; crop?: unknown };
+    if (candidate.assetId !== assetId || !candidate.crop || typeof candidate.crop !== 'object') continue;
+    const raw = candidate.crop as { x?: unknown; y?: unknown; zoom?: unknown };
+    if (typeof raw.x !== 'number' || typeof raw.y !== 'number' || typeof raw.zoom !== 'number') continue;
+    if (!Number.isFinite(raw.x) || !Number.isFinite(raw.y) || !Number.isFinite(raw.zoom)) continue;
+    return {
+      x: Math.max(0, Math.min(1, raw.x)),
+      y: Math.max(0, Math.min(1, raw.y)),
+      zoom: Math.max(1, Math.min(4, raw.zoom)),
+    };
+  }
+  return undefined;
+}
+
+export function applyImageCropStyle(image: HTMLImageElement, crop: ImageCrop | undefined): void {
+  if (!crop) {
+    image.style.objectPosition = '';
+    image.style.transformOrigin = '';
+    image.style.transform = '';
+    return;
+  }
+  const px = `${(Math.max(0, Math.min(1, crop.x)) * 100).toFixed(2)}%`;
+  const py = `${(Math.max(0, Math.min(1, crop.y)) * 100).toFixed(2)}%`;
+  const zoom = Math.max(1, Math.min(4, crop.zoom));
+  image.style.objectPosition = `${px} ${py}`;
+  image.style.transformOrigin = `${px} ${py}`;
+  image.style.transform = zoom > 1 ? `scale(${zoom.toFixed(3)})` : '';
+}
+
+export function makeSheetPortrait(
+  assetId: string | null,
+  name: string,
+  className: string,
+  resolveAssetUrl: (id: string) => string,
+  crop?: ImageCrop,
+): HTMLElement {
   if (assetId) {
     const image = document.createElement('img');
     image.className = className;
     image.src = resolveAssetUrl(assetId);
     image.alt = `Портрет ${name}`;
     image.loading = 'lazy';
+    applyImageCropStyle(image, crop);
     return image;
   }
   const fallback = document.createElement('span');

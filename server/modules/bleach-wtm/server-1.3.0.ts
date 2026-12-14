@@ -60,7 +60,7 @@ import {
   type BleachWtmSpecialEffect,
   type BleachWtmV4SheetData,
 } from '../../../src/modules/system/bleach-wtm/schema-1.3.0.js';
-import { bleachWtmSelectedAssetId, type BleachWtmImage } from '../../../src/modules/system/bleach-wtm/schema.js';
+import { bleachWtmSelectedAssetId, parseImageCrop, type BleachWtmImage } from '../../../src/modules/system/bleach-wtm/schema.js';
 import {
   bleachWtmBlockDamageAbsorbed,
   bleachWtmFinalizeIncomingDamage,
@@ -800,11 +800,42 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         throw new BoardCommandError('У токена должно оставаться активное изображение.');
       }
       const data = readSheetData(sheet);
-      const byAssetId = new Map(data.images.map((image) => [image.assetId, image.id]));
-      const images: BleachWtmImage[] = assetIds.map((assetId) => ({ id: byAssetId.get(assetId) ?? randomUUID(), assetId }));
+      const byAssetId = new Map(data.images.map((image) => [image.assetId, image]));
+      const images: BleachWtmImage[] = assetIds.map((assetId) => {
+        const existing = byAssetId.get(assetId);
+        return {
+          id: existing?.id ?? randomUUID(),
+          assetId,
+          ...(existing?.crop ? { crop: existing.crop } : {}),
+        };
+      });
       const nextData: BleachWtmV4SheetData = { ...data, images };
       store.updateSheet(sheet.id, { systemData: nextData, portraitAssetId: selectedAssetId, tokenAssetId: null });
       context.result = { images, selectedAssetId };
+      return true;
+    }
+
+    case 'sheet:bleach:image:crop': {
+      assertKeys(command, ['assetId', 'crop'], 'Команда кадрирования Bleach-WTM');
+      const assetId = accessibleAssetId(command.assetId, store, identity, 'Изображение');
+      if (!assetId) throw new BoardCommandError('Укажите изображение для кадрирования.');
+      const data = readSheetData(sheet);
+      const gallery = effectiveBleachWtmV4Gallery(data, sheet.portraitAssetId, sheet.tokenAssetId);
+      if (!gallery.some((image) => image.assetId === assetId)) {
+        throw new BoardCommandError('Изображение не входит в галерею этого листа.');
+      }
+      let nextCrop: ReturnType<typeof parseImageCrop> = undefined;
+      if (command.crop !== null) {
+        nextCrop = parseImageCrop(command.crop);
+        if (!nextCrop) throw new BoardCommandError('Некорректные параметры кадрирования.');
+      }
+      const images: BleachWtmImage[] = gallery.map((image) => {
+        if (image.assetId !== assetId) return image;
+        return nextCrop ? { id: image.id, assetId: image.assetId, crop: nextCrop } : { id: image.id, assetId: image.assetId };
+      });
+      const nextData: BleachWtmV4SheetData = { ...data, images };
+      store.updateSheet(sheet.id, { systemData: nextData });
+      context.result = { assetId, crop: nextCrop ?? null };
       return true;
     }
 
@@ -1186,6 +1217,32 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       return true;
     }
 
+    case 'sheet:bleach:ability:reorder': {
+      assertKeys(command, ['orderedIds'], 'Команда сортировки способностей');
+      if (!Array.isArray(command.orderedIds)) {
+        throw new BoardCommandError('Укажите порядок способностей.');
+      }
+      const data = readSheetData(sheet);
+      if (command.orderedIds.length !== data.abilities.length) {
+        throw new BoardCommandError('Список способностей для сортировки неполный.');
+      }
+      const byId = new Map(data.abilities.map((entry) => [entry.id, entry]));
+      const nextAbilities: BleachWtmAbility[] = [];
+      const seen = new Set<string>();
+      for (const rawId of command.orderedIds) {
+        if (typeof rawId !== 'string' || seen.has(rawId)) {
+          throw new BoardCommandError('Некорректный порядок способностей.');
+        }
+        const entry = byId.get(rawId);
+        if (!entry) throw new BoardCommandError('Способность не найдена.');
+        seen.add(rawId);
+        nextAbilities.push({ ...entry, orderIndex: nextAbilities.length });
+      }
+      data.abilities = nextAbilities;
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
     case 'sheet:bleach:ability:reference': {
       assertKeys(command, ['id'], 'Команда ссылки на способность');
       const data = readSheetData(sheet);
@@ -1389,6 +1446,18 @@ function createReaction(context: SystemSheetCommandContext): void {
   if (kind === 'block' && attack.bleachAttack.unblockable === true) {
     throw new BoardCommandError('Эту атаку нельзя заблокировать: применён Durchschlag.');
   }
+  if (kind === 'dodge' && attack.bleachAttack.undodgeable === true) {
+    throw new BoardCommandError('От этой атаки нельзя уклониться.');
+  }
+  if (attack.bleachAttack.fixedDamage === true) {
+    const alreadyReacted = store.getDiceRolls().some((entry) =>
+      entry.bleachReaction?.attackId === attackId
+      && entry.bleachReaction.sheetId === sheet.id
+      && entry.bleachReaction.status !== 'cancelled');
+    if (alreadyReacted) {
+      throw new BoardCommandError('Защитная реакция для этого листа на данную атаку уже выполнена.');
+    }
+  }
   const diceModifier = command.diceModifier === undefined
     ? 0
     : integer(command.diceModifier, 'модификатор количества кубиков', -BLEACH_DICE_MODIFIER_LIMIT, BLEACH_DICE_MODIFIER_LIMIT);
@@ -1432,7 +1501,9 @@ function createReaction(context: SystemSheetCommandContext): void {
     incomingDamage = resolved.damage;
   } else {
     reactionSpeed = defensiveSpeed;
-    incomingDamage = resolveBleachAcceptDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, defensiveSpeed);
+    incomingDamage = attack.bleachAttack.fixedDamage === true
+      ? Math.max(0, attack.bleachAttack.weaponDamage)
+      : resolveBleachAcceptDamage(attack.bleachAttack.successes, attack.bleachAttack.weaponDamage, defensiveSpeed);
   }
 
   // The absorbed amount is the pre-reduction blocked damage: Hierro is applied
@@ -1580,7 +1651,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (command.type !== 'dice:bleach') {
     throw new BoardCommandError('Неизвестная команда броска Bleach-WTM.');
   }
-  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil', 'quincyTechniqueIds', 'presetId']);
+  const allowedKeys = new Set(['type', 'requestId', 'sheetId', 'tokenId', 'mode', 'selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil', 'quincyTechniqueIds', 'presetId', 'damage']);
   if (Object.keys(command).some((key) => !allowedKeys.has(key))) {
     throw new BoardCommandError('Некорректная команда броска Bleach-WTM.');
   }
@@ -1588,6 +1659,96 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   if (requestId) {
     const existing = store.findDiceRollByRequestId(requestId);
     if (existing) return existing;
+  }
+  if (command.mode === 'fixed-damage') {
+    for (const key of ['selection', 'count', 'diceModifier', 'reiryokuLevel', 'rollType', 'attackDamageModifier', 'hadoEnabled', 'hadoDamage', 'heiligPfeil', 'quincyTechniqueIds', 'presetId']) {
+      if (owns(command, key)) {
+        throw new BoardCommandError('Фиксированный урон не смешивается с параметрами обычного броска.');
+      }
+    }
+    const damage = integer(command.damage, 'урон', 1, 10_000);
+    let sourceSheet: CharacterSheet | undefined;
+    if (command.sheetId !== undefined) {
+      const sheetId = text(command.sheetId, 'ID листа', 64, false);
+      sourceSheet = store.getSheet(sheetId);
+      if (!sourceSheet) throw new BoardCommandError('Лист персонажа не найден.');
+      if (sourceSheet.systemId !== activeSystem.id || sourceSheet.systemVersion !== activeSystem.version) {
+        throw new BoardCommandError('Лист относится к другой игровой системе.', { code: SYSTEM_MISMATCH, statusCode: 409 });
+      }
+      if (identity.role !== 'gm' && (sourceSheet.kind !== 'character' || sourceSheet.assignedPlayerId !== identity.participantId)) {
+        throw new BoardCommandError('Вы можете выполнять броски только от имени назначенного вам персонажа.');
+      }
+    } else if (identity.role !== 'gm') {
+      sourceSheet = store.getSheetsFor(identity).find((entry) => entry.kind === 'character' && entry.assignedPlayerId === identity.participantId);
+      if (!sourceSheet) throw new BoardCommandError('Нет назначенного листа персонажа.');
+    }
+    const actorName = identity.role === 'gm'
+      ? 'Неизбежная опасность'
+      : sourceSheet?.characterName || identity.name;
+    const attack: BleachAttackSnapshot = {
+      userId: identity.participantId,
+      userName: identity.name,
+      characterName: actorName,
+      sheetId: sourceSheet?.id ?? '',
+      tokenId: null,
+      isNpc: false,
+      label: 'Неизбежная опасность',
+      components: [],
+      baseDiceCount: 0,
+      diceModifier: 0,
+      diceCount: 0,
+      reiryokuLevel: 0,
+      reiryokuUsed: 0,
+      reiryokuRemaining: 0,
+      successes: 0,
+      criticalFailures: 0,
+      criticalSuccesses: 0,
+      dice: [],
+      strength: 0,
+      strengthModifier: 0,
+      weaponDamageModifier: 0,
+      attackDamageModifier: 0,
+      weaponDamage: damage,
+      undodgeable: true,
+      fixedDamage: true,
+    };
+    return {
+      id: randomUUID(),
+      authorId: identity.participantId,
+      authorName: identity.name,
+      actorId: identity.participantId,
+      actorName,
+      createdAt: new Date().toISOString(),
+      kind: 'bleach',
+      systemId: BLEACH_WTM_SYSTEM_ID,
+      systemVersion: BLEACH_WTM_LATEST_VERSION,
+      dice: [],
+      keptDice: [],
+      discardedDie: null,
+      characteristicName: 'Фиксированный урон',
+      characterId: sourceSheet?.id ?? null,
+      characterOwnerId: sourceSheet?.assignedPlayerId ?? null,
+      characteristicBonus: 0,
+      situationalModifier: 0,
+      disadvantage: false,
+      sides: null,
+      total: 0,
+      category: null,
+      critical: null,
+      rerollOf: null,
+      abilityId: null,
+      abilitySheetId: null,
+      abilityCharacterName: null,
+      abilityName: null,
+      abilityAssetId: null,
+      abilitySummary: null,
+      abilityDescription: null,
+      abilityFontFamily: null,
+      reference: null,
+      bleachRoll: null,
+      requestId,
+      bleachAttack: attack,
+    };
   }
   const presetId = command.presetId === undefined
     ? undefined

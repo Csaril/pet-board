@@ -24,6 +24,12 @@ export interface SheetCheckRollContext {
   key: string;
   name: string;
   difficulty: number;
+  /**
+   * Opaque, system-defined extras forwarded to the module's roll controls. The
+   * core validates only `difficulty`; a specialized roll (for example a CoC
+   * weapon attack) can carry its own small payload here.
+   */
+  extras?: Record<string, string | number | boolean | null>;
 }
 
 export type SheetPanelMode = 'view' | 'edit';

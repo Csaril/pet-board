@@ -1,9 +1,26 @@
-import type { SheetCharacteristicKey } from '../../../shared/board.js';
+import type { ImageCrop, SheetCharacteristicKey } from '../../../shared/board.js';
 import { BLEACH_WTM_SHEET_SCHEMA_VERSION } from './module.js';
 
 export interface BleachWtmImage {
   id: string;
   assetId: string;
+  crop?: ImageCrop;
+}
+
+export function parseImageCrop(raw: unknown): ImageCrop | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const candidate = raw as { x?: unknown; y?: unknown; zoom?: unknown };
+  if (typeof candidate.x !== 'number' || typeof candidate.y !== 'number' || typeof candidate.zoom !== 'number') {
+    return undefined;
+  }
+  if (!Number.isFinite(candidate.x) || !Number.isFinite(candidate.y) || !Number.isFinite(candidate.zoom)) {
+    return undefined;
+  }
+  return {
+    x: Math.round(Math.max(0, Math.min(1, candidate.x)) * 1000) / 1000,
+    y: Math.round(Math.max(0, Math.min(1, candidate.y)) * 1000) / 1000,
+    zoom: Math.round(Math.max(1, Math.min(4, candidate.zoom)) * 1000) / 1000,
+  };
 }
 
 /**
@@ -65,7 +82,8 @@ export function parseBleachWtmSheetData(value: unknown): BleachWtmSheetData {
       throw new Error('Галерея изображений Bleach-WTM повреждена.');
     }
     seen.add(imageAssetId);
-    images.push({ id, assetId: imageAssetId });
+    const crop = parseImageCrop(entry.crop);
+    images.push({ id, assetId: imageAssetId, ...(crop ? { crop } : {}) });
   }
   return { schemaVersion: BLEACH_WTM_SHEET_SCHEMA_VERSION, images };
 }

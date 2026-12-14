@@ -11,20 +11,29 @@ export interface SheetMemoryLink {
 
 export interface SheetFocusLink {
   sheetId: string;
-  collection: 'memories' | 'abilities';
+  collection: 'memories' | 'abilities' | 'weapons' | 'spells';
   itemId: string;
 }
 
 const SHEET_PARAM = 'sheet';
 const MEMORY_PARAM = 'memory';
 const ABILITY_PARAM = 'ability';
+const WEAPON_PARAM = 'weapon';
+const SPELL_PARAM = 'spell';
 
 export function sheetMemoryHash(sheetId: string, memoryId: string): string {
   return new URLSearchParams({ [SHEET_PARAM]: sheetId, [MEMORY_PARAM]: memoryId }).toString();
 }
 
-export function sheetFocusHash(sheetId: string, collection: 'memories' | 'abilities', itemId: string): string {
-  const param = collection === 'abilities' ? ABILITY_PARAM : MEMORY_PARAM;
+export function sheetFocusHash(
+  sheetId: string,
+  collection: 'memories' | 'abilities' | 'weapons' | 'spells',
+  itemId: string,
+): string {
+  const param = collection === 'abilities' ? ABILITY_PARAM
+    : collection === 'weapons' ? WEAPON_PARAM
+      : collection === 'spells' ? SPELL_PARAM
+        : MEMORY_PARAM;
   return new URLSearchParams({ [SHEET_PARAM]: sheetId, [param]: itemId }).toString();
 }
 
@@ -47,6 +56,10 @@ export function parseSheetFocusHash(hash: string): SheetFocusLink | undefined {
   if (memoryId) return { sheetId, collection: 'memories', itemId: memoryId };
   const abilityId = params.get(ABILITY_PARAM)?.trim();
   if (abilityId) return { sheetId, collection: 'abilities', itemId: abilityId };
+  const weaponId = params.get(WEAPON_PARAM)?.trim();
+  if (weaponId) return { sheetId, collection: 'weapons', itemId: weaponId };
+  const spellId = params.get(SPELL_PARAM)?.trim();
+  if (spellId) return { sheetId, collection: 'spells', itemId: spellId };
   return undefined;
 }
 
@@ -60,7 +73,7 @@ export function sheetMemoryUrl(base: string | URL, sheetId: string, memoryId: st
 export function sheetFocusUrl(
   base: string | URL,
   sheetId: string,
-  collection: 'memories' | 'abilities',
+  collection: 'memories' | 'abilities' | 'weapons' | 'spells',
   itemId: string,
 ): string {
   const url = new URL(base.toString());

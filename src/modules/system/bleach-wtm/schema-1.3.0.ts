@@ -33,7 +33,7 @@ import {
   type BleachWtmV3SheetData,
   type BleachWtmViewerStats,
 } from './schema-1.2.0.js';
-import { bleachWtmGallery, type BleachWtmImage } from './schema.js';
+import { bleachWtmGallery, parseImageCrop, type BleachWtmImage } from './schema.js';
 import { BLEACH_DICE_MODIFIER_LIMIT, type BleachStatRef } from './roll-1.2.0.js';
 import {
   BLEACH_WTM_MECHANIC_IDS,
@@ -447,7 +447,8 @@ function parseImages(raw: unknown): BleachWtmImage[] {
     const assetId = shortId(entry.assetId);
     if (!id || !assetId || seen.has(assetId)) continue;
     seen.add(assetId);
-    images.push({ id, assetId });
+    const crop = parseImageCrop(entry.crop);
+    images.push({ id, assetId, ...(crop ? { crop } : {}) });
   }
   return images;
 }

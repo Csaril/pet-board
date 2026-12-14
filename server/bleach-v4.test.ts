@@ -1989,3 +1989,144 @@ test('Квинси: обычные и preset-атаки применяют те�
     }) as { reactionId: string };
     assert.ok(store.getDiceRoll(reaction.reactionId)?.bleachReaction, 'следующая обычная атака снова допускает блок');
   }));
+
+test('кадрирование: сохранение метаданных, совместимость со старыми изображениями и сохранение при переключении галереи', () =>
+  withStore('image-crop', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Ichigo');
+    store.createAsset({ id: 'art-a', sha256: 'sha-art-a', mimeType: 'image/png', originalName: 'art-a.png', size: 64, width: 32, height: 32 });
+    store.createAsset({ id: 'art-b', sha256: 'sha-art-b', mimeType: 'image/png', originalName: 'art-b.png', size: 64, width: 32, height: 32 });
+    store.recordAssetUploader('art-a', player.participantId);
+    store.recordAssetUploader('art-b', player.participantId);
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:images:set',
+      sheetId,
+      assetIds: ['art-a', 'art-b'],
+      selectedAssetId: 'art-a',
+    });
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:image:crop',
+      sheetId,
+      assetId: 'art-a',
+      crop: { x: 0.25, y: 0.75, zoom: 1.8 },
+    });
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:images:set',
+      sheetId,
+      assetIds: ['art-a', 'art-b'],
+      selectedAssetId: 'art-b',
+    });
+    const saved = parseBleachWtmV4SheetData(store.getSheet(sheetId)!.systemData);
+    assert.deepEqual(saved.images.find((entry) => entry.assetId === 'art-a')?.crop, { x: 0.25, y: 0.75, zoom: 1.8 });
+    assert.equal(saved.images.find((entry) => entry.assetId === 'art-b')?.crop, undefined);
+  }));
+
+test('переименование: игрок переименовывает свой назначенный лист, но не чужой', () =>
+  withStore('player-rename', async (store) => {
+    const secondPlayer: Identity = { participantId: 'player-2', name: 'Rukia', role: 'player' };
+    const ownId = await createCharacter(store, player, 'Ичиго');
+    const otherId = await createCharacter(store, secondPlayer, 'Рукия');
+    await executeSheetCommand(store, player, {
+      type: 'sheet:update',
+      id: ownId,
+      changes: { characterName: 'Куросаки Ичиго' },
+    });
+    assert.equal(store.getSheet(ownId)?.characterName, 'Куросаки Ичиго');
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:update',
+      id: otherId,
+      changes: { characterName: 'Взлом' },
+    }), /назначенный вам лист/i);
+  }));
+
+test('сортировка способностей: reorder сохраняет порядок и folderId, отклоняет неполные списки', () =>
+  withStore('ability-reorder', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Ishida');
+    const fRes = await executeSheetCommand(store, player, { type: 'sheet:bleach:ability-folder:create', sheetId, name: 'Папка 1' }) as { id: string };
+    const a1 = await executeSheetCommand(store, player, { type: 'sheet:bleach:ability:create', sheetId, name: 'Первая', description: '', imageAssetId: null }) as { id: string };
+    const a2 = await executeSheetCommand(store, player, { type: 'sheet:bleach:ability:create', sheetId, name: 'Вторая', description: '', imageAssetId: null, folderId: fRes.id }) as { id: string };
+    const a3 = await executeSheetCommand(store, player, { type: 'sheet:bleach:ability:create', sheetId, name: 'Третья', description: '', imageAssetId: null, folderId: fRes.id }) as { id: string };
+
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:ability:reorder',
+      sheetId,
+      orderedIds: [a1.id, a3.id, a2.id],
+    });
+    const reordered = parseBleachWtmV4SheetData(store.getSheet(sheetId)!.systemData);
+    assert.deepEqual(reordered.abilities.map((entry) => entry.id), [a1.id, a3.id, a2.id]);
+    assert.equal(reordered.abilities.find((entry) => entry.id === a3.id)?.folderId, fRes.id);
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:ability:reorder',
+      sheetId,
+      orderedIds: [a1.id, a3.id],
+    }), /неполный/i);
+  }));
+
+test('калькулятор: фиксированный урон создаёт атаку с 0 кубиков, без уклонения, с блоком и полным принятием', () =>
+  withStore('fixed-damage-attack', async (store) => {
+    const secondPlayer: Identity = { participantId: 'player-2', name: 'Orihime', role: 'player' };
+    const defenderOneId = await createCharacter(store, player, 'Chad');
+    const defenderTwoId = await createCharacter(store, secondPlayer, 'Orihime');
+    const d1 = createDefaultBleachWtmV4SheetData();
+    d1.attributes.strength = 4;
+    d1.skills.block = 2;
+    storeData(store, defenderOneId, d1);
+    const d2 = createDefaultBleachWtmV4SheetData();
+    d2.attributes.agility = 5;
+    storeData(store, defenderTwoId, d2);
+
+    const activeSystem = {
+      id: 'bleach-wtm',
+      version: '1.3.0',
+      name: 'Bleach',
+      fixed: true,
+      sheetSchemaVersion: 4,
+      capabilities: { battleMap: true, tokens: true },
+    };
+    const attack = bleachV4.createRoll!({
+      store,
+      identity: gm,
+      activeSystem,
+      command: { type: 'dice:bleach', mode: 'fixed-damage', damage: 10 },
+      randomInt: () => 6,
+    });
+    store.saveDiceRoll(attack);
+    assert.equal(attack.bleachAttack?.diceCount, 0);
+    assert.equal(attack.bleachAttack?.successes, 0);
+    assert.equal(attack.bleachAttack?.weaponDamage, 10);
+    assert.equal(attack.bleachAttack?.undodgeable, true);
+    assert.equal(attack.bleachAttack?.fixedDamage, true);
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:reaction:create',
+      sheetId: defenderOneId,
+      attackId: attack.id,
+      kind: 'dodge',
+    }), /нельзя уклониться/i);
+
+    const blockResult = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:reaction:create',
+      sheetId: defenderOneId,
+      attackId: attack.id,
+      kind: 'block',
+    }) as { reactionId: string; incomingDamage: number };
+    const blockEntry = store.getDiceRoll(blockResult.reactionId)!;
+    assert.equal(blockEntry.bleachReaction?.attackSuccesses, 0);
+    assert.equal(blockEntry.bleachReaction?.attackWeaponDamage, 10);
+    assert.ok(blockResult.incomingDamage >= 1);
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:reaction:create',
+      sheetId: defenderOneId,
+      attackId: attack.id,
+      kind: 'accept',
+    }), /уже выполнена/i);
+
+    const acceptResult = await executeSheetCommand(store, secondPlayer, {
+      type: 'sheet:bleach:reaction:create',
+      sheetId: defenderTwoId,
+      attackId: attack.id,
+      kind: 'accept',
+    }) as { reactionId: string; incomingDamage: number };
+    assert.equal(acceptResult.incomingDamage, 10, 'принятие наносит полный фиксированный урон без вычитания скорости');
+  }));

@@ -103,6 +103,12 @@ export interface BoardToken {
 
 export type CharacterSheetKind = 'character' | 'token';
 
+export interface ImageCrop {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 export interface BoardAsset {
   id: string;
   sha256: string;
@@ -387,7 +393,7 @@ export interface RoomInitiative {
   updatedAt: string | null;
 }
 
-export type SheetReferenceType = 'ability' | 'body' | 'fetter' | 'memory';
+export type SheetReferenceType = 'ability' | 'body' | 'fetter' | 'memory' | 'weapon' | 'spell';
 
 /**
  * Immutable snapshot of a sheet item sent to the shared history. It is stored
@@ -496,6 +502,10 @@ export interface BleachAttackSnapshot {
   quincyDiceBonus?: number;
   /** When true, the Block reaction is rejected for this attack only. */
   unblockable?: boolean;
+  /** When true, Dodge reaction is unavailable and rejected on the server. */
+  undodgeable?: boolean;
+  /** True for 0-dice fixed-damage attacks from the general calculator. */
+  fixedDamage?: boolean;
   /** Display-only range bonus for this attack. */
   rangeBonus?: number;
   /** Strength + Strength modifier + weapon modifier + temporary attack modifier. */
@@ -568,6 +578,49 @@ export interface CocCheckDetails {
   name: string;
 }
 
+/** One rolled damage group; every die value is kept for the history card. */
+export interface CocDamageDieGroup {
+  count: number;
+  sides: number;
+  values: number[];
+}
+
+/** Rolled contribution of the character's damage bonus. */
+export interface CocDamageBonusRoll {
+  mode: 'full' | 'half' | 'none';
+  /** Display label of the applied bonus, e.g. `+1d6`, `−2`, `0`. */
+  label: string;
+  groups: CocDamageDieGroup[];
+  flat: number;
+  total: number;
+}
+
+/** Complete server-side damage result attached to one attack roll. */
+export interface CocDamageRollDetails {
+  /** Base formula exactly as stored on the weapon (or `1d3` for unarmed). */
+  formula: string;
+  groups: CocDamageDieGroup[];
+  flat: number;
+  /** Sum of the base dice only, without the flat term or the damage bonus. */
+  diceTotal: number;
+  bonus: CocDamageBonusRoll;
+  total: number;
+}
+
+/** Frozen attack context stored with a CoC-7th weapon roll. */
+export interface CocAttackDetails {
+  /** Weapon id, or null for the built-in unarmed attack. */
+  weaponId: string | null;
+  weaponName: string;
+  weaponKind: 'melee' | 'ranged' | 'unarmed';
+  skill: CocCheckDetails;
+  /** Damage formula as stored on the weapon. */
+  damageFormula: string;
+  damage: CocDamageRollDetails;
+  /** Damage bonus mode that was actually applied. */
+  dbMode: 'full' | 'half' | 'none';
+}
+
 /** Frozen details of one CoC-7th d100 check, stored with its history entry. */
 export interface CocRollDetails {
   /**
@@ -585,6 +638,8 @@ export interface CocRollDetails {
   degree: CocDegree;
   /** Present for checks started from a sheet value; absent on manual rolls. */
   check?: CocCheckDetails | null;
+  /** Present only for a weapon or unarmed attack. */
+  attack?: CocAttackDetails | null;
 }
 
 export type DiceRollEntry = {
