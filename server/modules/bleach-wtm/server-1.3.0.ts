@@ -1069,6 +1069,33 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       return true;
     }
 
+    case 'sheet:bleach:preset:reorder': {
+      assertKeys(command, ['orderedIds'], 'Команда сортировки пресетов');
+      if (!Array.isArray(command.orderedIds)) {
+        throw new BoardCommandError('Укажите порядок пресетов.');
+      }
+      const data = readSheetData(sheet);
+      const presets = data.presets ?? [];
+      if (command.orderedIds.length !== presets.length) {
+        throw new BoardCommandError('Список пресетов для сортировки неполный.');
+      }
+      const byId = new Map(presets.map((entry) => [entry.id, entry]));
+      const nextPresets: BleachWtmRollPreset[] = [];
+      const seen = new Set<string>();
+      for (const rawId of command.orderedIds) {
+        if (typeof rawId !== 'string' || seen.has(rawId)) {
+          throw new BoardCommandError('Некорректный порядок пресетов.');
+        }
+        const entry = byId.get(rawId);
+        if (!entry) throw new BoardCommandError('Пресет не найден.');
+        seen.add(rawId);
+        nextPresets.push({ ...entry, orderIndex: nextPresets.length });
+      }
+      data.presets = nextPresets;
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
     case 'sheet:bleach:ability:create': {
       assertKeys(command, ['name', 'description', 'imageAssetId', 'linkedAbilityIds', 'folderId', 'tags', 'reiatsuCostNote'], 'Команда создания способности');
       const data = readSheetData(sheet);

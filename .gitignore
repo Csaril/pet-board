@@ -11,3 +11,4 @@ data.*/
 *.sqlite-shm
 .env
 .DS_Store
+opencode.json

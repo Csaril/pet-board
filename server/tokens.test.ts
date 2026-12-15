@@ -676,11 +676,18 @@ test('all floating panels share an unclipped layer and dice stay above compact s
   const page = readFileSync('src/pages/index.astro', 'utf8');
   const styles = readFileSync('src/styles/global.css', 'utf8');
   assert.match(page, /id="floating-panel-layer" class="floating-panel-layer"/);
-  assert.match(client, /floatingPanelLayer\.append\(\s*diceToolsPanel,\s*diceHistoryPanel,\s*initiativePanel,\s*drawingPanel,\s*sheetPanel,\s*sheetRollPanel,\s*\)/);
-  assert.match(styles, /\.floating-panel-layer \{ position: fixed; inset: 0; z-index: 4; pointer-events: none; \}/);
+  assert.match(client, /floatingPanelLayer\.append\(\s*diceToolsPanel,\s*diceHistoryPanel,\s*initiativePanel,\s*drawingPanel,\s*sheetPanel,\s*sheetRollPanel,\s*sheetSettingsPanel,\s*\)/);
+  // Side navigation panels sit below the shared floating layer.
+  assert.match(styles, /\.library-panel \{[^}]*z-index:\s*4;/);
+  assert.match(styles, /\.floating-panel-layer \{ position: fixed; inset: 0; z-index: 5; pointer-events: none; \}/);
   assert.match(styles, /\.floating-panel-layer > \.floating-dice-panel,[\s\S]*?pointer-events: auto/);
   assert.ok(client.includes('if (panel === sheetPanel && sheetPanelCompact) raiseVisibleDicePanels();'));
-  assert.match(client, /function raiseSheetRollPanel\(\): void \{\s*if \(sheetRollPanel\.hidden\) return;[\s\S]*?if \(sheetPanelCompact && !sheetPanel\.hidden\) \{\s*raiseFloatingPanel\(sheetPanel\);\s*\}[\s\S]*?if \(!sheetPanel\.hidden && !sheetPanelCompact\) sheetPanel\.style\.zIndex/);
+  // The sheet band and the game-panel band are separate so independent game
+  // panels always stay above an open sheet.
+  assert.match(client, /let sheetPanelZ = 10;\s*let gamePanelZ = 1000;/);
+  assert.match(client, /function isGameFloatingPanel\(panel: HTMLElement\): boolean \{[\s\S]*?panel === sheetRollPanel;[\s\S]*?\}/);
+  assert.match(client, /panel\.style\.zIndex = String\(isGameFloatingPanel\(panel\) \? \+\+gamePanelZ : \+\+sheetPanelZ\)/);
+  assert.match(client, /function raiseSheetRollPanel\(\): void \{\s*if \(sheetRollPanel\.hidden\) return;[\s\S]*?if \(sheetPanelCompact && !sheetPanel\.hidden\) \{\s*raiseFloatingPanel\(sheetPanel\);\s*\}[\s\S]*?raiseFloatingPanel\(sheetRollPanel\)/);
 });
 
 test('system catalog entry in More is available to GMs for supported system modules', () => {

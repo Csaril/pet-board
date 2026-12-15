@@ -2821,7 +2821,84 @@ export function createClientModule(): SystemClientModule {
       return wrap;
     }
     const list = el('div', 'bleach-wtm-presets-list');
-    for (const preset of presets) list.append(renderPresetCard(data, options, preset));
+    const canReorder = options.editing && options.canEdit;
+    let draggingPresetId: string | undefined;
+    const clearDropMarks = () => {
+      for (const node of list.querySelectorAll('.is-drop-before, .is-drop-after')) {
+        node.classList.remove('is-drop-before', 'is-drop-after');
+      }
+    };
+    for (const preset of presets) {
+      const card = renderPresetCard(data, options, preset);
+      card.dataset.presetId = preset.id;
+      if (canReorder) {
+        card.draggable = true;
+        const head = card.querySelector<HTMLElement>('.bleach-wtm-preset-head');
+        if (head) {
+          const grip = el('span', 'bleach-wtm-preset-drag', '⋮⋮');
+          grip.title = 'Перетащить для изменения порядка';
+          grip.setAttribute('aria-hidden', 'true');
+          head.prepend(grip);
+        }
+        card.addEventListener('dragstart', (event) => {
+          const target = event.target;
+          if (target instanceof HTMLElement && target.closest('button, input, select, textarea, a')) {
+            event.preventDefault();
+            return;
+          }
+          draggingPresetId = preset.id;
+          card.classList.add('is-dragging');
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', preset.id);
+          }
+        });
+        card.addEventListener('dragend', () => {
+          draggingPresetId = undefined;
+          card.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after');
+          clearDropMarks();
+        });
+        card.addEventListener('dragover', (event) => {
+          if (!draggingPresetId || draggingPresetId === preset.id) return;
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          const rect = card.getBoundingClientRect();
+          const before = event.clientY < rect.top + rect.height / 2;
+          card.classList.toggle('is-drop-before', before);
+          card.classList.toggle('is-drop-after', !before);
+        });
+        card.addEventListener('dragleave', () => {
+          card.classList.remove('is-drop-before', 'is-drop-after');
+        });
+        card.addEventListener('drop', (event) => {
+          if (!draggingPresetId || draggingPresetId === preset.id) return;
+          event.preventDefault();
+          const rect = card.getBoundingClientRect();
+          const before = event.clientY < rect.top + rect.height / 2;
+          const movingId = draggingPresetId;
+          draggingPresetId = undefined;
+          card.classList.remove('is-drop-before', 'is-drop-after');
+          const ids = presets.map((entry) => entry.id);
+          const fromIndex = ids.indexOf(movingId);
+          if (fromIndex < 0) return;
+          ids.splice(fromIndex, 1);
+          let toIndex = ids.indexOf(preset.id);
+          if (toIndex < 0) return;
+          if (!before) toIndex += 1;
+          ids.splice(toIndex, 0, movingId);
+          void sendOptimisticSheetCommand('sheet:bleach:preset:reorder', { orderedIds: ids }, (draft) => {
+            const byId = new Map((draft.presets ?? []).map((entry) => [entry.id, entry]));
+            draft.presets = ids
+              .map((id, idx) => {
+                const item = byId.get(id);
+                return item ? { ...item, orderIndex: idx } : undefined;
+              })
+              .filter((entry): entry is BleachWtmRollPreset => Boolean(entry));
+          });
+        });
+      }
+      list.append(card);
+    }
     wrap.append(list);
     return wrap;
   }
@@ -4236,22 +4313,6 @@ export function createClientModule(): SystemClientModule {
     tabBody.addEventListener('scroll', () => {
       if (currentSheet) tabScrollPositions.set(scrollKey(currentSheet.id, bodyTab), tabBody.scrollTop);
     });
-    if (options.editing && options.canEdit) {
-      const renameRow = el('label', 'bleach-wtm-rename-row');
-      renameRow.append(el('span', 'bleach-wtm-rename-label', 'Имя персонажа'));
-      const renameInput = el('input', 'bleach-wtm-rename-input');
-      renameInput.type = 'text';
-      renameInput.maxLength = 80;
-      renameInput.value = sheet.characterName;
-      renameInput.placeholder = 'Без имени';
-      renameInput.dataset.bleachField = 'sheet:characterName';
-      renameInput.addEventListener('change', () => {
-        if (renameInput.value === sheet.characterName) return;
-        void services().command('sheet:update', { id: sheet.id, changes: { characterName: renameInput.value } });
-      });
-      renameRow.append(renameInput);
-      tabBody.append(renameRow);
-    }
     if (activeTab === 'Приёмы') tabBody.append(renderTechniquesTab(data, options));
     else if (activeTab === 'Характеристики') tabBody.append(renderStatsTab(data, options));
     else if (activeTab === 'Способности') tabBody.append(renderAbilitiesTab(data, options));

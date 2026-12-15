@@ -266,6 +266,32 @@ test('пресет сохраняется, переживает правку д�
     assert.equal(data.abilities.length, 1, 'удаление пресета не трогает способность');
   }));
 
+test('пресеты меняют порядок по orderedIds, новый порядок сохраняется', () =>
+  withStore('reorder', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Порядок');
+    storeData(store, sheetId, rollData());
+    const first = await createPreset(store, player, sheetId, { name: 'Первый' });
+    const second = await createPreset(store, player, sheetId, { name: 'Второй' });
+    let data = dataOf(store, sheetId);
+    assert.deepEqual(data.presets?.map((entry) => entry.id), [first, second]);
+    assert.deepEqual(data.presets?.map((entry) => entry.orderIndex), [0, 1]);
+
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:reorder',
+      sheetId,
+      orderedIds: [second, first],
+    });
+    data = dataOf(store, sheetId);
+    assert.deepEqual(data.presets?.map((entry) => entry.id), [second, first], 'порядок применяется и сохраняется');
+    assert.deepEqual(data.presets?.map((entry) => entry.orderIndex), [0, 1], 'orderIndex пересчитывается');
+
+    await assert.rejects(() => executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:reorder',
+      sheetId,
+      orderedIds: [second],
+    }), /неполный/);
+  }));
+
 test('несколько способностей для чата не меняют бросок, восстанавливаются и безопасно удаляются', () =>
   withStore('multi-abilities', async (store) => {
     const sheetId = await createCharacter(store, player, 'Множество');

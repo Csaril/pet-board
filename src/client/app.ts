@@ -144,6 +144,34 @@ floatingPanelLayer.append(
   sheetRollPanel,
   sheetSettingsPanel,
 );
+
+/**
+ * Side navigation panels are mutually exclusive. Independent game panels keep
+ * their own visibility and are never closed by this helper.
+ */
+const sidePanelEntries: ReadonlyArray<{ panel: HTMLElement; toggleId: string }> = [
+  { panel: libraryPanel, toggleId: '#library-toggle' },
+  { panel: sheetsPanel, toggleId: '#sheets-toggle' },
+  { panel: tokensPanel, toggleId: '#tokens-toggle' },
+  { panel: notesPanel, toggleId: '#notes-toggle' },
+];
+
+function setSidePanelOpen(panel: HTMLElement, open: boolean): void {
+  if (open) {
+    for (const entry of sidePanelEntries) {
+      if (entry.panel === panel || entry.panel.hidden) continue;
+      entry.panel.hidden = true;
+      document.querySelector<HTMLButtonElement>(entry.toggleId)?.setAttribute('aria-expanded', 'false');
+    }
+  }
+  panel.hidden = !open;
+  const current = sidePanelEntries.find((entry) => entry.panel === panel);
+  if (current) document.querySelector<HTMLButtonElement>(current.toggleId)?.setAttribute('aria-expanded', String(open));
+}
+
+function toggleSidePanel(panel: HTMLElement): void {
+  setSidePanelOpen(panel, panel.hidden);
+}
 const topbar = select<HTMLElement>('.topbar');
 const topbarBrand = select<HTMLElement>('.topbar-brand');
 const topbarGroups = select<HTMLElement>('#topbar-groups');
@@ -325,7 +353,11 @@ let noteDropDepth = 0;
 let knownDiceRollIds: Set<string> | undefined;
 let unseenDiceRolls = 0;
 let uiPreferencesParticipantId: string | undefined;
-let floatingPanelZ = 10;
+// Floating panels live in one layer but use two z-index bands: an open sheet
+// stays below the independent game panels (dice, history, initiative, drawing,
+// roll window), which must remain reachable above the sheet.
+let sheetPanelZ = 10;
+let gamePanelZ = 1000;
 let initiativeBusy = false;
 let initiativeDraggedId: string | undefined;
 let initiativeMessageTimer: number | undefined;
@@ -2231,12 +2263,24 @@ function floatingPanelToggleId(key: 'dice-tools' | 'dice-history' | 'initiative'
 }
 
 /**
- * The shared layer manager assigns each activated panel the next z-index, so
- * the panel opened or focused most recently stays on top within the common
- * floating-panel layer.
+ * Game panels are the independent play surfaces. They always sit above an open
+ * sheet, regardless of which one was raised last.
+ */
+function isGameFloatingPanel(panel: HTMLElement): boolean {
+  return panel === diceToolsPanel
+    || panel === diceHistoryPanel
+    || panel === initiativePanel
+    || panel === drawingPanel
+    || panel === sheetRollPanel;
+}
+
+/**
+ * The shared layer manager assigns each activated panel the next z-index in its
+ * own band. Both bands live inside the same floating layer, and side navigation
+ * panels stay below that layer in CSS.
  */
 function raiseFloatingPanel(panel: HTMLElement): void {
-  panel.style.zIndex = String(++floatingPanelZ);
+  panel.style.zIndex = String(isGameFloatingPanel(panel) ? ++gamePanelZ : ++sheetPanelZ);
   // Compact token sheets are sidebars rather than regular floating windows.
   // Keep all open dice panels above them whenever one of those sheets is raised.
   if (panel === sheetPanel && sheetPanelCompact) raiseVisibleDicePanels();
@@ -2425,14 +2469,12 @@ function raiseSheetRollPanel(): void {
   if (sheetRollPanel.hidden) return;
   // Raising the roll dialog also brings its owner sheet forward. In compact
   // mode that sheet is a mini panel, so restore the shared panel order before
-  // placing the roll dialog on top.
+  // placing the roll dialog on top. The roll window belongs to the game band,
+  // so it always ranks above the sheet band.
   if (sheetPanelCompact && !sheetPanel.hidden) {
     raiseFloatingPanel(sheetPanel);
   }
-  const panelZ = Number.parseInt(sheetPanel.hidden ? '0' : sheetPanel.style.zIndex || '0', 10);
-  floatingPanelZ = Math.max(floatingPanelZ, Number.isFinite(panelZ) ? panelZ : 0) + 1;
-  sheetRollPanel.style.zIndex = String(floatingPanelZ);
-  if (!sheetPanel.hidden && !sheetPanelCompact) sheetPanel.style.zIndex = String(Math.max(1, floatingPanelZ - 1));
+  raiseFloatingPanel(sheetRollPanel);
 }
 
 function openSheetRollPanel(characteristicName: string): void {
@@ -3356,6 +3398,58 @@ function makeCreateSheetButton(): HTMLButtonElement {
   return create;
 }
 
+/**
+ * Inline name editor for the sheet catalog. It is offered only for the
+ * currently open Bleach-WTM sheet in edit mode and uses the same permission
+ * check as the sheet panel, so view mode and read-only sheets never become
+ * editable here.
+ */
+function beginSheetCatalogRename(character: HTMLElement, sheet: CharacterSheet): void {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'sheet-catalog-name-input';
+  input.maxLength = 80;
+  input.placeholder = 'Без имени';
+  input.value = sheet.characterName;
+  input.setAttribute('aria-label', 'Имя персонажа');
+  let settled = false;
+  const restore = (nextName: string) => {
+    character.textContent = nextName || 'Без имени';
+    applyBoardFont(character, sheet.fontFamily);
+    if (input.isConnected) input.replaceWith(character);
+  };
+  const finish = (commit: boolean) => {
+    if (settled) return;
+    settled = true;
+    const next = input.value.trim();
+    if (commit && next !== sheet.characterName) {
+      // The authoritative update reaches every view through the room state;
+      // the local text keeps the card stable until that frame arrives.
+      restore(next);
+      void runCommand('sheet:update', { id: sheet.id, changes: { characterName: next } }).then((ok) => {
+        if (ok || !character.isConnected) return;
+        character.textContent = sheet.characterName || 'Без имени';
+        applyBoardFont(character, sheet.fontFamily);
+      });
+    } else {
+      restore(sheet.characterName);
+    }
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener('blur', () => finish(true));
+  character.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
 function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'sheet-catalog-item';
@@ -3370,6 +3464,22 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   character.className = 'sheet-catalog-character';
   character.textContent = sheet.characterName || 'Без имени';
   applyBoardFont(character, sheet.fontFamily);
+  if (sheet.systemId === 'bleach-wtm'
+    && openSheetId === sheet.id
+    && sheetDialogMode === 'edit'
+    && canEditSheet(sheet)) {
+    character.classList.add('is-editable');
+    character.title = 'Нажмите, чтобы изменить имя';
+    character.setAttribute('role', 'button');
+    character.tabIndex = 0;
+    const startRename = () => beginSheetCatalogRename(character, sheet);
+    character.addEventListener('click', startRename);
+    character.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      startRename();
+    });
+  }
   copy.append(owner, character);
   item.append(portrait, copy);
   const actions = document.createElement('div');
@@ -3470,6 +3580,9 @@ function sheetsCatalogStateSignature(): string {
     currentRoomId ?? '',
     identity?.role ?? '',
     identity?.participantId ?? '',
+    // Inline renaming is offered only for the open sheet while it is edited.
+    openSheetId ?? '',
+    sheetDialogMode,
     system?.fixed ? '1' : '0',
     system?.id ?? '',
     participants,
@@ -3500,6 +3613,11 @@ function renderSheetsCatalog() {
   const others = sheets.filter((sheet) => sheet.assignedPlayerId && sheet.assignedPlayerId !== currentIdentity.participantId);
   appendSheetSection('Мои персонажи', own, 'У вас пока нет персонажей. Создайте первого.', { create: true });
   appendSheetSection('Другие персонажи', others, 'Других назначенных персонажей пока нет.');
+}
+
+/** Re-renders the catalog when the open sheet or its edit mode changes. */
+function refreshSheetsCatalogIfVisible(): void {
+  if (!sheetsPanel.hidden) renderSheetsCatalog();
 }
 
 function tokenSystemEnabled(): boolean {
@@ -4272,6 +4390,7 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   }
   if (!compact) saveSheetPanelPreference();
   updateCocSheetToggleState();
+  refreshSheetsCatalogIfVisible();
 }
 
 function closeSheetPanel() {
@@ -4296,6 +4415,7 @@ function closeSheetPanel() {
   sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-coc-player-sheet', 'is-coc-empty', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
   saveSheetPanelPreference(wasCompact);
   updateCocSheetToggleState();
+  refreshSheetsCatalogIfVisible();
 }
 
 function canOpenSheetRoll(sheet: CharacterSheet): boolean {
@@ -5110,7 +5230,7 @@ function upsertPersonalNote(note: NoteRecord): void {
 
 function openPersonalNotesPanel(): void {
   if (!identity) return;
-  notesPanel.hidden = false;
+  setSidePanelOpen(notesPanel, true);
   notesPanelMode = 'players';
   refreshNotesListIfVisible();
   renderNotesPanel();
@@ -5598,8 +5718,7 @@ select<HTMLButtonElement>('#initiative-generate').addEventListener('click', () =
 select<HTMLButtonElement>('#initiative-clear').addEventListener('click', () => { void runInitiativeCommand('initiative:clear'); });
 select<HTMLButtonElement>('#initiative-end-round').addEventListener('click', () => { void runInitiativeCommand('initiative:end-round'); });
 select<HTMLButtonElement>('#sheets-toggle').addEventListener('click', () => {
-  sheetsPanel.hidden = !sheetsPanel.hidden;
-  select<HTMLButtonElement>('#sheets-toggle').setAttribute('aria-expanded', String(!sheetsPanel.hidden));
+  toggleSidePanel(sheetsPanel);
   if (!sheetsPanel.hidden) renderSheetsCatalog();
 });
 select<HTMLButtonElement>('#coc-sheet-toggle').addEventListener('click', () => {
@@ -5608,8 +5727,7 @@ select<HTMLButtonElement>('#coc-sheet-toggle').addEventListener('click', () => {
   else openCocPlayerSheet();
 });
 select<HTMLButtonElement>('#sheets-close').addEventListener('click', () => {
-  sheetsPanel.hidden = true;
-  select<HTMLButtonElement>('#sheets-toggle').setAttribute('aria-expanded', 'false');
+  setSidePanelOpen(sheetsPanel, false);
 });
 select<HTMLButtonElement>('#sheets-catalog').addEventListener('click', () => {
   systemHost.openCatalog();
@@ -5624,18 +5742,16 @@ systemCatalogOpen.addEventListener('click', () => {
 });
 select<HTMLButtonElement>('#tokens-toggle').addEventListener('click', () => {
   if (!tokenSystemEnabled()) return;
-  tokensPanel.hidden = !tokensPanel.hidden;
-  select<HTMLButtonElement>('#tokens-toggle').setAttribute('aria-expanded', String(!tokensPanel.hidden));
+  toggleSidePanel(tokensPanel);
   if (!tokensPanel.hidden) {
     activeTokenFolderId = undefined;
     renderTokensLibrary();
   }
 });
 select<HTMLButtonElement>('#tokens-close').addEventListener('click', () => {
-  tokensPanel.hidden = true;
+  setSidePanelOpen(tokensPanel, false);
   activeTokenFolderId = undefined;
   renderTokensLibrary();
-  select<HTMLButtonElement>('#tokens-toggle').setAttribute('aria-expanded', 'false');
 });
 select<HTMLButtonElement>('#token-create').addEventListener('click', () => openTokenDialog('create'));
 select<HTMLButtonElement>('#token-create-from-panel').addEventListener('click', () => openTokenDialog('create'));
@@ -5719,6 +5835,7 @@ sheetEditToggle.addEventListener('click', () => {
   if (sheetPanelCompact) positionSidebarSheetPanel();
   else clampFloatingPanel(sheetPanel);
   saveSheetPanelPreference();
+  refreshSheetsCatalogIfVisible();
 });
 makeFloatingPanelDraggable(diceToolsPanel, 'dice-tools');
 makeFloatingPanelDraggable(diceHistoryPanel, 'dice-history');
@@ -5797,10 +5914,10 @@ boardBackgroundSelect.addEventListener('change', () => {
   applyBoardBackground(background);
   void runCommand('room:background:set', { background });
 });
-select<HTMLButtonElement>('#library-toggle').addEventListener('click', () => { libraryPanel.hidden = !libraryPanel.hidden; });
-select<HTMLButtonElement>('#library-close').addEventListener('click', () => { libraryPanel.hidden = true; });
-select<HTMLButtonElement>('#notes-toggle').addEventListener('click', () => { notesPanel.hidden = !notesPanel.hidden; if (!notesPanel.hidden) { void refreshNotesList(); renderNotesPanel(); } });
-select<HTMLButtonElement>('#notes-close').addEventListener('click', () => { notesPanel.hidden = true; });
+select<HTMLButtonElement>('#library-toggle').addEventListener('click', () => { toggleSidePanel(libraryPanel); });
+select<HTMLButtonElement>('#library-close').addEventListener('click', () => { setSidePanelOpen(libraryPanel, false); });
+select<HTMLButtonElement>('#notes-toggle').addEventListener('click', () => { toggleSidePanel(notesPanel); if (!notesPanel.hidden) { void refreshNotesList(); renderNotesPanel(); } });
+select<HTMLButtonElement>('#notes-close').addEventListener('click', () => { setSidePanelOpen(notesPanel, false); });
 select<HTMLButtonElement>('#notes-mode-board').addEventListener('click', () => { notesPanelMode = 'board'; refreshNotesListIfVisible(); renderNotesPanel(); });
 select<HTMLButtonElement>('#notes-mode-players').addEventListener('click', () => { notesPanelMode = 'players'; renderNotesPanel(); });
 select<HTMLButtonElement>('#note-create').addEventListener('click', () => openNoteEditor());

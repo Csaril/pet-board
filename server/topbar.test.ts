@@ -57,3 +57,24 @@ test('topbar: three zones and a shared create menu for GM and players', async (t
     assert.match(clientSource, /topbarMoreStaticItems\.some/);
   });
 });
+
+test('side navigation panels close each other but keep game panels open', () => {
+  const entries = sliceBetween(clientSource, 'const sidePanelEntries', 'function setSidePanelOpen');
+  for (const panel of ['libraryPanel', 'sheetsPanel', 'tokensPanel', 'notesPanel']) {
+    assert.match(entries, new RegExp(`panel: ${panel}`), `В списке боковых панелей нет ${panel}`);
+  }
+  assert.doesNotMatch(entries, /diceToolsPanel|diceHistoryPanel|initiativePanel|sheetRollPanel|sheetPanel/,
+    'Игровые панели не должны закрываться вместе с боковыми');
+
+  const helper = sliceBetween(clientSource, 'function setSidePanelOpen', 'function toggleSidePanel');
+  assert.match(helper, /if \(open\) \{[\s\S]*?entry\.panel\.hidden = true;[\s\S]*?\}/,
+    'Открытие боковой панели скрывает ранее открытую');
+  assert.match(helper, /panel\.hidden = !open;/);
+
+  assert.match(clientSource, /#library-toggle'\)\.addEventListener\('click', \(\) => \{ toggleSidePanel\(libraryPanel\)/);
+  assert.match(clientSource, /#sheets-toggle'\)\.addEventListener\('click', \(\) => \{\s*toggleSidePanel\(sheetsPanel\)/);
+  assert.match(clientSource, /#tokens-toggle'\)\.addEventListener\('click', \(\) => \{[\s\S]*?toggleSidePanel\(tokensPanel\)/);
+  assert.match(clientSource, /#notes-toggle'\)\.addEventListener\('click', \(\) => \{ toggleSidePanel\(notesPanel\)/);
+  assert.doesNotMatch(clientSource, /(?:libraryPanel|notesPanel|sheetsPanel|tokensPanel)\.hidden = !/,
+    'Боковые панели должны переключаться через общий помощник');
+});

@@ -295,6 +295,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:preset:create',
     'sheet:bleach:preset:update',
     'sheet:bleach:preset:delete',
+    'sheet:bleach:preset:reorder',
     'sheet:bleach:ability:create',
     'sheet:bleach:ability:update',
     'sheet:bleach:ability:delete',

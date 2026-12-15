@@ -302,6 +302,37 @@ test('history limit and fonts scenarios 13-22', async (t) => {
   } finally { cleanup(); }
 });
 
+test('character sheet UX: list rename, preset order and layer bands', async (t) => {
+  const clientSource = readFileSync('src/client/app.ts', 'utf8');
+  const bleachClientSource = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
+  const bleachServerSource = readFileSync('server/modules/bleach-wtm/server-1.3.0.ts', 'utf8');
+  const serverIndexSource = readFileSync('server/index.ts', 'utf8');
+  const styleSource = readFileSync('src/styles/global.css', 'utf8');
+
+  await t.test('1. Имя в списке листов редактируется только в режиме правки', () => {
+    assert.match(clientSource, /function beginSheetCatalogRename\([\s\S]*?runCommand\('sheet:update', \{ id: sheet\.id, changes: \{ characterName: next \} \}\)/);
+    assert.match(clientSource, /sheet\.systemId === 'bleach-wtm'[\s\S]*?openSheetId === sheet\.id[\s\S]*?sheetDialogMode === 'edit'[\s\S]*?canEditSheet\(sheet\)/);
+    assert.match(clientSource, /sheetDialogMode = toggleSheetMode\(sheetDialogMode\);[\s\S]*?refreshSheetsCatalogIfVisible\(\);/);
+    assert.doesNotMatch(bleachClientSource, /bleach-wtm-rename-row/);
+    assert.match(styleSource, /\.sheet-catalog-character\.is-editable/);
+  });
+
+  await t.test('2. Пресеты переставляются только при правке и порядок сохраняется', () => {
+    assert.match(bleachClientSource, /const canReorder = options\.editing && options\.canEdit;/);
+    assert.match(bleachClientSource, /sendOptimisticSheetCommand\('sheet:bleach:preset:reorder', \{ orderedIds: ids \}/);
+    assert.match(bleachClientSource, /const presets = \[\.\.\.\(data\.presets \?\? \[\]\)\]\.sort\(\(left, right\) => left\.orderIndex - right\.orderIndex\)/);
+    assert.match(bleachServerSource, /case 'sheet:bleach:preset:reorder': \{[\s\S]*?data\.presets = nextPresets;[\s\S]*?saveData\(store, sheet\.id, data\);/);
+    assert.match(serverIndexSource, /'sheet:bleach:preset:reorder',/);
+  });
+
+  await t.test('3. Слои: боковые меню ниже листа, игровые панели выше листа', () => {
+    assert.match(styleSource, /\.library-panel \{[^}]*z-index:\s*4;/);
+    assert.match(styleSource, /\.floating-panel-layer \{[^}]*z-index:\s*5;/);
+    assert.match(clientSource, /let sheetPanelZ = 10;[\s\S]*?let gamePanelZ = 1000;/);
+    assert.match(clientSource, /panel === sheetRollPanel;[\s\S]*?panel\.style\.zIndex = String\(isGameFloatingPanel\(panel\) \? \+\+gamePanelZ : \+\+sheetPanelZ\)/);
+  });
+});
+
 test('shared helpers and UI scenarios 23-29', async (t) => {
   const indexSource = readFileSync('src/pages/index.astro', 'utf8');
   const clientSource = readFileSync('src/client/app.ts', 'utf8');
