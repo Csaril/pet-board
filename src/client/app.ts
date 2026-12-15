@@ -3398,58 +3398,6 @@ function makeCreateSheetButton(): HTMLButtonElement {
   return create;
 }
 
-/**
- * Inline name editor for the sheet catalog. It is offered only for the
- * currently open Bleach-WTM sheet in edit mode and uses the same permission
- * check as the sheet panel, so view mode and read-only sheets never become
- * editable here.
- */
-function beginSheetCatalogRename(character: HTMLElement, sheet: CharacterSheet): void {
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'sheet-catalog-name-input';
-  input.maxLength = 80;
-  input.placeholder = 'Без имени';
-  input.value = sheet.characterName;
-  input.setAttribute('aria-label', 'Имя персонажа');
-  let settled = false;
-  const restore = (nextName: string) => {
-    character.textContent = nextName || 'Без имени';
-    applyBoardFont(character, sheet.fontFamily);
-    if (input.isConnected) input.replaceWith(character);
-  };
-  const finish = (commit: boolean) => {
-    if (settled) return;
-    settled = true;
-    const next = input.value.trim();
-    if (commit && next !== sheet.characterName) {
-      // The authoritative update reaches every view through the room state;
-      // the local text keeps the card stable until that frame arrives.
-      restore(next);
-      void runCommand('sheet:update', { id: sheet.id, changes: { characterName: next } }).then((ok) => {
-        if (ok || !character.isConnected) return;
-        character.textContent = sheet.characterName || 'Без имени';
-        applyBoardFont(character, sheet.fontFamily);
-      });
-    } else {
-      restore(sheet.characterName);
-    }
-  };
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      finish(true);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      finish(false);
-    }
-  });
-  input.addEventListener('blur', () => finish(true));
-  character.replaceWith(input);
-  input.focus();
-  input.select();
-}
-
 function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'sheet-catalog-item';
@@ -3464,22 +3412,6 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   character.className = 'sheet-catalog-character';
   character.textContent = sheet.characterName || 'Без имени';
   applyBoardFont(character, sheet.fontFamily);
-  if (sheet.systemId === 'bleach-wtm'
-    && openSheetId === sheet.id
-    && sheetDialogMode === 'edit'
-    && canEditSheet(sheet)) {
-    character.classList.add('is-editable');
-    character.title = 'Нажмите, чтобы изменить имя';
-    character.setAttribute('role', 'button');
-    character.tabIndex = 0;
-    const startRename = () => beginSheetCatalogRename(character, sheet);
-    character.addEventListener('click', startRename);
-    character.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      startRename();
-    });
-  }
   copy.append(owner, character);
   item.append(portrait, copy);
   const actions = document.createElement('div');
@@ -3580,9 +3512,6 @@ function sheetsCatalogStateSignature(): string {
     currentRoomId ?? '',
     identity?.role ?? '',
     identity?.participantId ?? '',
-    // Inline renaming is offered only for the open sheet while it is edited.
-    openSheetId ?? '',
-    sheetDialogMode,
     system?.fixed ? '1' : '0',
     system?.id ?? '',
     participants,
@@ -3613,11 +3542,6 @@ function renderSheetsCatalog() {
   const others = sheets.filter((sheet) => sheet.assignedPlayerId && sheet.assignedPlayerId !== currentIdentity.participantId);
   appendSheetSection('Мои персонажи', own, 'У вас пока нет персонажей. Создайте первого.', { create: true });
   appendSheetSection('Другие персонажи', others, 'Других назначенных персонажей пока нет.');
-}
-
-/** Re-renders the catalog when the open sheet or its edit mode changes. */
-function refreshSheetsCatalogIfVisible(): void {
-  if (!sheetsPanel.hidden) renderSheetsCatalog();
 }
 
 function tokenSystemEnabled(): boolean {
@@ -4277,6 +4201,9 @@ function renderCocPlayerEmptyPanel(): void {
   sheetCollapse.hidden = true;
   sheetNameHeading.textContent = 'Лист персонажа';
   sheetNameHeading.title = '';
+  sheetNameHeading.classList.remove('is-editable');
+  sheetNameHeading.removeAttribute('role');
+  sheetNameHeading.removeAttribute('tabindex');
   applyBoardFont(sheetNameHeading, undefined);
   sheetOwnerLabel.textContent = 'Персонаж не назначен';
   sheetOwnerLabel.title = sheetOwnerLabel.textContent;
@@ -4390,7 +4317,6 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   }
   if (!compact) saveSheetPanelPreference();
   updateCocSheetToggleState();
-  refreshSheetsCatalogIfVisible();
 }
 
 function closeSheetPanel() {
@@ -4415,7 +4341,64 @@ function closeSheetPanel() {
   sheetPanel.classList.remove('nechronica-theme', 'is-compact-sheet', 'is-coc-player-sheet', 'is-coc-empty', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
   saveSheetPanelPreference(wasCompact);
   updateCocSheetToggleState();
-  refreshSheetsCatalogIfVisible();
+}
+
+function canRenameSheetInHeader(sheet: CharacterSheet): boolean {
+  // Bleach-WTM sheets have no profile name field in the body, so the header is
+  // the single rename entry point. View mode and read-only overviews stay out.
+  if (sheet.systemId !== 'bleach-wtm' || sheetDialogMode !== 'edit') return false;
+  if (isReadOnlyTokenOverview(sheetPresentationMode, sheet)) return false;
+  return canEditSheet(sheet);
+}
+
+function beginSheetHeaderRename(sheet: CharacterSheet): void {
+  if (sheetNameHeading.querySelector('.sheet-name-input')) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'sheet-name-input';
+  input.maxLength = 80;
+  input.placeholder = 'Без имени';
+  input.value = sheet.characterName;
+  input.setAttribute('aria-label', 'Имя персонажа');
+  let settled = false;
+  const restore = (nextName: string) => {
+    sheetNameHeading.textContent = nextName || 'Без имени';
+    applyBoardFont(sheetNameHeading, sheet.fontFamily);
+  };
+  const finish = (commit: boolean) => {
+    if (settled) return;
+    settled = true;
+    const next = input.value.trim();
+    if (commit && next !== sheet.characterName) {
+      // Show the new name immediately; the room state confirms it everywhere.
+      restore(next);
+      void runCommand('sheet:update', { id: sheet.id, changes: { characterName: next } }).then((ok) => {
+        if (ok || !sheetNameHeading.isConnected) return;
+        restore(sheet.characterName);
+      });
+    } else {
+      restore(sheet.characterName);
+    }
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener('blur', () => finish(true));
+  sheetNameHeading.replaceChildren(input);
+  input.focus();
+  input.select();
+}
+
+function startSheetHeaderRename(): void {
+  const sheet = currentSheetForSettings();
+  if (!sheet || sheetPanel.hidden || !canRenameSheetInHeader(sheet)) return;
+  beginSheetHeaderRename(sheet);
 }
 
 function canOpenSheetRoll(sheet: CharacterSheet): boolean {
@@ -4528,9 +4511,21 @@ function renderSheetPanel() {
   const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
   systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview;
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
-  sheetNameHeading.textContent = sheet.characterName || 'Без имени';
-  applyBoardFont(sheetNameHeading, sheet.fontFamily);
-  sheetNameHeading.title = sheet.characterName || '';
+  const renameInHeader = canRenameSheetInHeader(sheet);
+  if (!renameInHeader || !sheetNameHeading.querySelector('.sheet-name-input')) {
+    sheetNameHeading.textContent = sheet.characterName || 'Без имени';
+    applyBoardFont(sheetNameHeading, sheet.fontFamily);
+  }
+  sheetNameHeading.classList.toggle('is-editable', renameInHeader);
+  if (renameInHeader) {
+    sheetNameHeading.setAttribute('role', 'button');
+    sheetNameHeading.tabIndex = 0;
+    sheetNameHeading.title = 'Нажмите, чтобы изменить имя';
+  } else {
+    sheetNameHeading.removeAttribute('role');
+    sheetNameHeading.removeAttribute('tabindex');
+    sheetNameHeading.title = sheet.characterName || '';
+  }
   sheetOwnerLabel.textContent = sheet.assignedPlayerName
     ? `Игрок: ${sheet.assignedPlayerName}`
     : sheet.kind === 'token' && (sheetPanelCompact || sheet.systemId === 'bleach-wtm') ? 'NPC-токен' : 'Не назначен';
@@ -5828,6 +5823,16 @@ sheetPanel.addEventListener('click', (event) => {
 select<HTMLButtonElement>('#sheet-roll-close').addEventListener('click', closeSheetRollPanel);
 select<HTMLButtonElement>('#sheet-roll-reset').addEventListener('click', resetSheetRollPanelPosition);
 sheetCollapse.addEventListener('click', () => setSheetCollapsed(!sheetPanel.classList.contains('is-collapsed')));
+sheetNameHeading.addEventListener('click', (event) => {
+  if (event.target !== sheetNameHeading) return;
+  startSheetHeaderRename();
+});
+sheetNameHeading.addEventListener('keydown', (event) => {
+  if (event.target !== sheetNameHeading) return;
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  startSheetHeaderRename();
+});
 sheetEditToggle.addEventListener('click', () => {
   sheetDialogMode = toggleSheetMode(sheetDialogMode);
   sheetGeneration += 1;
@@ -5835,7 +5840,6 @@ sheetEditToggle.addEventListener('click', () => {
   if (sheetPanelCompact) positionSidebarSheetPanel();
   else clampFloatingPanel(sheetPanel);
   saveSheetPanelPreference();
-  refreshSheetsCatalogIfVisible();
 });
 makeFloatingPanelDraggable(diceToolsPanel, 'dice-tools');
 makeFloatingPanelDraggable(diceHistoryPanel, 'dice-history');

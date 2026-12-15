@@ -302,19 +302,20 @@ test('history limit and fonts scenarios 13-22', async (t) => {
   } finally { cleanup(); }
 });
 
-test('character sheet UX: list rename, preset order and layer bands', async (t) => {
+test('character sheet UX: header rename, preset order and layer bands', async (t) => {
   const clientSource = readFileSync('src/client/app.ts', 'utf8');
   const bleachClientSource = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
   const bleachServerSource = readFileSync('server/modules/bleach-wtm/server-1.3.0.ts', 'utf8');
   const serverIndexSource = readFileSync('server/index.ts', 'utf8');
   const styleSource = readFileSync('src/styles/global.css', 'utf8');
 
-  await t.test('1. Имя в списке листов редактируется только в режиме правки', () => {
-    assert.match(clientSource, /function beginSheetCatalogRename\([\s\S]*?runCommand\('sheet:update', \{ id: sheet\.id, changes: \{ characterName: next \} \}\)/);
-    assert.match(clientSource, /sheet\.systemId === 'bleach-wtm'[\s\S]*?openSheetId === sheet\.id[\s\S]*?sheetDialogMode === 'edit'[\s\S]*?canEditSheet\(sheet\)/);
-    assert.match(clientSource, /sheetDialogMode = toggleSheetMode\(sheetDialogMode\);[\s\S]*?refreshSheetsCatalogIfVisible\(\);/);
+  await t.test('1. Имя в заголовке открытого листа редактируется только в режиме правки', () => {
+    assert.match(clientSource, /function beginSheetHeaderRename\([\s\S]*?runCommand\('sheet:update', \{ id: sheet\.id, changes: \{ characterName: next \} \}\)/);
+    assert.match(clientSource, /function canRenameSheetInHeader\([\s\S]*?sheet\.systemId !== 'bleach-wtm' \|\| sheetDialogMode !== 'edit'[\s\S]*?isReadOnlyTokenOverview\(sheetPresentationMode, sheet\)[\s\S]*?canEditSheet\(sheet\)/);
+    assert.match(clientSource, /sheetNameHeading\.addEventListener\('click'[\s\S]*?startSheetHeaderRename\(\)/);
+    assert.doesNotMatch(clientSource, /beginSheetCatalogRename|sheet-catalog-name-input/);
     assert.doesNotMatch(bleachClientSource, /bleach-wtm-rename-row/);
-    assert.match(styleSource, /\.sheet-catalog-character\.is-editable/);
+    assert.match(styleSource, /#sheet-name-heading\.is-editable/);
   });
 
   await t.test('2. Пресеты переставляются только при правке и порядок сохраняется', () => {

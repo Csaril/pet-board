@@ -512,8 +512,6 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .sheet-catalog-owner { overflow: hidden; color: var(--text-secondary); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-catalog-owner.unassigned { color: var(--warning); font-weight: 700; }
 .sheet-catalog-character { overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-catalog-character.is-editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 2px; }
-.sheet-catalog-name-input { width: 100%; min-width: 0; height: 26px; padding: 0 6px; font: inherit; font-size: 12px; }
 .sheet-catalog-actions { display: flex; flex-direction: column; gap: 4px; }
 .sheet-catalog-action { width: auto; height: 28px; margin: 0; padding: 0 8px; font-size: 10px; white-space: nowrap; }
 .sheet-catalog-action:disabled { background: var(--disabled); color: var(--disabled-text); cursor: default; }
@@ -556,6 +554,17 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .sheet-panel-identity { min-width: 0; flex: 1; display: flex; align-items: center; gap: 9px; }
 .sheet-panel-title { min-width: 0; }
 .sheet-panel-title h2 { margin: 0; overflow: hidden; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
+#sheet-name-heading.is-editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
+#sheet-name-heading .sheet-name-input {
+  display: block;
+  width: min(100%, 280px);
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  font: inherit;
+  font-size: inherit;
+}
 .sheet-panel-title .eyebrow { margin: 0 0 2px; }
 .sheet-panel-title .panel-note { margin: 2px 0 0; overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-panel-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
