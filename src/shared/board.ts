@@ -621,6 +621,34 @@ export interface CocAttackDetails {
   dbMode: 'full' | 'half' | 'none';
 }
 
+/** Frozen details of one server-applied sanity damage roll. */
+export interface CocSanityDamageDetails {
+  sheetId: string;
+  characterName: string;
+  mode: 'fixed' | 'dice';
+  /** Fixed damage before the bonus; null in dice mode. */
+  fixed: number | null;
+  /** Alias kept next to `fixed` for convenient history rendering. */
+  value: number | null;
+  /** Die sides in dice mode; null in fixed mode. */
+  sides: number | null;
+  /** Number of dice in dice mode; null in fixed mode. */
+  count: number | null;
+  bonus: number;
+  formula: string;
+  groups: CocDamageDieGroup[];
+  /** Sum of the rolled dice only (fixed mode stores 0). */
+  diceTotal: number;
+  /** Total damage before the current-sanity floor is applied. */
+  total: number;
+  /** Actual amount subtracted from current sanity. */
+  applied: number;
+  sanityBefore: number;
+  sanityAfter: number;
+  /** Derived maximum at the time of damage; never changed by damage. */
+  sanityMax: number | null;
+}
+
 /** Frozen details of one CoC-7th d100 check, stored with its history entry. */
 export interface CocRollDetails {
   /**
@@ -640,6 +668,8 @@ export interface CocRollDetails {
   check?: CocCheckDetails | null;
   /** Present only for a weapon or unarmed attack. */
   attack?: CocAttackDetails | null;
+  /** Present only for a server-applied sanity damage roll. */
+  sanityDamage?: CocSanityDamageDetails | null;
 }
 
 export type DiceRollEntry = {

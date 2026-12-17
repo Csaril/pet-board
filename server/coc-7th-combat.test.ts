@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -214,6 +214,16 @@ test('weapons, spells and quick access are validated, editable and cleaned up', 
     assert.equal(data.weapons[0]!.damage, '1d8+db');
     assert.equal(data.weapons[1]!.kind, 'ranged');
     assert.equal(data.weapons[1]!.ammoCurrent, 6);
+
+    const rangedId = data.weapons[1]!.id;
+    await setField(`weapons.${rangedId}.ammoCurrent`, 99);
+    assert.equal(read().weapons[1]!.ammoCurrent, 6, 'current ammo never exceeds magazine capacity');
+    await setField(`weapons.${rangedId}.ammoCurrent`, 3);
+    assert.equal(read().weapons[1]!.ammoCurrent, 3);
+    await setField(`weapons.${rangedId}.ammoMax`, 2);
+    data = read();
+    assert.equal(data.weapons[1]!.ammoMax, 2);
+    assert.equal(data.weapons[1]!.ammoCurrent, 2, 'lowering capacity clamps the current ammo');
 
     await assert.rejects(
       () => setField('weapons.add', { name: 'Плохое', damage: '1d6*2' }),
@@ -459,3 +469,41 @@ test('a spell reference card is frozen and the spell can be edited later', () =>
       /Неизвестный тип карточки/,
     );
   }));
+
+test('the CoC combat UI keeps speed compact, floating cards and inline ammo', () => {
+  const client = readFileSync('src/modules/system/coc-7th/client.ts', 'utf8');
+  const app = readFileSync('src/client/app.ts', 'utf8');
+  const css = readFileSync('src/styles/global.css', 'utf8');
+
+  assert.match(client, /function quickAccessPanel\(data: Coc7thSheetData, editing: boolean\)/);
+  assert.doesNotMatch(client, /coc7th-speed-detail|openAgeEditor/);
+  assert.doesNotMatch(client, /coc7th-card-overlay|aria-modal/);
+  assert.match(client, /combatTable\(\['Название', 'Цена', 'Описание'\]\)/);
+  const weaponAndSpellCards = client.slice(client.indexOf('function weaponCard'), client.indexOf('function importantItemCard'));
+  assert.doesNotMatch(weaponAndSpellCards, /'Краткое описание'/);
+  assert.match(client, /coc7th-card-layer/);
+  assert.match(client, /coc7th-floating-card/);
+  assert.match(client, /is-collapsed/);
+  assert.match(client, /coc7th-ammo/);
+  assert.match(client, /ammoRow\(/);
+  assert.match(css, /\.coc7th-card-layer \{[^}]*pointer-events:\s*none/);
+  assert.match(css, /\.coc7th-floating-card \{[^}]*pointer-events:\s*auto/);
+  assert.match(css, /\.coc7th-floating-card\.is-collapsed > :not\(\.coc7th-card-head\) \{ display: none; \}/);
+  assert.match(css, /\.coc-roll-value-die \{[^}]*font-size:\s*28px/);
+});
+
+test('a history weapon link opens only a standalone card', () => {
+  const client = readFileSync('src/modules/system/coc-7th/client.ts', 'utf8');
+  const app = readFileSync('src/client/app.ts', 'utf8');
+  const css = readFileSync('src/styles/global.css', 'utf8');
+
+  assert.match(client, /openCombatCardFromHistory/);
+  assert.match(client, /event\.preventDefault\(\);\s*openCombatCardFromHistory\(sheetId, 'weapons', weaponId\)/);
+  assert.match(client, /openSheetCard\(sheetId, collection, id\)/);
+  assert.match(app, /function openSheetCardLink/);
+  assert.match(app, /systemHost\.instance\?\.openSheetCard/);
+  assert.match(app, /openSheetCardLink\(focusSheetId, focusCollection, focusItemId\)/);
+  assert.match(app, /floatingLayer: floatingPanelLayer/);
+  assert.match(app, /open\.textContent = 'Карточка'/);
+  assert.match(css, /\.coc7th-weapons-table th:nth-child\(3\),[^{]*\{ width: 24%; \}/);
+});

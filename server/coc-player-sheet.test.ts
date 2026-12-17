@@ -443,12 +443,16 @@ test('the CoC player shell exposes one fixed left sheet sidebar and no catalog c
 
   const sheetClient = readFileSync('src/modules/system/coc-7th/client.ts', 'utf8');
   assert.match(sheetClient, /coc7th-quick-input/, 'vitals stay editable outside edit mode');
-  assert.match(sheetClient, /parameterPair\('Очки Здоровья', data\.health, 'health'/);
-  assert.match(sheetClient, /parameterPair\('Очки Магии', data\.magic, 'magic'/);
+  assert.match(sheetClient, /cocHealthMax\(data\)/);
+  assert.match(sheetClient, /cocMagicMax\(data\)/);
   assert.match(sheetClient, /quickNumberInput\('Удача', data\.luck, 'luck'/);
   assert.match(sheetClient, /`\$\{base\}\.current`/);
-  assert.match(sheetClient, /`\$\{base\}\.max`/);
   assert.match(sheetClient, /coc7th-vital-input/);
+  assert.match(sheetClient, /coc7th-vital-derived/);
+  assert.match(sheetClient, /coc7th-skill-mark/);
+  assert.match(sheetClient, /skillMarks\.\$\{skill\.key\}/);
+  assert.match(sheetClient, /customSkills\.\$\{skill\.id\}\.marked/);
+  assert.match(sheetClient, /'Серьёзная рана'/);
   assert.match(sheetClient, /placeholder = placeholder/, 'vitals carry internal placeholders');
   assert.match(sheetClient, /'sanity\.current'/);
   assert.match(sheetClient, /'state'/);

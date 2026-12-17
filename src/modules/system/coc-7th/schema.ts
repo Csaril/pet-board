@@ -89,6 +89,7 @@ export const COC_SKILL_LABELS: Record<CocSkillKey, string> = Object.fromEntries(
 
 export type CocCharacteristicValues = Record<CocCharacteristicKey, number | null>;
 export type CocSkillValues = Record<CocSkillKey, number | null>;
+export type CocSkillMarks = Record<CocSkillKey, boolean>;
 
 export interface CocPair {
   current: number | null;
@@ -105,6 +106,8 @@ export interface CocCustomSkill {
   id: string;
   name: string;
   value: number | null;
+  /** Development mark; independent from the numeric value and other skills. */
+  marked: boolean;
 }
 
 /**
@@ -160,6 +163,24 @@ export interface CocSpell {
   imageAssetId: string | null;
 }
 
+/** One user-entered important item with its own floating card. */
+export interface CocImportantItem {
+  id: string;
+  name: string;
+  summary: string;
+  description: string;
+  imageAssetId: string | null;
+}
+
+/** One user-entered «Изменение» with its own floating card. */
+export interface CocChangeEntry {
+  id: string;
+  name: string;
+  summary: string;
+  description: string;
+  imageAssetId: string | null;
+}
+
 /** A stable reference to one weapon or spell in the quick-access list. */
 export interface CocQuickAccessEntry {
   kind: 'weapon' | 'spell';
@@ -184,6 +205,8 @@ export interface Coc7thSheetData {
   madness: { current: number | null; summary: string };
   state: string;
   skills: CocSkillValues;
+  /** Development marks for standard skills; separate from their values. */
+  skillMarks: CocSkillMarks;
   /** Additive user-entered skills; old sheets simply have an empty list. */
   customSkills: CocCustomSkill[];
   /** Manual physical/mental state switches; additive and never derived. */
@@ -195,6 +218,20 @@ export interface Coc7thSheetData {
   spells: CocSpell[];
   /** Only added weapons/spells; the built-in unarmed attack is never stored. */
   quickAccess: CocQuickAccessEntry[];
+  /** «Деньги и Активы»: free-text spending level, numeric cash and long assets. */
+  spendingLevel: string;
+  cash: number | null;
+  assets: string;
+  /** Two independent scrollable texts under «Снаряжение и имущество». */
+  equipment: string;
+  property: string;
+  /** Additive important-item cards; old sheets parse as an empty list. */
+  importantItems: CocImportantItem[];
+  /** Two independent scrollable free-form texts under «Заметки». */
+  notesLeft: string;
+  notesRight: string;
+  /** Additive «Изменения» cards; old sheets parse as an empty list. */
+  changes: CocChangeEntry[];
 }
 
 export const COC_CUSTOM_SKILL_LIMIT = 100;
@@ -215,12 +252,25 @@ export const COC_SPELL_NAME_MAX = 120;
 export const COC_SPELL_COST_MAX = 240;
 export const COC_SPELL_SUMMARY_MAX = 240;
 export const COC_SPELL_TEXT_MAX = 4000;
+export const COC_GEAR_SPENDING_LEVEL_MAX = 240;
+export const COC_GEAR_TEXT_MAX = 8000;
+export const COC_IMPORTANT_ITEM_LIMIT = 100;
+export const COC_IMPORTANT_ITEM_NAME_MAX = 120;
+export const COC_IMPORTANT_ITEM_SUMMARY_MAX = 240;
+export const COC_IMPORTANT_ITEM_TEXT_MAX = 4000;
+export const COC_NOTES_TEXT_MAX = 8000;
+export const COC_CHANGE_LIMIT = 100;
+export const COC_CHANGE_NAME_MAX = 120;
+export const COC_CHANGE_SUMMARY_MAX = 240;
+export const COC_CHANGE_TEXT_MAX = 4000;
 
 /** Top-level keys the sheet owns; everything else is preserved verbatim. */
 const SHEET_KEYS = new Set<string>([
   'schemaVersion', 'characteristics', 'parameters', 'health', 'magic',
-  'luck', 'sanity', 'baseSanity', 'madness', 'state', 'skills', 'customSkills', 'conditions',
+  'luck', 'sanity', 'baseSanity', 'madness', 'state', 'skills', 'skillMarks', 'customSkills', 'conditions',
   'age', 'weapons', 'spells', 'quickAccess',
+  'spendingLevel', 'cash', 'assets', 'equipment', 'property', 'importantItems',
+  'notesLeft', 'notesRight', 'changes',
 ]);
 
 export class Coc7thSheetSchemaError extends Error {
@@ -255,6 +305,20 @@ function emptySkills(): CocSkillValues {
   return values;
 }
 
+function emptySkillMarks(): CocSkillMarks {
+  const marks = {} as CocSkillMarks;
+  for (const key of COC_SKILL_KEYS) marks[key] = false;
+  return marks;
+}
+
+/** Strict booleans only: malformed or missing development marks mean «off». */
+function skillMarksFrom(value: unknown): CocSkillMarks {
+  const source = isRecord(value) ? value : {};
+  const marks = {} as CocSkillMarks;
+  for (const key of COC_SKILL_KEYS) marks[key] = source[key] === true;
+  return marks;
+}
+
 function pairFrom(value: unknown): CocPair {
   const source = isRecord(value) ? value : {};
   return { current: numericOrNull(source.current), max: numericOrNull(source.max) };
@@ -287,6 +351,7 @@ function customSkillsFrom(value: unknown): CocCustomSkill[] {
       id,
       name: textOrEmpty(entry.name, COC_CUSTOM_SKILL_NAME_MAX),
       value: numericOrNull(entry.value),
+      marked: entry.marked === true,
     });
   }
   return skills;
@@ -367,6 +432,48 @@ function spellsFrom(value: unknown): CocSpell[] {
   return spells;
 }
 
+function importantItemsFrom(value: unknown): CocImportantItem[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const items: CocImportantItem[] = [];
+  for (const entry of value) {
+    if (items.length >= COC_IMPORTANT_ITEM_LIMIT) break;
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.slice(0, 64) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    items.push({
+      id,
+      name: textOrEmpty(entry.name, COC_IMPORTANT_ITEM_NAME_MAX),
+      summary: textOrEmpty(entry.summary, COC_IMPORTANT_ITEM_SUMMARY_MAX),
+      description: longTextOrEmpty(entry.description, COC_IMPORTANT_ITEM_TEXT_MAX),
+      imageAssetId: assetIdOrNull(entry.imageAssetId),
+    });
+  }
+  return items;
+}
+
+function changesFrom(value: unknown): CocChangeEntry[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const entries: CocChangeEntry[] = [];
+  for (const entry of value) {
+    if (entries.length >= COC_CHANGE_LIMIT) break;
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.slice(0, 64) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    entries.push({
+      id,
+      name: textOrEmpty(entry.name, COC_CHANGE_NAME_MAX),
+      summary: textOrEmpty(entry.summary, COC_CHANGE_SUMMARY_MAX),
+      description: longTextOrEmpty(entry.description, COC_CHANGE_TEXT_MAX),
+      imageAssetId: assetIdOrNull(entry.imageAssetId),
+    });
+  }
+  return entries;
+}
+
 /**
  * Quick-access links are resolved against the parsed collections, so a link to
  * a deleted weapon or spell disappears without breaking the sheet. Duplicate
@@ -411,12 +518,22 @@ export function defaultCoc7thSheetData(): Coc7thSheetData {
     madness: { current: null, summary: '' },
     state: '',
     skills: emptySkills(),
+    skillMarks: emptySkillMarks(),
     customSkills: [],
     conditions: conditionsFrom(undefined),
     age: null,
     weapons: [],
     spells: [],
     quickAccess: [],
+    spendingLevel: '',
+    cash: null,
+    assets: '',
+    equipment: '',
+    property: '',
+    importantItems: [],
+    notesLeft: '',
+    notesRight: '',
+    changes: [],
   };
 }
 
@@ -495,12 +612,22 @@ export function parseCoc7thSheetData(value: unknown): Coc7thSheetData {
     },
     state: textOrEmpty(source.state, 240),
     skills,
+    skillMarks: skillMarksFrom(source.skillMarks),
     customSkills: customSkillsFrom(source.customSkills),
     conditions: conditionsFrom(source.conditions),
     age: numericOrNull(source.age),
     weapons,
     spells,
     quickAccess: quickAccessFrom(source.quickAccess, weapons, spells),
+    spendingLevel: textOrEmpty(source.spendingLevel, COC_GEAR_SPENDING_LEVEL_MAX),
+    cash: numericOrNull(source.cash),
+    assets: longTextOrEmpty(source.assets, COC_GEAR_TEXT_MAX),
+    equipment: longTextOrEmpty(source.equipment, COC_GEAR_TEXT_MAX),
+    property: longTextOrEmpty(source.property, COC_GEAR_TEXT_MAX),
+    importantItems: importantItemsFrom(source.importantItems),
+    notesLeft: longTextOrEmpty(source.notesLeft, COC_NOTES_TEXT_MAX),
+    notesRight: longTextOrEmpty(source.notesRight, COC_NOTES_TEXT_MAX),
+    changes: changesFrom(source.changes),
   };
   // Preserve additive top-level fields written by a future compatible release.
   for (const [key, entry] of Object.entries(source)) {

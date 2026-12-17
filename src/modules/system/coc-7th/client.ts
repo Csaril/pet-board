@@ -1,4 +1,11 @@
-import type { CharacterSheet, CocAttackDetails, CocCheckKind, DiceRollEntry } from '../../../shared/board.js';
+import type {
+  CharacterSheet,
+  CocAttackDetails,
+  CocCheckKind,
+  CocRollDetails,
+  CocSanityDamageDetails,
+  DiceRollEntry,
+} from '../../../shared/board.js';
 import type {
   SystemClientContext,
   SystemClientModule,
@@ -10,11 +17,18 @@ import {
   COC_CHARACTERISTIC_LABELS,
   COC_CONDITION_KEYS,
   COC_CUSTOM_SKILL_NAME_MAX,
+  COC_GEAR_SPENDING_LEVEL_MAX,
+  COC_GEAR_TEXT_MAX,
+  COC_IMPORTANT_ITEM_NAME_MAX,
+  COC_IMPORTANT_ITEM_SUMMARY_MAX,
+  COC_IMPORTANT_ITEM_TEXT_MAX,
+  COC_CHANGE_NAME_MAX,
+  COC_CHANGE_SUMMARY_MAX,
+  COC_CHANGE_TEXT_MAX,
   COC_SKILL_COLUMNS,
   COC_SKILL_LABELS,
   COC_SPELL_COST_MAX,
   COC_SPELL_NAME_MAX,
-  COC_SPELL_SUMMARY_MAX,
   COC_SPELL_TEXT_MAX,
   COC_WEAPON_DAMAGE_MAX,
   COC_WEAPON_MALFUNCTION_MAX,
@@ -22,13 +36,14 @@ import {
   COC_WEAPON_RANGE_MAX,
   COC_WEAPON_RATE_MAX,
   COC_WEAPON_SPECIAL_MAX,
-  COC_WEAPON_SUMMARY_MAX,
   COC_WEAPON_TEXT_MAX,
   type Coc7thSheetData,
+  type CocChangeEntry,
   type CocCharacteristicKey,
   type CocConditionKey,
   type CocConditions,
   type CocCustomSkill,
+  type CocImportantItem,
   type CocPair,
   type CocSpell,
   type CocWeapon,
@@ -38,11 +53,22 @@ import {
   cocBaseSanity,
   cocBuildLabel,
   cocDamageBonus,
+  cocHealthMax,
   cocInsanityThreshold,
+  cocMagicMax,
+  cocSanityMax,
   cocSpeed,
 } from './derived.js';
-import { cocDamageGroupLabel } from './damage.js';
 import { resolveCocCheck } from './checks.js';
+import {
+  COC_SANITY_DAMAGE_BONUS_MAX,
+  COC_SANITY_DAMAGE_COUNT_MAX,
+  COC_SANITY_DAMAGE_SIDES,
+  COC_SANITY_DAMAGE_VALUE_MAX,
+  cocDamageGroupLabel,
+  cocSanityDamageFormula,
+} from './damage.js';
+import { isCocMarkOnlyUpdate } from './ui-state.js';
 import { sheetFocusHash } from '../../../shared/sheet-links.js';
 import {
   COC_CHECK_DIFFICULTY_MAX,
@@ -61,8 +87,8 @@ import {
  *
  * The sheet reproduces the requested sketch: a fixed top block with
  * characteristics, portrait, name and core trackers, a fixed four-tab bar and
- * an independently scrollable tab body. Only the «Навыки» tab is implemented;
- * the other three show an explicit work-in-progress note.
+ * an independently scrollable tab body. All four tabs — «Навыки», «Бой»,
+ * «Имущество» and «Заметки» — are implemented.
  *
  * No game formula lives here. Values are the numbers and text entered by the
  * user and are persisted through the existing `systemData` command path.
@@ -121,9 +147,28 @@ export function createClientModule(): SystemClientModule {
   const scrollPositions = new Map<string, number>();
   /** Local combat UI state; it survives re-renders but not a sheet switch. */
   let combatView: 'weapons' | 'spells' = 'weapons';
-  let openCombatCard: { kind: 'weapon' | 'spell'; id: string } | undefined;
-  let ageEditorOpen = false;
+  type CocCardKind = 'weapon' | 'spell' | 'item' | 'change';
+  interface CocCombatCardState {
+    kind: CocCardKind;
+    id: string;
+    sheetId: string;
+    data: Coc7thSheetData;
+    editable: boolean;
+    canEdit: boolean;
+    /** History cards stay read-only even when their sheet is open elsewhere. */
+    readOnly: boolean;
+  }
+  let combatCard: CocCombatCardState | undefined;
+  let combatCardLayerEl: HTMLElement | undefined;
+  let lastSheetOptions: SystemSheetRenderOptions | undefined;
+  /** Floating combat card UI state; it survives sheet re-renders. */
+  let combatCardCollapsed = false;
+  let combatCardPosition: { x: number; y: number } | undefined;
+  let combatCardZ = 30;
   let submitRollButton: HTMLButtonElement | undefined;
+  let lastRenderedData: Coc7thSheetData | undefined;
+  const markCheckboxes = new Map<string, HTMLInputElement>();
+  let sanityDamageLayerEl: HTMLElement | undefined;
 
   const removeRoot = (): void => {
     sheetRoot?.remove();
@@ -131,6 +176,7 @@ export function createClientModule(): SystemClientModule {
     tabBody = undefined;
     tabButtons = new Map();
     tabPanels = new Map();
+    markCheckboxes.clear();
   };
 
   const scrollKey = (sheetId: string, tab: CocTab): string => `${TAB_STORAGE_PREFIX}:${sheetId}:${tab}`;
@@ -356,14 +402,13 @@ export function createClientModule(): SystemClientModule {
 
   function rollValuesBlock(details: NonNullable<DiceRollEntry['cocRoll']>): HTMLElement {
     const block = el('div', 'coc-roll-values-block');
-    if (details.rolls.length > 1) {
+    const multiple = details.rolls.length > 1;
+    const headline = el('div', 'coc-roll-value-main');
+    headline.append(el('span', 'coc-roll-value-label', multiple ? 'Выбрано' : 'd100'));
+    headline.append(el('strong', 'coc-roll-value-die', String(details.selected)));
+    block.append(headline);
+    if (multiple) {
       block.append(el('div', 'coc-roll-values', `Результаты: ${details.rolls.join(', ')}`));
-      const selected = el('div', 'coc-roll-selected');
-      selected.append(document.createTextNode('Выбрано: '));
-      selected.append(el('strong', '', String(details.selected)));
-      block.append(selected);
-    } else {
-      block.append(el('div', 'coc-roll-values', `d100: ${details.selected}`));
     }
     return block;
   }
@@ -381,13 +426,22 @@ export function createClientModule(): SystemClientModule {
     head.append(el('span', 'coc-roll-badge', 'Атака d100'));
     head.append(el('span', 'coc-roll-degree', COC_DEGREE_LABELS[details.degree]));
     card.append(head);
+    card.append(rollValuesBlock(details));
 
     const weaponRow = el('div', 'coc-attack-weapon-row');
     weaponRow.append(el('span', 'coc-attack-label', 'Оружие'));
     if (attack.weaponId && roll.characterId) {
+      const weaponId = attack.weaponId;
+      const sheetId = roll.characterId;
       const link = el('a', 'coc-attack-weapon', attack.weaponName);
-      link.href = `#${sheetFocusHash(roll.characterId, 'weapons', attack.weaponId)}`;
+      link.href = `#${sheetFocusHash(sheetId, 'weapons', weaponId)}`;
       link.title = 'Открыть карточку оружия';
+      link.addEventListener('click', (event) => {
+        // A hash navigation would trigger the shared deep-link listener and
+        // open the whole sheet. The card is independent floating UI.
+        event.preventDefault();
+        openCombatCardFromHistory(sheetId, 'weapons', weaponId);
+      });
       weaponRow.append(link);
     } else {
       weaponRow.append(el('strong', 'coc-attack-weapon', attack.weaponName));
@@ -407,7 +461,6 @@ export function createClientModule(): SystemClientModule {
       cocModifierLabel(details.modifier),
     ));
     card.append(meta);
-    card.append(rollValuesBlock(details));
 
     const damage = attack.damage;
     const box = el('div', 'coc-attack-damage');
@@ -442,16 +495,304 @@ export function createClientModule(): SystemClientModule {
     return card;
   }
 
+  function canApplySanityDamage(roll: DiceRollEntry): boolean {
+    if (!context || !roll.characterId) return false;
+    const details = roll.cocRoll;
+    if (!details || details.sanityDamage || details.check?.kind !== 'sanity') return false;
+    const identity = context.services.getIdentity();
+    const sheet = context.services.getState().sheets?.find((entry) => entry.id === roll.characterId);
+    if (!sheet || !sheet.assignedPlayerId) return false;
+    return identity.role === 'gm' || sheet.assignedPlayerId === identity.participantId;
+  }
+
+  function closeSanityDamageDialog(): void {
+    sanityDamageLayerEl?.remove();
+    sanityDamageLayerEl = undefined;
+  }
+
+  function parseSanityInteger(raw: string, label: string, min: number, max: number, errorNode: HTMLElement): number | null {
+    const trimmed = raw.trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) {
+      errorNode.textContent = `${label}: укажите целое число.`;
+      return null;
+    }
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      errorNode.textContent = `${label}: целое число от ${min} до ${max}.`;
+      return null;
+    }
+    return value;
+  }
+
+  /**
+   * «Урон по разуму» is available only on a frozen sanity check card. The
+   * dialog never edits the sheet locally: it sends one server command on
+   * confirmation and the authoritative room update refreshes the sheet and
+   * history. Cancel simply closes the dialog without any state change.
+   */
+  function openSanityDamageDialog(roll: DiceRollEntry, details: CocRollDetails): void {
+    if (!context || !roll.characterId) return;
+    if (details.check?.kind !== 'sanity') return;
+    closeSanityDamageDialog();
+
+    const layer = el('div', 'coc7th-card-layer');
+    const panel = el('div', 'coc7th-card coc7th-floating-card coc-sanity-damage-dialog');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Урон по разуму');
+    panel.dataset.mode = 'fixed';
+
+    const header = el('div', 'coc7th-card-head');
+    header.append(el('h3', 'coc7th-card-title', 'Урон по разуму'));
+    const closeButton = el('button', 'coc7th-card-close', '×');
+    closeButton.type = 'button';
+    closeButton.title = 'Закрыть окно';
+    closeButton.setAttribute('aria-label', 'Закрыть окно');
+    closeButton.addEventListener('click', closeSanityDamageDialog);
+    header.append(closeButton);
+    panel.append(header);
+
+    const sheet = context.services.getState().sheets?.find((entry) => entry.id === roll.characterId);
+    const sheetData = (() => {
+      if (!sheet) return undefined;
+      try { return parseCoc7thSheetData(sheet.systemData); } catch { return undefined; }
+    })();
+    const target = el('p', 'coc-sanity-damage-target');
+    const targetName = sheet?.characterName || roll.abilityCharacterName || 'Персонаж';
+    target.textContent = sheetData?.sanity.current !== null && sheetData?.sanity.current !== undefined
+      ? `${targetName} · текущий рассудок: ${sheetData.sanity.current}`
+      : targetName;
+    panel.append(target);
+
+    const modes = el('div', 'coc-sanity-damage-modes');
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Режим урона');
+    let mode: 'fixed' | 'dice' = 'fixed';
+    const fixedButton = el('button', 'coc-sanity-mode-button is-active', 'Фиксированное значение');
+    fixedButton.type = 'button';
+    fixedButton.dataset.mode = 'fixed';
+    fixedButton.setAttribute('aria-pressed', 'true');
+    const diceButton = el('button', 'coc-sanity-mode-button', 'Кубики');
+    diceButton.type = 'button';
+    diceButton.dataset.mode = 'dice';
+    diceButton.setAttribute('aria-pressed', 'false');
+    modes.append(fixedButton, diceButton);
+    panel.append(modes);
+
+    const fields = el('div', 'coc-sanity-damage-fields');
+
+    const fixedBlock = el('label', 'coc-sanity-damage-field');
+    fixedBlock.append(el('span', '', 'Фиксированное значение'));
+    const fixedInput = el('input', 'coc7th-input coc-sanity-fixed-input');
+    fixedInput.type = 'number';
+    fixedInput.min = '0';
+    fixedInput.max = String(COC_SANITY_DAMAGE_VALUE_MAX);
+    fixedInput.step = '1';
+    fixedInput.value = '1';
+    fixedInput.inputMode = 'numeric';
+    fixedInput.setAttribute('aria-label', 'Фиксированное значение урона по разуму');
+    fixedBlock.append(fixedInput);
+    fields.append(fixedBlock);
+
+    const diceBlock = el('div', 'coc-sanity-damage-dice');
+    const sidesLabel = el('label', 'coc-sanity-damage-field');
+    sidesLabel.append(el('span', '', 'Кубик'));
+    const sidesSelect = el('select', 'coc7th-input coc-sanity-sides-select');
+    sidesSelect.setAttribute('aria-label', 'Грани кубика урона по разуму');
+    for (const sides of COC_SANITY_DAMAGE_SIDES) {
+      const option = el('option', '', `d${sides}`);
+      option.value = String(sides);
+      sidesSelect.append(option);
+    }
+    sidesSelect.value = '10';
+    sidesLabel.append(sidesSelect);
+    const countLabel = el('label', 'coc-sanity-damage-field');
+    countLabel.append(el('span', '', 'Количество кубиков'));
+    const countInput = el('input', 'coc7th-input coc-sanity-count-input');
+    countInput.type = 'number';
+    countInput.min = '1';
+    countInput.max = String(COC_SANITY_DAMAGE_COUNT_MAX);
+    countInput.step = '1';
+    countInput.value = '1';
+    countInput.inputMode = 'numeric';
+    countInput.setAttribute('aria-label', 'Количество кубиков урона по разуму');
+    countLabel.append(countInput);
+    diceBlock.append(sidesLabel, countLabel);
+    fields.append(diceBlock);
+
+    const bonusLabel = el('label', 'coc-sanity-damage-field');
+    bonusLabel.append(el('span', '', 'Бонус / штраф'));
+    const bonusInput = el('input', 'coc7th-input coc-sanity-bonus-input');
+    bonusInput.type = 'number';
+    bonusInput.min = String(-COC_SANITY_DAMAGE_BONUS_MAX);
+    bonusInput.max = String(COC_SANITY_DAMAGE_BONUS_MAX);
+    bonusInput.step = '1';
+    bonusInput.value = '0';
+    bonusInput.inputMode = 'numeric';
+    bonusInput.setAttribute('aria-label', 'Целый бонус или штраф к урону по разуму');
+    bonusLabel.append(bonusInput);
+    fields.append(bonusLabel);
+    panel.append(fields);
+
+    const formulaBox = el('div', 'coc-sanity-damage-formula');
+    formulaBox.append(el('span', '', 'Формула'));
+    const formulaValue = el('strong', '', '1');
+    formulaBox.append(formulaValue);
+    panel.append(formulaBox);
+
+    const errorNode = el('p', 'coc-sanity-damage-error');
+    errorNode.setAttribute('role', 'alert');
+    panel.append(errorNode);
+
+    const updateFormula = (): void => {
+      const parsedFixed = Number(fixedInput.value.trim());
+      const parsedCount = Number(countInput.value.trim());
+      const parsedSides = Number(sidesSelect.value);
+      const parsedBonus = Number(bonusInput.value.trim());
+      formulaValue.textContent = cocSanityDamageFormula({
+        mode,
+        fixed: Number.isSafeInteger(parsedFixed) && fixedInput.value.trim() !== '' ? parsedFixed : 0,
+        count: Number.isSafeInteger(parsedCount) && countInput.value.trim() !== '' ? parsedCount : 1,
+        sides: Number.isSafeInteger(parsedSides) ? parsedSides : 1,
+        bonus: Number.isSafeInteger(parsedBonus) && bonusInput.value.trim() !== '' ? parsedBonus : 0,
+      });
+    };
+    const setMode = (next: 'fixed' | 'dice'): void => {
+      mode = next;
+      panel.dataset.mode = next;
+      fixedBlock.hidden = next !== 'fixed';
+      diceBlock.hidden = next !== 'dice';
+      fixedButton.classList.toggle('is-active', next === 'fixed');
+      diceButton.classList.toggle('is-active', next === 'dice');
+      fixedButton.setAttribute('aria-pressed', String(next === 'fixed'));
+      diceButton.setAttribute('aria-pressed', String(next === 'dice'));
+      errorNode.textContent = '';
+      updateFormula();
+    };
+    fixedButton.addEventListener('click', () => setMode('fixed'));
+    diceButton.addEventListener('click', () => setMode('dice'));
+    for (const input of [fixedInput, countInput, bonusInput]) {
+      input.addEventListener('input', () => { errorNode.textContent = ''; updateFormula(); });
+    }
+    sidesSelect.addEventListener('change', () => { errorNode.textContent = ''; updateFormula(); });
+    setMode('fixed');
+
+    const actions = el('div', 'coc-sanity-damage-actions');
+    const cancelButton = el('button', 'secondary coc-sanity-cancel', 'Отмена');
+    cancelButton.type = 'button';
+    cancelButton.addEventListener('click', closeSanityDamageDialog);
+    const confirmButton = el('button', 'coc-sanity-confirm', 'Подтвердить');
+    confirmButton.type = 'button';
+    confirmButton.addEventListener('click', async () => {
+      if (!context || sanityDamageLayerEl !== layer) return;
+      errorNode.textContent = '';
+      const bonus = parseSanityInteger(bonusInput.value, 'Бонус или штраф', -COC_SANITY_DAMAGE_BONUS_MAX, COC_SANITY_DAMAGE_BONUS_MAX, errorNode);
+      if (bonus === null) return;
+      let payload: Record<string, unknown>;
+      if (mode === 'fixed') {
+        const value = parseSanityInteger(fixedInput.value, 'Фиксированное значение', 0, COC_SANITY_DAMAGE_VALUE_MAX, errorNode);
+        if (value === null) return;
+        if (value + bonus < 0) {
+          errorNode.textContent = 'Урон по разуму не может быть отрицательным.';
+          return;
+        }
+        payload = { sheetId: roll.characterId, mode: 'fixed', value, bonus };
+      } else {
+        const sides = Number(sidesSelect.value);
+        if (!(COC_SANITY_DAMAGE_SIDES as readonly number[]).includes(sides)) {
+          errorNode.textContent = 'Допустимые кубики урона по разуму: d1, d2, d3, d4, d10, d100.';
+          return;
+        }
+        const count = parseSanityInteger(countInput.value, 'Количество кубиков', 1, COC_SANITY_DAMAGE_COUNT_MAX, errorNode);
+        if (count === null) return;
+        if (count + bonus < 0) {
+          errorNode.textContent = 'Урон по разуму не может быть отрицательным.';
+          return;
+        }
+        payload = { sheetId: roll.characterId, mode: 'dice', sides, count, bonus };
+      }
+      confirmButton.disabled = true;
+      cancelButton.disabled = true;
+      const ok = await context.services.command('dice:coc:sanity-damage', payload);
+      if (!context || sanityDamageLayerEl !== layer) return;
+      if (ok) {
+        closeSanityDamageDialog();
+      } else {
+        confirmButton.disabled = false;
+        cancelButton.disabled = false;
+      }
+    });
+    actions.append(cancelButton, confirmButton);
+    panel.append(actions);
+    panel.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSanityDamageDialog();
+      }
+    });
+
+    layer.append(panel);
+    context.elements.floatingLayer.append(layer);
+    sanityDamageLayerEl = layer;
+    makeFloatingCardDraggable(panel, header, { keepInViewport: true });
+  }
+
+  function renderSanityDamageCard(damage: CocSanityDamageDetails, roll: DiceRollEntry): HTMLElement {
+    const card = el('div', 'coc-roll-card coc-sanity-damage-card');
+    const head = el('div', 'coc-roll-card-head');
+    head.append(el('span', 'coc-roll-badge coc-sanity-badge', 'Урон по разуму'));
+    head.append(el('strong', 'coc-roll-degree', `−${damage.applied}`));
+    card.append(head);
+
+    const value = el('div', 'coc-roll-value-main');
+    value.append(el('span', 'coc-roll-value-label', 'Списано'), el('strong', 'coc-roll-value-die', String(damage.applied)));
+    card.append(value);
+
+    const meta = el('dl', 'coc-roll-meta');
+    const row = (label: string, text: string): void => {
+      const item = el('div');
+      item.append(el('dt', '', label), el('dd', '', text));
+      meta.append(item);
+    };
+    row('Цель', damage.characterName || roll.abilityCharacterName || '—');
+    row('Формула', damage.formula);
+    if (damage.groups.length) {
+      row('Кубики', damage.groups
+        .map((group) => `${cocDamageGroupLabel(group)}: ${group.values.join(' + ')}`)
+        .join('; '));
+      row('Сумма кубиков', String(damage.diceTotal));
+    } else {
+      row('Фиксированный урон', String(damage.fixed ?? 0));
+    }
+    if (damage.bonus !== 0) row('Бонус / штраф', damage.bonus > 0 ? `+${damage.bonus}` : `−${Math.abs(damage.bonus)}`);
+    row('Урон', String(damage.total));
+    row('Рассудок', `${damage.sanityBefore} → ${damage.sanityAfter}`);
+    row('Максимум', damage.sanityMax === null ? '—' : String(damage.sanityMax));
+    card.append(meta);
+    return card;
+  }
+
   function renderRollCard(roll: DiceRollEntry): HTMLElement | undefined {
     const details = roll.cocRoll;
     if (roll.kind !== 'coc' || !details) return undefined;
+    if (details.sanityDamage) return renderSanityDamageCard(details.sanityDamage, roll);
     if (details.attack) return renderAttackCard(details.attack, details, roll);
-    const card = el('div', `coc-roll-card is-${details.degree}`) as HTMLDivElement;
+    const sanityCheck = details.check?.kind === 'sanity';
+    const card = el('div', `coc-roll-card is-${details.degree}${sanityCheck ? ' is-sanity-check' : ''}`) as HTMLDivElement;
 
     const head = el('div', 'coc-roll-card-head');
-    head.append(el('span', 'coc-roll-badge', 'd100'));
+    const badges = el('span', 'coc-roll-badges');
+    if (sanityCheck) {
+      badges.append(
+        el('span', 'coc-roll-badge coc-sanity-badge', 'Проверка рассудка'),
+        el('span', 'coc-roll-die-badge', 'd100'),
+      );
+    } else {
+      badges.append(el('span', 'coc-roll-badge', 'd100'));
+    }
+    head.append(badges);
     head.append(el('span', 'coc-roll-degree', COC_DEGREE_LABELS[details.degree]));
     card.append(head);
+    card.append(rollValuesBlock(details));
 
     const meta = el('dl', 'coc-roll-meta');
     const metaRow = (label: string, value: string): HTMLElement => {
@@ -466,7 +807,20 @@ export function createClientModule(): SystemClientModule {
       cocModifierLabel(details.modifier),
     ));
     card.append(meta);
-    card.append(rollValuesBlock(details));
+
+    // «Урон по разуму» belongs only to sanity checks. Ordinary checks and
+    // attacks never render this action.
+    if (sanityCheck && canApplySanityDamage(roll)) {
+      const actions = el('div', 'coc-roll-actions');
+      const damageButton = el('button', 'coc-sanity-damage-button', 'Урон по разуму');
+      damageButton.type = 'button';
+      damageButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openSanityDamageDialog(roll, details);
+      });
+      actions.append(damageButton);
+      card.append(actions);
+    }
     return card;
   }
 
@@ -553,13 +907,28 @@ export function createClientModule(): SystemClientModule {
     return input;
   }
 
-  function parameterPair(title: string, pair: CocPair, base: string, canEdit: boolean, vital = false): HTMLElement {
+  function derivedVitalValue(label: string, value: number | null, hint: string): HTMLElement {
+    const node = el('span', `coc7th-vital-derived${value === null ? ' is-empty' : ''}`, displayValue(value));
+    node.title = hint;
+    node.setAttribute('aria-label', label);
+    return node;
+  }
+
+  function parameterPair(
+    title: string,
+    pair: CocPair,
+    base: string,
+    canEdit: boolean,
+    vital = false,
+    derivedMax: number | null = null,
+    maxHint = '',
+  ): HTMLElement {
     const row = el('div', `coc7th-parameter-row${vital ? ' coc7th-parameter-vital' : ''}`);
     row.append(el('span', 'coc7th-parameter-name', title));
     const grid = el('div', 'coc7th-parameter-pair');
     grid.append(
       quickNumberInput(`${title}: текущее`, pair.current, `${base}.current`, canEdit, 'Текущее', 'coc7th-vital-input'),
-      quickNumberInput(`${title}: максимум`, pair.max, `${base}.max`, canEdit, 'Максимум', 'coc7th-vital-input'),
+      derivedVitalValue(`${title}: максимум`, derivedMax, maxHint),
     );
     row.append(grid);
     return row;
@@ -568,8 +937,24 @@ export function createClientModule(): SystemClientModule {
   function parametersPanel(data: Coc7thSheetData, canEdit: boolean, canRoll: boolean): HTMLElement {
     const section = panel('Параметры', 'coc7th-parameters-panel');
     const list = el('div', 'coc7th-parameters');
-    list.append(parameterPair('Очки Здоровья', data.health, 'health', canEdit, true));
-    list.append(parameterPair('Очки Магии', data.magic, 'magic', canEdit));
+    list.append(parameterPair(
+      'Очки Здоровья',
+      data.health,
+      'health',
+      canEdit,
+      true,
+      cocHealthMax(data),
+      'Максимум: (Телосложение + Выносливость) / 10, округление вниз.',
+    ));
+    list.append(parameterPair(
+      'Очки Магии',
+      data.magic,
+      'magic',
+      canEdit,
+      false,
+      cocMagicMax(data),
+      'Максимум: Мощь / 5, округление вниз.',
+    ));
     const luck = el('div', 'coc7th-parameter-row coc7th-parameter-luck');
     luck.append(el('span', 'coc7th-parameter-name', 'Удача'));
     luck.append(quickNumberInput('Удача', data.luck, 'luck', canEdit, 'Удача', 'coc7th-vital-input coc7th-luck-input'));
@@ -577,15 +962,6 @@ export function createClientModule(): SystemClientModule {
     list.append(luck);
     section.append(list);
     return section;
-  }
-
-  function staticMetric(label: string, value: string, hint: string): HTMLElement {
-    const cell = el('div', 'coc7th-metric');
-    cell.append(el('span', 'coc7th-metric-label', label));
-    const metric = el('span', 'coc7th-metric-value is-placeholder', value);
-    metric.title = hint;
-    cell.append(metric);
-    return cell;
   }
 
   function quickMetric(label: string, value: number | null, field: string, canEdit: boolean): HTMLElement {
@@ -596,10 +972,14 @@ export function createClientModule(): SystemClientModule {
   }
 
   /** A derived metric such as the one-fifth threshold; never user-editable. */
-  function derivedMetric(label: string, value: number | null, hint: string): HTMLElement {
+  function derivedMetric(label: string, value: number | null, hint: string, extraClass = ''): HTMLElement {
     const cell = el('div', 'coc7th-metric');
     cell.append(el('span', 'coc7th-metric-label', label));
-    const metric = el('span', `coc7th-metric-value${value === null ? ' is-placeholder' : ''}`, value === null ? '—' : String(value));
+    const metric = el(
+      'span',
+      `coc7th-metric-value${value === null ? ' is-placeholder' : ''}${extraClass ? ` ${extraClass}` : ''}`,
+      value === null ? '—' : String(value),
+    );
     metric.title = hint;
     cell.append(metric);
     return cell;
@@ -649,7 +1029,12 @@ export function createClientModule(): SystemClientModule {
           : `Одна пятая Базового рассудка (${baseSanity}), округление вниз.`,
       ),
       quickMetric('Текущее', data.sanity.current, 'sanity.current', canEdit),
-      staticMetric('Максимум', '—', 'Максимальный рассудок будет рассчитываться автоматически.'),
+      derivedMetric(
+        'Максимум',
+        cocSanityMax(data),
+        'Максимум: 99 − значение навыка «Мифы Ктулху». Рассчитывается автоматически.',
+        'coc7th-derived-max',
+      ),
     );
     highlight.append(metrics);
     // The whole highlighted block, including its title and derived values, is
@@ -782,7 +1167,7 @@ export function createClientModule(): SystemClientModule {
     const physical = settingsGroup('Физическое состояние', 'physical');
     const physicalButtons = el('div', 'coc-settings-state-buttons');
     physicalButtons.append(
-      conditionButton(sheet.id, 'wounded', 'Рана', conditions.wounded, 'physical', canEdit),
+      conditionButton(sheet.id, 'wounded', 'Серьёзная рана', conditions.wounded, 'physical', canEdit),
       conditionButton(sheet.id, 'dying', 'Умирает', conditions.dying, 'physical', canEdit),
     );
     physical.append(physicalButtons);
@@ -966,14 +1351,35 @@ export function createClientModule(): SystemClientModule {
    * standard CoC columns stay immutable; only the third column gains these
    * additional rows and the add button.
    */
-  function customSkillRow(skill: CocCustomSkill, editing: boolean, canRoll: boolean): HTMLElement {
+  function skillMarkCheckbox(
+    label: string,
+    checked: boolean,
+    field: string,
+    canEdit: boolean,
+  ): HTMLInputElement {
+    const box = el('input', 'coc7th-skill-mark');
+    box.type = 'checkbox';
+    box.checked = checked;
+    box.disabled = !canEdit;
+    box.title = canEdit
+      ? `Отметка прокачки: ${label}`
+      : 'Нет прав на изменение этого листа';
+    box.setAttribute('aria-label', `Отметка прокачки: ${label}`);
+    box.dataset.field = field;
+    markCheckboxes.set(field, box);
+    box.addEventListener('click', (event) => event.stopPropagation());
+    box.addEventListener('change', () => void commit(field, box.checked));
+    return box;
+  }
+
+  function customSkillRow(skill: CocCustomSkill, editing: boolean, canRoll: boolean, canEdit: boolean): HTMLElement {
     const row = el('li', `coc7th-skill-row coc7th-custom-skill-row${editing ? ' is-editing' : ''}`);
     const label = skill.name.trim() || 'Без названия';
+    const mark = skillMarkCheckbox(label, skill.marked, `customSkills.${skill.id}.marked`, canEdit);
     if (!editing) {
       const name = el('span', `coc7th-skill-name${skill.name.trim() ? '' : ' is-empty'}`, label);
       name.title = label;
-      row.append(name);
-      row.append(el('span', `coc7th-skill-value${skill.value === null ? ' is-empty' : ''}`, displayValue(skill.value)));
+      row.append(mark, name, el('span', `coc7th-skill-value${skill.value === null ? ' is-empty' : ''}`, displayValue(skill.value)));
       attachCheckTrigger(row, 'custom-skill', skill.id, canRoll);
       return row;
     }
@@ -1008,7 +1414,7 @@ export function createClientModule(): SystemClientModule {
       if (!ok) remove.disabled = false;
     });
 
-    row.append(name, value, remove);
+    row.append(mark, name, value, remove);
     return row;
   }
 
@@ -1023,16 +1429,17 @@ export function createClientModule(): SystemClientModule {
     return button;
   }
 
-  function buildSkills(data: Coc7thSheetData, editing: boolean, canRoll: boolean): HTMLElement {
+  function buildSkills(data: Coc7thSheetData, editing: boolean, canRoll: boolean, canEdit: boolean): HTMLElement {
     const section = el('section', 'coc7th-skills');
     const grid = el('div', 'coc7th-skills-grid');
     COC_SKILL_COLUMNS.forEach((column, index) => {
       const list = el('ol', 'coc7th-skill-column');
       for (const skill of column) {
         const row = el('li', 'coc7th-skill-row');
+        const mark = skillMarkCheckbox(skill.label, data.skillMarks[skill.key], `skillMarks.${skill.key}`, canEdit);
         const name = el('span', 'coc7th-skill-name', skill.label);
         name.title = skill.label;
-        row.append(name);
+        row.append(mark, name);
         const value = data.skills[skill.key];
         if (editing) row.append(numericInput(skill.label, value, `skills.${skill.key}`));
         else {
@@ -1044,7 +1451,7 @@ export function createClientModule(): SystemClientModule {
 
       if (index === COC_SKILL_COLUMNS.length - 1) {
         const group = el('div', 'coc7th-skill-column-group');
-        for (const skill of data.customSkills) list.append(customSkillRow(skill, editing, canRoll));
+        for (const skill of data.customSkills) list.append(customSkillRow(skill, editing, canRoll, canEdit));
         group.append(list);
         if (editing) group.append(customSkillAddButton());
         grid.append(group);
@@ -1114,24 +1521,85 @@ export function createClientModule(): SystemClientModule {
     context?.services.renderSheet();
   }
 
-  function showCombatCard(kind: 'weapon' | 'spell', id: string): void {
-    openCombatCard = { kind, id };
-    context?.services.renderSheet();
+  function showCombatCard(kind: CocCardKind, id: string): void {
+    if (!context || !currentSheet) return;
+    const data = currentData();
+    if (!data) return;
+    const changed = combatCard?.kind !== kind
+      || combatCard?.id !== id
+      || combatCard?.sheetId !== currentSheet.id;
+    if (changed) {
+      combatCardCollapsed = false;
+      combatCardPosition = undefined;
+    }
+    combatCard = {
+      kind,
+      id,
+      sheetId: currentSheet.id,
+      data,
+      editable: lastSheetOptions?.editing === true && lastSheetOptions.canEdit === true,
+      canEdit: lastSheetOptions?.canEdit === true,
+      readOnly: false,
+    };
+    renderCombatCard();
   }
 
   function closeCombatCard(): void {
-    openCombatCard = undefined;
-    context?.services.renderSheet();
+    combatCard = undefined;
+    combatCardCollapsed = false;
+    combatCardPosition = undefined;
+    renderCombatCard();
   }
 
-  function openAgeEditor(): void {
-    ageEditorOpen = true;
-    context?.services.renderSheet();
-  }
-
-  function closeAgeEditor(): void {
-    ageEditorOpen = false;
-    context?.services.renderSheet();
+  /**
+   * Opens a card from shared history without opening or moving the sheet.
+   * The snapshot comes from the room view, so the card is independent of the
+   * sheet that happens to be open on screen.
+   */
+  function openCombatCardFromHistory(
+    sheetId: string,
+    collection: 'weapons' | 'spells',
+    id: string,
+  ): boolean {
+    if (!context) return false;
+    const sheet = context.services.getState().sheets?.find((entry) => entry.id === sheetId);
+    if (!sheet || sheet.systemId !== 'coc-7th') {
+      context.services.message('Карточка недоступна: лист не найден или нет прав на просмотр.', true);
+      return true;
+    }
+    let data: Coc7thSheetData;
+    try {
+      data = parseCoc7thSheetData(sheet.systemData);
+    } catch {
+      context.services.message('Не удалось открыть карточку CoC-7th.', true);
+      return true;
+    }
+    const kind = collection === 'weapons' ? 'weapon' : 'spell';
+    const exists = kind === 'weapon'
+      ? data.weapons.some((item) => item.id === id)
+      : data.spells.some((item) => item.id === id);
+    if (!exists) {
+      context.services.message('Карточка недоступна: запись удалена.', true);
+      return true;
+    }
+    const changed = combatCard?.kind !== kind
+      || combatCard?.id !== id
+      || combatCard?.sheetId !== sheetId;
+    if (changed) {
+      combatCardCollapsed = false;
+      combatCardPosition = undefined;
+    }
+    combatCard = {
+      kind,
+      id,
+      sheetId,
+      data,
+      editable: false,
+      canEdit: false,
+      readOnly: true,
+    };
+    renderCombatCard();
+    return true;
   }
 
   function quickAccessItems(data: Coc7thSheetData): Array<{
@@ -1175,23 +1643,16 @@ export function createClientModule(): SystemClientModule {
     return bar;
   }
 
-  function quickAccessPanel(data: Coc7thSheetData, editing: boolean, canEdit: boolean): HTMLElement {
+  function quickAccessPanel(data: Coc7thSheetData, editing: boolean): HTMLElement {
     const section = el('section', 'coc7th-quick-access');
     const head = el('div', 'coc7th-quick-access-head');
     head.append(el('h4', 'coc7th-section-title', 'Быстрый доступ'));
 
     const speed = cocSpeed(data);
-    const speedNode = el(canEdit ? 'button' : 'div', 'coc7th-speed');
-    if (speedNode instanceof HTMLButtonElement) {
-      speedNode.type = 'button';
-      speedNode.title = 'Изменить возраст персонажа';
-      speedNode.addEventListener('click', () => openAgeEditor());
-    } else {
-      speedNode.title = 'Рассчитывается по Ловкости, Силе, Телосложению и возрасту.';
-    }
+    const speedNode = el('div', 'coc7th-speed');
+    speedNode.title = 'Рассчитывается по Ловкости, Силе, Телосложению и возрасту.';
     speedNode.append(el('span', 'coc7th-speed-label', 'Скорость'));
     speedNode.append(el('strong', `coc7th-speed-value${speed === null ? ' is-empty' : ''}`, speed === null ? '—' : String(speed.total)));
-    if (speed) speedNode.append(el('span', 'coc7th-speed-detail', `база ${speed.base} · возраст ${speed.penalty > 0 ? `−${speed.penalty}` : '0'}`));
     head.append(speedNode);
     section.append(head);
 
@@ -1286,19 +1747,119 @@ export function createClientModule(): SystemClientModule {
     return cell;
   }
 
-  function descriptionCell(summary: string, open: () => void): HTMLTableCellElement {
+  function descriptionCell(summary: string, open: () => void, cardLabel = 'Открыть карточку'): HTMLTableCellElement {
     const cell = el('td', 'coc7th-combat-description-cell');
-    const button = el('button', 'coc7th-combat-description', summary.trim() || 'Открыть карточку');
+    const button = el('button', 'coc7th-combat-description', summary.trim() || 'Карточка');
     button.type = 'button';
-    button.title = 'Открыть карточку';
+    button.title = cardLabel;
+    button.setAttribute('aria-label', cardLabel);
     button.addEventListener('click', open);
     cell.append(button);
     return cell;
   }
 
-  function buildWeapons(data: Coc7thSheetData, editing: boolean, canRoll: boolean): HTMLElement {
+  function clampAmmo(value: number, max: number | null): number {
+    const upper = max === null ? MAX_VALUE : Math.max(0, max);
+    return Math.min(Math.max(0, value), upper);
+  }
+
+  function ammoCurrentControl(weapon: CocWeapon, canEdit: boolean, extraClass = ''): HTMLElement {
+    const suffix = extraClass ? ` ${extraClass}` : '';
+    if (!canEdit) {
+      return el('span', `coc7th-ammo-value coc7th-ammo-current${suffix}`, displayValue(weapon.ammoCurrent));
+    }
+    const input = el('input', `coc7th-ammo-input coc7th-ammo-current${suffix}`);
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    input.min = '0';
+    input.step = '1';
+    if (weapon.ammoMax !== null) input.max = String(weapon.ammoMax);
+    input.value = weapon.ammoCurrent === null ? '' : String(weapon.ammoCurrent);
+    input.setAttribute('aria-label', 'Текущее количество патронов');
+    const revert = () => { input.value = weapon.ammoCurrent === null ? '' : String(weapon.ammoCurrent); };
+    input.addEventListener('change', () => {
+      const raw = input.value.trim();
+      if (!raw) {
+        void commit(`weapons.${weapon.id}.ammoCurrent`, null);
+        return;
+      }
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_VALUE) {
+        context?.services.message(`Количество патронов должно быть целым числом от 0 до ${MAX_VALUE}.`, true);
+        revert();
+        return;
+      }
+      if (weapon.ammoMax !== null && parsed > weapon.ammoMax) {
+        const clamped = clampAmmo(parsed, weapon.ammoMax);
+        context?.services.message('Количество патронов не может превышать вместимость магазина.', true);
+        input.value = String(clamped);
+        void commit(`weapons.${weapon.id}.ammoCurrent`, clamped);
+        return;
+      }
+      void commit(`weapons.${weapon.id}.ammoCurrent`, parsed);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+      else if (event.key === 'Escape') { revert(); input.blur(); }
+    });
+    return input;
+  }
+
+  function ammoMaxControl(weapon: CocWeapon, editable: boolean, extraClass = ''): HTMLElement {
+    const suffix = extraClass ? ` ${extraClass}` : '';
+    if (!editable) {
+      return el('span', `coc7th-ammo-value coc7th-ammo-max${suffix}`, displayValue(weapon.ammoMax));
+    }
+    const input = el('input', `coc7th-ammo-input coc7th-ammo-max${suffix}`);
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    input.min = '0';
+    input.step = '1';
+    input.value = weapon.ammoMax === null ? '' : String(weapon.ammoMax);
+    input.setAttribute('aria-label', 'Вместимость магазина');
+    const revert = () => { input.value = weapon.ammoMax === null ? '' : String(weapon.ammoMax); };
+    input.addEventListener('change', () => {
+      const raw = input.value.trim();
+      if (!raw) {
+        void commit(`weapons.${weapon.id}.ammoMax`, null);
+        return;
+      }
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_VALUE) {
+        context?.services.message(`Вместимость магазина должна быть целым числом от 0 до ${MAX_VALUE}.`, true);
+        revert();
+        return;
+      }
+      void commit(`weapons.${weapon.id}.ammoMax`, parsed);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+      else if (event.key === 'Escape') { revert(); input.blur(); }
+    });
+    return input;
+  }
+
+  function ammoRow(weapon: CocWeapon, canEdit: boolean, editableMax: boolean): HTMLElement {
+    const row = el('div', 'coc7th-ammo');
+    row.append(ammoCurrentControl(weapon, canEdit));
+    row.append(el('span', 'coc7th-ammo-sep', '|'));
+    row.append(ammoMaxControl(weapon, editableMax));
+    return row;
+  }
+
+  function ammoCell(weapon: CocWeapon, canEdit: boolean): HTMLTableCellElement {
+    const cell = el('td', 'coc7th-ammo-cell');
+    if (weapon.kind !== 'ranged') {
+      cell.append(el('span', 'coc7th-ammo-empty', '—'));
+      return cell;
+    }
+    cell.append(ammoRow(weapon, canEdit, false));
+    return cell;
+  }
+
+  function buildWeapons(data: Coc7thSheetData, editing: boolean, canRoll: boolean, canEdit: boolean): HTMLElement {
     const wrapper = el('section', 'coc7th-combat-section');
-    const { table, body } = combatTable(['Название', 'Тип', 'Навык', 'Урон', 'Описание']);
+    const { table, body } = combatTable(['Название', 'Тип', 'Навык', 'Урон', 'Патроны', 'Описание']);
     table.classList.add('coc7th-weapons-table');
     for (const weapon of data.weapons) {
       const row = el('tr', 'coc7th-combat-row');
@@ -1307,14 +1868,15 @@ export function createClientModule(): SystemClientModule {
         el('td', 'coc7th-combat-type', weapon.kind === 'ranged' ? 'Стрелковое' : 'Рукопашное'),
         el('td', 'coc7th-combat-skill', weaponSkillName(data, weapon)),
         el('td', 'coc7th-combat-damage', weapon.damage.trim() || '—'),
-        descriptionCell(weapon.summary, () => showCombatCard('weapon', weapon.id)),
+        ammoCell(weapon, canEdit),
+        descriptionCell(weapon.summary, () => showCombatCard('weapon', weapon.id), 'Открыть карточку оружия'),
       );
       body.append(row);
     }
     if (!data.weapons.length) {
       const row = el('tr', 'coc7th-combat-empty');
       const cell = el('td', '', 'Оружие ещё не добавлено.');
-      cell.colSpan = 5;
+      cell.colSpan = 6;
       row.append(cell);
       body.append(row);
     }
@@ -1334,7 +1896,7 @@ export function createClientModule(): SystemClientModule {
 
   function buildSpells(data: Coc7thSheetData, editing: boolean, canEdit: boolean): HTMLElement {
     const wrapper = el('section', 'coc7th-combat-section');
-    const { table, body } = combatTable(['Название', 'Цена', 'Краткое описание']);
+    const { table, body } = combatTable(['Название', 'Цена', 'Описание']);
     table.classList.add('coc7th-spells-table');
     for (const spell of data.spells) {
       const row = el('tr', 'coc7th-combat-row');
@@ -1364,7 +1926,7 @@ export function createClientModule(): SystemClientModule {
       row.append(
         nameCellNode,
         el('td', 'coc7th-combat-cost', spell.cost.trim() || '—'),
-        descriptionCell(spell.summary, () => showCombatCard('spell', spell.id)),
+        descriptionCell(spell.summary, () => showCombatCard('spell', spell.id), 'Открыть карточку магии'),
       );
       body.append(row);
     }
@@ -1389,14 +1951,254 @@ export function createClientModule(): SystemClientModule {
     return wrapper;
   }
 
+  /* ------------------------------- gear tab ------------------------------- */
+
+  function gearTextArea(label: string, value: string, field: string, editable: boolean, placeholder: string, showLabel = true): HTMLElement {
+    const block = el('div', 'coc7th-gear-field');
+    if (showLabel) block.append(el('span', 'coc7th-field-label', label));
+    if (editable) {
+      const textarea = el('textarea', 'coc7th-gear-textarea');
+      textarea.rows = 5;
+      textarea.maxLength = COC_GEAR_TEXT_MAX;
+      textarea.value = value;
+      textarea.placeholder = placeholder;
+      textarea.setAttribute('aria-label', label);
+      textarea.addEventListener('change', () => void commit(field, textarea.value));
+      block.append(textarea);
+    } else {
+      block.append(el('div', `coc7th-gear-text${value ? '' : ' is-empty'}`, value || placeholder));
+    }
+    return block;
+  }
+
+  function gearSpendingLevel(value: string, editing: boolean): HTMLElement {
+    const row = el('div', 'coc7th-gear-row');
+    row.append(el('span', 'coc7th-field-label', 'Уровень затрат'));
+    if (editing) {
+      const input = el('input', 'coc7th-input coc7th-input-text');
+      input.type = 'text';
+      input.maxLength = COC_GEAR_SPENDING_LEVEL_MAX;
+      input.value = value;
+      input.placeholder = '—';
+      input.setAttribute('aria-label', 'Уровень затрат');
+      input.addEventListener('change', () => void commit('spendingLevel', input.value));
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+        else if (event.key === 'Escape') { input.value = value; input.blur(); }
+      });
+      row.append(input);
+    } else {
+      row.append(el('span', `coc7th-gear-value${value ? '' : ' is-empty'}`, value || '—'));
+    }
+    return row;
+  }
+
+  function gearCash(value: number | null, editing: boolean): HTMLElement {
+    const row = el('div', 'coc7th-gear-row');
+    row.append(el('span', 'coc7th-field-label', 'Наличные'));
+    if (editing) {
+      row.append(numericInput('Наличные', value, 'cash'));
+    } else {
+      row.append(el('span', `coc7th-gear-value${value === null ? ' is-empty' : ''}`, displayValue(value)));
+    }
+    return row;
+  }
+
+  /**
+   * Credit rating is not duplicated: the block only renders the existing
+   * `skills.credit_rating` value and reuses the standard CoC check trigger.
+   */
+  function gearCreditRating(data: Coc7thSheetData, canRoll: boolean): HTMLElement {
+    const value = data.skills.credit_rating;
+    const row = el('div', 'coc7th-gear-row coc7th-gear-credit');
+    row.append(el('span', 'coc7th-field-label', 'Кредитоспособность'));
+    row.append(el('span', `coc7th-gear-value${value === null ? ' is-empty' : ''}`, displayValue(value)));
+    attachCheckTrigger(row, 'skill', 'credit_rating', canRoll);
+    return row;
+  }
+
+  function gearInlineInput(value: string, label: string, maxLength: number, field: string): HTMLInputElement {
+    const input = el('input', 'coc7th-input coc7th-combat-name-input');
+    input.type = 'text';
+    input.maxLength = maxLength;
+    input.value = value;
+    input.placeholder = label;
+    input.setAttribute('aria-label', label);
+    input.addEventListener('change', () => void commit(field, input.value));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+      else if (event.key === 'Escape') { input.value = value; input.blur(); }
+    });
+    return input;
+  }
+
+  function buildImportantItems(data: Coc7thSheetData, editing: boolean): HTMLElement {
+    const wrapper = el('section', 'coc7th-combat-section coc7th-gear-items');
+    const { table, body } = combatTable(['Название', 'Краткое описание', 'Карточка']);
+    table.classList.add('coc7th-gear-items-table');
+    for (const item of data.importantItems) {
+      const row = el('tr', 'coc7th-combat-row');
+      const nameCellNode = el('td', 'coc7th-combat-name-cell');
+      if (editing) {
+        nameCellNode.append(gearInlineInput(item.name, 'Название предмета', COC_IMPORTANT_ITEM_NAME_MAX, `importantItems.${item.id}.name`));
+      } else {
+        nameCellNode.append(el('span', 'coc7th-combat-name', item.name.trim() || 'Без названия'));
+      }
+      const summaryCell = el('td', 'coc7th-combat-description-cell');
+      if (editing) {
+        summaryCell.append(gearInlineInput(item.summary, 'Краткое описание', COC_IMPORTANT_ITEM_SUMMARY_MAX, `importantItems.${item.id}.summary`));
+      } else {
+        summaryCell.append(el('span', 'coc7th-combat-description', item.summary.trim() || '—'));
+      }
+      row.append(
+        nameCellNode,
+        summaryCell,
+        descriptionCell('', () => showCombatCard('item', item.id), 'Открыть карточку предмета'),
+      );
+      body.append(row);
+    }
+    if (!data.importantItems.length) {
+      const row = el('tr', 'coc7th-combat-empty');
+      const cell = el('td', '', 'Важные предметы ещё не добавлены.');
+      cell.colSpan = 3;
+      row.append(cell);
+      body.append(row);
+    }
+    const scroll = el('div', 'coc7th-gear-items-scroll');
+    scroll.append(table);
+    wrapper.append(scroll);
+    if (editing) {
+      const add = el('button', 'coc7th-combat-add', '+ Добавить предмет');
+      add.type = 'button';
+      add.addEventListener('click', async () => {
+        add.disabled = true;
+        const ok = await commit('importantItems.add', {});
+        if (!ok) add.disabled = false;
+      });
+      wrapper.append(add);
+    }
+    return wrapper;
+  }
+
+  function buildGear(data: Coc7thSheetData, options: SystemSheetRenderOptions): HTMLElement {
+    const editing = options.editing && options.canEdit;
+    // The two multiline gear blocks save directly on change, without the
+    // sheet-wide edit mode. The server command still enforces sheet rights.
+    const textEditable = options.canEdit;
+    const canRoll = options.canRoll && !options.editing;
+    const section = el('section', 'coc7th-gear');
+
+    const money = el('section', 'coc7th-panel coc7th-gear-panel');
+    money.append(el('h4', 'coc7th-section-title', 'Деньги и Активы'));
+    const moneyGrid = el('div', 'coc7th-gear-money-grid');
+    moneyGrid.append(
+      gearSpendingLevel(data.spendingLevel, editing),
+      gearCash(data.cash, editing),
+      gearCreditRating(data, canRoll),
+    );
+    money.append(moneyGrid);
+    const assets = gearTextArea('Активы', data.assets, 'assets', textEditable, 'Активы и ценности');
+    assets.classList.add('coc7th-gear-assets');
+    money.append(assets);
+    section.append(money);
+
+    const kit = el('section', 'coc7th-panel coc7th-gear-panel coc7th-gear-kit');
+    kit.append(el('h4', 'coc7th-section-title', 'Снаряжение и имущество'));
+    const kitGrid = el('div', 'coc7th-gear-two');
+    kitGrid.append(
+      gearTextArea('Снаряжение', data.equipment, 'equipment', textEditable, 'Снаряжение'),
+      gearTextArea('Имущество', data.property, 'property', textEditable, 'Имущество'),
+    );
+    kit.append(kitGrid);
+    section.append(kit);
+
+    const items = el('section', 'coc7th-panel coc7th-gear-panel');
+    items.append(el('h4', 'coc7th-section-title', 'Важные предметы'));
+    items.append(buildImportantItems(data, editing));
+    section.append(items);
+
+    return section;
+  }
+
+  function buildChanges(data: Coc7thSheetData, editing: boolean): HTMLElement {
+    const wrapper = el('section', 'coc7th-combat-section coc7th-gear-items coc7th-notes-changes');
+    const { table, body } = combatTable(['Название', 'Краткое описание', 'Карточка']);
+    table.classList.add('coc7th-gear-items-table');
+    for (const entry of data.changes) {
+      const row = el('tr', 'coc7th-combat-row');
+      const nameCellNode = el('td', 'coc7th-combat-name-cell');
+      if (editing) {
+        nameCellNode.append(gearInlineInput(entry.name, 'Название изменения', COC_CHANGE_NAME_MAX, `changes.${entry.id}.name`));
+      } else {
+        nameCellNode.append(el('span', 'coc7th-combat-name', entry.name.trim() || 'Без названия'));
+      }
+      const summaryCell = el('td', 'coc7th-combat-description-cell');
+      if (editing) {
+        summaryCell.append(gearInlineInput(entry.summary, 'Краткое описание', COC_CHANGE_SUMMARY_MAX, `changes.${entry.id}.summary`));
+      } else {
+        summaryCell.append(el('span', 'coc7th-combat-description', entry.summary.trim() || '—'));
+      }
+      row.append(
+        nameCellNode,
+        summaryCell,
+        descriptionCell('', () => showCombatCard('change', entry.id), 'Открыть карточку изменения'),
+      );
+      body.append(row);
+    }
+    if (!data.changes.length) {
+      const row = el('tr', 'coc7th-combat-empty');
+      const cell = el('td', '', 'Изменения ещё не добавлены.');
+      cell.colSpan = 3;
+      row.append(cell);
+      body.append(row);
+    }
+    const scroll = el('div', 'coc7th-gear-items-scroll');
+    scroll.append(table);
+    wrapper.append(scroll);
+    if (editing) {
+      const add = el('button', 'coc7th-combat-add', '+ Добавить изменение');
+      add.type = 'button';
+      add.addEventListener('click', async () => {
+        add.disabled = true;
+        const ok = await commit('changes.add', {});
+        if (!ok) add.disabled = false;
+      });
+      wrapper.append(add);
+    }
+    return wrapper;
+  }
+
+  function buildNotes(data: Coc7thSheetData, options: SystemSheetRenderOptions): HTMLElement {
+    const editing = options.editing && options.canEdit;
+    const textEditable = options.canEdit;
+    const section = el('section', 'coc7th-notes');
+
+    const notes = el('section', 'coc7th-panel coc7th-gear-panel coc7th-notes-panel');
+    notes.append(el('h4', 'coc7th-section-title', 'Заметки'));
+    const grid = el('div', 'coc7th-gear-two coc7th-notes-grid');
+    grid.append(
+      gearTextArea('Заметка 1', data.notesLeft, 'notesLeft', textEditable, 'Заметка 1', false),
+      gearTextArea('Заметка 2', data.notesRight, 'notesRight', textEditable, 'Заметка 2', false),
+    );
+    notes.append(grid);
+    section.append(notes);
+
+    const changes = el('section', 'coc7th-panel coc7th-gear-panel coc7th-notes-changes-panel');
+    changes.append(el('h4', 'coc7th-section-title', 'Изменения'));
+    changes.append(buildChanges(data, editing));
+    section.append(changes);
+
+    return section;
+  }
+
   function buildCombat(data: Coc7thSheetData, options: SystemSheetRenderOptions): HTMLElement {
     const editing = options.editing && options.canEdit;
     const canRoll = options.canRoll && !options.editing;
     const section = el('section', 'coc7th-combat');
-    section.append(quickAccessPanel(data, editing, options.canEdit));
+    section.append(quickAccessPanel(data, editing));
     section.append(combatSwitch(combatView));
     section.append(combatView === 'weapons'
-      ? buildWeapons(data, editing, canRoll)
+      ? buildWeapons(data, editing, canRoll, options.canEdit)
       : buildSpells(data, editing, options.canEdit));
     return section;
   }
@@ -1438,43 +2240,6 @@ export function createClientModule(): SystemClientModule {
       });
       block.append(input);
     }
-    return block;
-  }
-
-  function cardNumberField(label: string, value: number | null, field: string, editable: boolean): HTMLElement {
-    const block = el('label', 'coc7th-card-field');
-    block.append(el('span', 'coc7th-card-label', label));
-    if (!editable) {
-      block.append(el('p', `coc7th-card-value${value === null ? ' is-empty' : ''}`, displayValue(value)));
-      return block;
-    }
-    const input = el('input', 'coc7th-input');
-    input.type = 'number';
-    input.inputMode = 'numeric';
-    input.min = '0';
-    input.max = String(MAX_VALUE);
-    input.step = '1';
-    input.value = value === null ? '' : String(value);
-    input.placeholder = '—';
-    input.addEventListener('change', () => {
-      const raw = input.value.trim();
-      if (!raw) {
-        void commit(field, null);
-        return;
-      }
-      const parsed = Number(raw);
-      if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_VALUE) {
-        context?.services.message(`Значение должно быть целым числом от 0 до ${MAX_VALUE} или пустым.`, true);
-        input.value = value === null ? '' : String(value);
-        return;
-      }
-      void commit(field, parsed);
-    });
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
-      else if (event.key === 'Escape') { input.value = value === null ? '' : String(value); input.blur(); }
-    });
-    block.append(input);
     return block;
   }
 
@@ -1589,7 +2354,7 @@ export function createClientModule(): SystemClientModule {
     return block;
   }
 
-  function weaponCard(data: Coc7thSheetData, weapon: CocWeapon, editable: boolean): HTMLElement {
+  function weaponCard(data: Coc7thSheetData, weapon: CocWeapon, editable: boolean, canEdit: boolean): HTMLElement {
     const panel = el('div', 'coc7th-card coc7th-weapon-card');
     const header = el('div', 'coc7th-card-head');
     header.append(el('h3', 'coc7th-card-title', weapon.name.trim() || 'Оружие без названия'));
@@ -1610,7 +2375,6 @@ export function createClientModule(): SystemClientModule {
     ));
     const short = el('div', 'coc7th-card-short');
     short.append(cardTextField('Название', weapon.name, `weapons.${weapon.id}.name`, editable, COC_WEAPON_NAME_MAX));
-    short.append(cardTextField('Краткое описание', weapon.summary, `weapons.${weapon.id}.summary`, editable, COC_WEAPON_SUMMARY_MAX, true));
     top.append(short);
     panel.append(top);
 
@@ -1631,8 +2395,10 @@ export function createClientModule(): SystemClientModule {
       grid.append(cardTextField('Радиус', weapon.range, `weapons.${weapon.id}.range`, editable, COC_WEAPON_RANGE_MAX));
       grid.append(cardTextField('Темп', weapon.rateOfFire, `weapons.${weapon.id}.rateOfFire`, editable, COC_WEAPON_RATE_MAX));
       grid.append(cardTextField('Осечка', weapon.malfunction, `weapons.${weapon.id}.malfunction`, editable, COC_WEAPON_MALFUNCTION_MAX));
-      grid.append(cardNumberField('Амуниция (текущая)', weapon.ammoCurrent, `weapons.${weapon.id}.ammoCurrent`, editable));
-      grid.append(cardNumberField('Амуниция (максимум)', weapon.ammoMax, `weapons.${weapon.id}.ammoMax`, editable));
+      const ammoBlock = el('div', 'coc7th-card-field coc7th-card-ammo');
+      ammoBlock.append(el('span', 'coc7th-card-label', 'Боеприпасы'));
+      ammoBlock.append(ammoRow(weapon, canEdit, editable));
+      grid.append(ammoBlock);
     }
     panel.append(grid);
 
@@ -1647,8 +2413,7 @@ export function createClientModule(): SystemClientModule {
       remove.type = 'button';
       remove.addEventListener('click', async () => {
         if (!window.confirm(`Удалить оружие «${weapon.name.trim() || 'Без названия'}»?`)) return;
-        openCombatCard = undefined;
-        context?.services.renderSheet();
+        closeCombatCard();
         const ok = await commit(`weapons.${weapon.id}.remove`, true);
         if (!ok) context?.services.renderSheet();
       });
@@ -1679,7 +2444,6 @@ export function createClientModule(): SystemClientModule {
     ));
     const short = el('div', 'coc7th-card-short');
     short.append(cardTextField('Название', spell.name, `spells.${spell.id}.name`, editable, COC_SPELL_NAME_MAX));
-    short.append(cardTextField('Краткое описание', spell.summary, `spells.${spell.id}.summary`, editable, COC_SPELL_SUMMARY_MAX, true));
     short.append(cardTextField('Цена', spell.cost, `spells.${spell.id}.cost`, editable, COC_SPELL_COST_MAX));
     top.append(short);
     panel.append(top);
@@ -1694,8 +2458,7 @@ export function createClientModule(): SystemClientModule {
       remove.type = 'button';
       remove.addEventListener('click', async () => {
         if (!window.confirm(`Удалить заклинание «${spell.name.trim() || 'Без названия'}»?`)) return;
-        openCombatCard = undefined;
-        context?.services.renderSheet();
+        closeCombatCard();
         const ok = await commit(`spells.${spell.id}.remove`, true);
         if (!ok) context?.services.renderSheet();
       });
@@ -1705,99 +2468,257 @@ export function createClientModule(): SystemClientModule {
     return panel;
   }
 
-  function buildCombatCardOverlay(data: Coc7thSheetData, options: SystemSheetRenderOptions): HTMLElement | undefined {
-    if (!openCombatCard) return undefined;
-    const editable = options.editing && options.canEdit;
-    let panel: HTMLElement | undefined;
-    if (openCombatCard.kind === 'weapon') {
-      const weapon = data.weapons.find((item) => item.id === openCombatCard!.id);
-      if (!weapon) {
-        openCombatCard = undefined;
-        return undefined;
-      }
-      panel = weaponCard(data, weapon, editable);
-    } else {
-      const spell = data.spells.find((item) => item.id === openCombatCard!.id);
-      if (!spell) {
-        openCombatCard = undefined;
-        return undefined;
-      }
-      panel = spellCard(data, spell, editable);
-    }
-    const overlay = el('div', 'coc7th-card-overlay');
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay) closeCombatCard();
-    });
-    overlay.append(panel);
-    return overlay;
-  }
-
-  function buildAgeOverlay(data: Coc7thSheetData, canEdit: boolean): HTMLElement | undefined {
-    if (!ageEditorOpen || !canEdit) return undefined;
-    const overlay = el('div', 'coc7th-card-overlay coc7th-age-overlay');
-    const panel = el('div', 'coc7th-card coc7th-age-card');
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-modal', 'true');
-    panel.setAttribute('aria-label', 'Возраст персонажа');
+  function importantItemCard(item: CocImportantItem, editable: boolean): HTMLElement {
+    const panel = el('div', 'coc7th-card coc7th-item-card');
     const header = el('div', 'coc7th-card-head');
-    header.append(el('h3', 'coc7th-card-title', 'Возраст'));
+    header.append(el('h3', 'coc7th-card-title', item.name.trim() || 'Предмет без названия'));
     const close = el('button', 'coc7th-card-close', '×');
     close.type = 'button';
-    close.title = 'Закрыть';
-    close.setAttribute('aria-label', 'Закрыть');
-    close.addEventListener('click', closeAgeEditor);
+    close.title = 'Закрыть карточку';
+    close.setAttribute('aria-label', 'Закрыть карточку');
+    close.addEventListener('click', closeCombatCard);
     header.append(close);
     panel.append(header);
-    panel.append(el('p', 'panel-note', 'Возраст влияет только на Скорость: с 40 лет по −1 за каждое десятилетие, максимум −5.'));
 
-    const input = el('input', 'coc7th-input');
-    input.type = 'number';
-    input.min = '0';
-    input.max = String(MAX_VALUE);
-    input.step = '1';
-    input.value = data.age === null ? '' : String(data.age);
-    input.placeholder = 'Не указан';
-    input.setAttribute('aria-label', 'Возраст');
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') { event.preventDefault(); save(); }
-      else if (event.key === 'Escape') closeAgeEditor();
-    });
-    panel.append(input);
+    const top = el('div', 'coc7th-card-top');
+    top.append(cardImage(
+      item.imageAssetId,
+      editable,
+      (assetId) => void commit(`importantItems.${item.id}.imageAssetId`, assetId),
+      `Изображение: ${item.name || 'предмет'}`,
+    ));
+    const short = el('div', 'coc7th-card-short');
+    short.append(cardTextField('Название', item.name, `importantItems.${item.id}.name`, editable, COC_IMPORTANT_ITEM_NAME_MAX));
+    short.append(cardTextField('Краткое описание', item.summary, `importantItems.${item.id}.summary`, editable, COC_IMPORTANT_ITEM_SUMMARY_MAX));
+    top.append(short);
+    panel.append(top);
 
-    const save = (): void => {
-      const raw = input.value.trim();
-      if (!raw) {
-        closeAgeEditor();
-        void commit('age', null);
-        return;
+    const description = cardTextField('Полное описание', item.description, `importantItems.${item.id}.description`, editable, COC_IMPORTANT_ITEM_TEXT_MAX, true);
+    description.classList.add('coc7th-item-card-description');
+    panel.append(description);
+
+    if (editable) {
+      const actions = el('div', 'coc7th-card-actions');
+      const remove = el('button', 'secondary danger-text', 'Удалить предмет');
+      remove.type = 'button';
+      remove.addEventListener('click', async () => {
+        if (!window.confirm(`Удалить предмет «${item.name.trim() || 'Без названия'}»?`)) return;
+        closeCombatCard();
+        const ok = await commit(`importantItems.${item.id}.remove`, true);
+        if (!ok) context?.services.renderSheet();
+      });
+      actions.append(remove);
+      panel.append(actions);
+    }
+    return panel;
+  }
+
+  function changeCard(entry: CocChangeEntry, editable: boolean): HTMLElement {
+    const panel = el('div', 'coc7th-card coc7th-item-card coc7th-change-card');
+    const header = el('div', 'coc7th-card-head');
+    header.append(el('h3', 'coc7th-card-title', entry.name.trim() || 'Изменение без названия'));
+    const close = el('button', 'coc7th-card-close', '×');
+    close.type = 'button';
+    close.title = 'Закрыть карточку';
+    close.setAttribute('aria-label', 'Закрыть карточку');
+    close.addEventListener('click', closeCombatCard);
+    header.append(close);
+    panel.append(header);
+
+    const top = el('div', 'coc7th-card-top');
+    top.append(cardImage(
+      entry.imageAssetId,
+      editable,
+      (assetId) => void commit(`changes.${entry.id}.imageAssetId`, assetId),
+      `Изображение: ${entry.name || 'изменение'}`,
+    ));
+    const short = el('div', 'coc7th-card-short');
+    short.append(cardTextField('Название', entry.name, `changes.${entry.id}.name`, editable, COC_CHANGE_NAME_MAX));
+    short.append(cardTextField('Краткое описание', entry.summary, `changes.${entry.id}.summary`, editable, COC_CHANGE_SUMMARY_MAX));
+    top.append(short);
+    panel.append(top);
+
+    const description = cardTextField('Полное описание', entry.description, `changes.${entry.id}.description`, editable, COC_CHANGE_TEXT_MAX, true);
+    description.classList.add('coc7th-item-card-description');
+    panel.append(description);
+
+    if (editable) {
+      const actions = el('div', 'coc7th-card-actions');
+      const remove = el('button', 'secondary danger-text', 'Удалить изменение');
+      remove.type = 'button';
+      remove.addEventListener('click', async () => {
+        if (!window.confirm(`Удалить изменение «${entry.name.trim() || 'Без названия'}»?`)) return;
+        closeCombatCard();
+        const ok = await commit(`changes.${entry.id}.remove`, true);
+        if (!ok) context?.services.renderSheet();
+      });
+      actions.append(remove);
+      panel.append(actions);
+    }
+    return panel;
+  }
+
+  function defaultCombatCardPosition(): { x: number; y: number } {
+    const width = Math.min(420, window.innerWidth - 24);
+    const sheetRect = context?.elements.sheet.getBoundingClientRect();
+    let x = Math.min(24, Math.max(12, window.innerWidth - width - 12));
+    let y = 88;
+    if (sheetRect && sheetRect.width > 0) {
+      const leftOfSheet = sheetRect.left - width - 12;
+      const rightOfSheet = sheetRect.right + 12;
+      if (leftOfSheet >= 12) x = leftOfSheet;
+      else if (rightOfSheet + width <= window.innerWidth - 12) x = rightOfSheet;
+      else x = 12;
+      y = Math.max(72, Math.round(sheetRect.top + 12));
+    }
+    const maxX = Math.max(12, window.innerWidth - width - 12);
+    const maxY = Math.max(12, window.innerHeight - 120);
+    return { x: Math.min(Math.max(12, x), maxX), y: Math.min(Math.max(12, y), maxY) };
+  }
+
+  interface FloatingCardDragOptions {
+    /** Clamp the whole card, not just its header, inside the viewport. */
+    keepInViewport?: boolean;
+    onMove?(position: { x: number; y: number }): void;
+  }
+
+  /**
+   * Shared pointer-based dragging for the floating CoC cards. A CSS-centered
+   * card (the sanity damage dialog) is pinned to its visual pixel position on
+   * the first drag so the pointer delta is not offset by its transform.
+   */
+  function makeFloatingCardDraggable(
+    panel: HTMLElement,
+    header: HTMLElement,
+    options: FloatingCardDragOptions = {},
+  ): void {
+    header.classList.add('coc7th-card-drag-handle');
+    header.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      if (event.target instanceof Element && event.target.closest('button, input, select, textarea, a, [role="button"]')) return;
+      event.preventDefault();
+      const initial = panel.getBoundingClientRect();
+      if (getComputedStyle(panel).transform !== 'none') {
+        panel.style.transform = 'none';
+        panel.style.left = `${initial.left}px`;
+        panel.style.top = `${initial.top}px`;
       }
-      const value = Number(raw);
-      if (!Number.isSafeInteger(value) || value < 0 || value > MAX_VALUE) {
-        context?.services.message(`Возраст должен быть целым числом от 0 до ${MAX_VALUE} или пустым.`, true);
-        input.value = data.age === null ? '' : String(data.age);
-        return;
+      const pointerX = event.clientX;
+      const pointerY = event.clientY;
+      header.setPointerCapture(event.pointerId);
+      const move = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== event.pointerId) return;
+        const maxX = Math.max(8, window.innerWidth - panel.offsetWidth - 8);
+        const maxY = options.keepInViewport
+          ? Math.max(8, window.innerHeight - panel.offsetHeight - 8)
+          : Math.max(8, window.innerHeight - 48);
+        const x = Math.min(Math.max(8, initial.left + moveEvent.clientX - pointerX), maxX);
+        const y = Math.min(Math.max(8, initial.top + moveEvent.clientY - pointerY), maxY);
+        panel.style.left = `${x}px`;
+        panel.style.top = `${y}px`;
+        options.onMove?.({ x, y });
+      };
+      const finish = (finishEvent: PointerEvent) => {
+        if (finishEvent.pointerId !== event.pointerId) return;
+        header.removeEventListener('pointermove', move);
+        header.removeEventListener('pointerup', finish);
+        header.removeEventListener('pointercancel', finish);
+        if (header.hasPointerCapture(event.pointerId)) header.releasePointerCapture(event.pointerId);
+      };
+      header.addEventListener('pointermove', move);
+      header.addEventListener('pointerup', finish);
+      header.addEventListener('pointercancel', finish);
+    });
+  }
+
+  function makeCombatCardDraggable(panel: HTMLElement, header: HTMLElement): void {
+    makeFloatingCardDraggable(panel, header, {
+      onMove: (position) => { combatCardPosition = position; },
+    });
+  }
+
+  function buildCombatCardOverlay(): HTMLElement | undefined {
+    const card = combatCard;
+    if (!card) return undefined;
+    let panel: HTMLElement | undefined;
+    if (card.kind === 'weapon') {
+      const weapon = card.data.weapons.find((item) => item.id === card.id);
+      if (!weapon) {
+        combatCard = undefined;
+        return undefined;
       }
-      closeAgeEditor();
-      void commit('age', value);
-    };
-    const actions = el('div', 'coc7th-card-actions');
-    const saveButton = el('button', 'primary', 'Сохранить');
-    saveButton.type = 'button';
-    saveButton.addEventListener('click', save);
-    actions.append(saveButton);
-    const clear = el('button', 'secondary', 'Очистить');
-    clear.type = 'button';
-    clear.addEventListener('click', () => {
-      closeAgeEditor();
-      void commit('age', null);
+      panel = weaponCard(card.data, weapon, card.editable, card.canEdit);
+    } else if (card.kind === 'spell') {
+      const spell = card.data.spells.find((item) => item.id === card.id);
+      if (!spell) {
+        combatCard = undefined;
+        return undefined;
+      }
+      panel = spellCard(card.data, spell, card.editable);
+    } else if (card.kind === 'item') {
+      const item = card.data.importantItems.find((entry) => entry.id === card.id);
+      if (!item) {
+        combatCard = undefined;
+        return undefined;
+      }
+      panel = importantItemCard(item, card.editable);
+    } else {
+      const entry = card.data.changes.find((item) => item.id === card.id);
+      if (!entry) {
+        combatCard = undefined;
+        return undefined;
+      }
+      panel = changeCard(entry, card.editable);
+    }
+
+    panel.classList.add('coc7th-floating-card');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', panel.querySelector('.coc7th-card-title')?.textContent || 'Карточка');
+    panel.classList.toggle('is-collapsed', combatCardCollapsed);
+    const position = combatCardPosition ?? defaultCombatCardPosition();
+    combatCardPosition = position;
+    panel.style.left = `${position.x}px`;
+    panel.style.top = `${position.y}px`;
+    panel.addEventListener('pointerdown', () => {
+      panel!.style.zIndex = String(++combatCardZ);
     });
-    actions.append(clear);
-    panel.append(actions);
-    overlay.append(panel);
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay) closeAgeEditor();
-    });
-    return overlay;
+
+    const header = panel.querySelector<HTMLElement>('.coc7th-card-head');
+    if (header) {
+      const collapse = el('button', 'coc7th-card-collapse', combatCardCollapsed ? '+' : '−');
+      collapse.type = 'button';
+      collapse.title = combatCardCollapsed ? 'Развернуть карточку' : 'Свернуть карточку';
+      collapse.setAttribute('aria-label', collapse.title);
+      collapse.setAttribute('aria-expanded', String(!combatCardCollapsed));
+      collapse.addEventListener('click', () => {
+        combatCardCollapsed = !combatCardCollapsed;
+        panel!.classList.toggle('is-collapsed', combatCardCollapsed);
+        collapse.textContent = combatCardCollapsed ? '+' : '−';
+        collapse.title = combatCardCollapsed ? 'Развернуть карточку' : 'Свернуть карточку';
+        collapse.setAttribute('aria-label', collapse.title);
+        collapse.setAttribute('aria-expanded', String(!combatCardCollapsed));
+      });
+      header.insertBefore(collapse, header.querySelector('.coc7th-card-close'));
+      makeCombatCardDraggable(panel, header);
+    }
+
+    const layer = el('div', 'coc7th-card-layer');
+    layer.append(panel);
+    return layer;
+  }
+
+  function clearCombatCardLayer(): void {
+    combatCardLayerEl?.remove();
+    combatCardLayerEl = undefined;
+  }
+
+  function renderCombatCard(): void {
+    clearCombatCardLayer();
+    if (!context) return;
+    const layer = buildCombatCardOverlay();
+    if (!layer) return;
+    context.elements.floatingLayer.append(layer);
+    combatCardLayerEl = layer;
   }
 
   function tabPanel(tab: CocTab, content: HTMLElement): HTMLElement {
@@ -1805,13 +2726,6 @@ export function createClientModule(): SystemClientModule {
     panelRoot.dataset.tab = tab;
     panelRoot.append(content);
     return panelRoot;
-  }
-
-  function placeholderTab(): HTMLElement {
-    const note = el('div', 'coc7th-placeholder');
-    note.append(el('span', 'coc7th-placeholder-glyph', '✶'));
-    note.append(el('p', 'coc7th-placeholder-text', 'Раздел находится в разработке'));
-    return note;
   }
 
   function applyTab(next: CocTab, restoreScroll: boolean): void {
@@ -1856,13 +2770,14 @@ export function createClientModule(): SystemClientModule {
   function buildTabBody(data: Coc7thSheetData, options: SystemSheetRenderOptions): HTMLElement {
     const body = el('div', 'coc7th-tab-body');
     body.addEventListener('scroll', () => {
+      if (body !== tabBody || !body.isConnected) return;
       if (currentSheet) scrollPositions.set(scrollKey(currentSheet.id, activeTab), body.scrollTop);
     });
 
-    const skills = tabPanel('skills', buildSkills(data, options.editing, options.canRoll && !options.editing));
+    const skills = tabPanel('skills', buildSkills(data, options.editing, options.canRoll && !options.editing, options.canEdit));
     const combat = tabPanel('combat', buildCombat(data, options));
-    const gear = tabPanel('gear', placeholderTab());
-    const notes = tabPanel('notes', placeholderTab());
+    const gear = tabPanel('gear', buildGear(data, options));
+    const notes = tabPanel('notes', buildNotes(data, options));
     for (const entry of [skills, combat, gear, notes]) {
       body.append(entry);
       tabPanels.set(entry.dataset.tab as CocTab, entry);
@@ -1871,6 +2786,12 @@ export function createClientModule(): SystemClientModule {
   }
 
   function renderError(message: string): void {
+    if (combatCard && combatCard.sheetId === currentSheet?.id) {
+      combatCard = undefined;
+      combatCardCollapsed = false;
+      combatCardPosition = undefined;
+    }
+    if (!combatCard) clearCombatCardLayer();
     const box = el('div', 'coc7th-sheet coc7th-sheet-error');
     box.append(el('p', 'panel-note error-text', message));
     context!.elements.sheet.append(box);
@@ -1879,38 +2800,98 @@ export function createClientModule(): SystemClientModule {
 
   /* -------------------------------- render -------------------------------- */
 
+  function tryMarkOnlyUpdate(
+    sheet: CharacterSheet,
+    options: SystemSheetRenderOptions,
+    data: Coc7thSheetData,
+  ): boolean {
+    if (!lastRenderedData || !lastSheetOptions || !currentSheet) return false;
+    if (currentSheet.id !== sheet.id || options.focus) return false;
+    if (!sheetRoot?.isConnected || !tabBody?.isConnected) return false;
+    if (options.editing !== lastSheetOptions.editing
+      || options.canEdit !== lastSheetOptions.canEdit
+      || options.canRoll !== lastSheetOptions.canRoll) return false;
+    if (!isCocMarkOnlyUpdate(lastRenderedData, data)) return false;
+    for (const [field, box] of markCheckboxes) {
+      if (field.startsWith('skillMarks.')) {
+        const key = field.slice('skillMarks.'.length) as keyof Coc7thSheetData['skillMarks'];
+        box.checked = data.skillMarks[key] === true;
+      } else if (field.startsWith('customSkills.') && field.endsWith('.marked')) {
+        const id = field.slice('customSkills.'.length, -'.marked'.length);
+        const skill = data.customSkills.find((entry) => entry.id === id);
+        if (!skill) return false;
+        box.checked = skill.marked;
+      } else {
+        return false;
+      }
+    }
+    currentSheet = sheet;
+    lastSheetOptions = options;
+    lastRenderedData = data;
+    if (combatCard && combatCard.sheetId === sheet.id) combatCard.data = data;
+    return true;
+  }
+
   function renderSheet(sheet: CharacterSheet, options: SystemSheetRenderOptions): void {
     if (!context) return;
-    if (currentSheet && tabBody) {
+    let data: Coc7thSheetData | undefined;
+    let parseError: unknown;
+    try {
+      data = parseCoc7thSheetData(sheet.systemData);
+    } catch (error) {
+      parseError = error;
+    }
+    if (data && tryMarkOnlyUpdate(sheet, options, data)) return;
+    if (currentSheet && tabBody && tabBody.isConnected) {
       scrollPositions.set(scrollKey(currentSheet.id, activeTab), tabBody.scrollTop);
     }
     if (currentSheet?.id !== sheet.id) {
       activeTab = 'skills';
       combatView = 'weapons';
-      openCombatCard = undefined;
-      ageEditorOpen = false;
+      // A card that belonged to the sheet being left goes with it. A history
+      // card for another sheet stays open, because it is independent UI.
+      if (combatCard && combatCard.sheetId === currentSheet?.id) {
+        combatCard = undefined;
+        combatCardCollapsed = false;
+        combatCardPosition = undefined;
+      }
     }
     currentSheet = sheet;
+    lastSheetOptions = options;
     removeRoot();
 
-    let data: Coc7thSheetData;
-    try {
-      data = parseCoc7thSheetData(sheet.systemData);
-    } catch (error) {
-      renderError(error instanceof Error ? error.message : 'Не удалось открыть лист CoC-7th.');
+    if (!data) {
+      lastRenderedData = undefined;
+      renderError(parseError instanceof Error ? parseError.message : 'Не удалось открыть лист CoC-7th.');
       return;
+    }
+    lastRenderedData = data;
+
+    if (combatCard && combatCard.sheetId === sheet.id) {
+      combatCard.data = data;
+      if (!combatCard.readOnly) {
+        combatCard.editable = options.editing && options.canEdit;
+        combatCard.canEdit = options.canEdit;
+      }
     }
 
     // A shared-history deep link reveals the concrete combat card. The focus
     // arrives only on the render caused by the link; later edits keep the card
-    // open through the local `openCombatCard` state.
+    // open through the local combat-card state.
     if (options.focus?.collection === 'weapons' || options.focus?.collection === 'spells') {
       activeTab = 'combat';
       combatView = options.focus.collection === 'weapons' ? 'weapons' : 'spells';
-      openCombatCard = {
+      combatCard = {
         kind: options.focus.collection === 'weapons' ? 'weapon' : 'spell',
         id: options.focus.id,
+        sheetId: sheet.id,
+        data,
+        editable: options.editing && options.canEdit,
+        canEdit: options.canEdit,
+        readOnly: false,
       };
+      combatCardCollapsed = false;
+      combatCardPosition = undefined;
     }
 
     const container = el('div', 'coc7th-sheet');
@@ -1920,13 +2901,11 @@ export function createClientModule(): SystemClientModule {
     const body = buildTabBody(data, options);
     tabBody = body;
     container.append(body);
-    const ageOverlay = buildAgeOverlay(data, options.canEdit);
-    if (ageOverlay) container.append(ageOverlay);
-    const cardOverlay = buildCombatCardOverlay(data, options);
-    if (cardOverlay) container.append(cardOverlay);
     context.elements.sheet.append(container);
     sheetRoot = container;
     applyTab(activeTab, true);
+    if (!combatCard) clearCombatCardLayer();
+    else if (combatCard.sheetId === sheet.id) renderCombatCard();
     // A quick edit or a WebSocket update may change the pending check value
     // while the roll window is open.
     syncRollControls();
@@ -1957,8 +2936,30 @@ export function createClientModule(): SystemClientModule {
       settingsOptions = { canEdit: false };
       scrollPositions.clear();
       currentSheet = undefined;
+      lastRenderedData = undefined;
       activeTab = 'skills';
+      combatCard = undefined;
+      lastSheetOptions = undefined;
+      combatCardCollapsed = false;
+      combatCardPosition = undefined;
+      markCheckboxes.clear();
+      clearCombatCardLayer();
+      closeSanityDamageDialog();
       context = undefined;
+    },
+
+    closeTransientUi() {
+      combatCard = undefined;
+      lastSheetOptions = undefined;
+      combatCardCollapsed = false;
+      combatCardPosition = undefined;
+      clearCombatCardLayer();
+      closeSanityDamageDialog();
+    },
+
+    openSheetCard(sheetId, collection, id) {
+      if (collection !== 'weapons' && collection !== 'spells') return false;
+      return openCombatCardFromHistory(sheetId, collection, id);
     },
 
     renderSheetSettings(sheet, options) {

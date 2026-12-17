@@ -25,6 +25,40 @@ export function cocInsanityThreshold(data: BaseSanitySource): number | null {
   return base === null ? null : Math.floor(base / 5);
 }
 
+type CharacteristicSource = Pick<Coc7thSheetData, 'characteristics'>;
+
+/**
+ * Maximum Hit Points = (CON + SIZ) / 10, rounded down. Derived on read and
+ * never written into the stored `health.max` slot.
+ */
+export function cocHealthMax(data: CharacteristicSource): number | null {
+  const con = data.characteristics.con;
+  const siz = data.characteristics.siz;
+  if (con === null || siz === null) return null;
+  return Math.floor((con + siz) / 10);
+}
+
+/**
+ * Maximum Magic Points = POW / 5, rounded down. Derived on read like the
+ * madness threshold and never written into the stored `magic.max` slot.
+ */
+export function cocMagicMax(data: CharacteristicSource): number | null {
+  const pow = data.characteristics.pow;
+  return pow === null ? null : Math.floor(pow / 5);
+}
+
+type SkillSource = Pick<Coc7thSheetData, 'skills'>;
+
+/**
+ * Maximum Sanity = 99 − «Мифы Ктулху». Derived on read from the existing
+ * skill value and never written into the stored `sanity.max` slot. A missing
+ * skill value leaves the maximum unknown instead of guessing 99.
+ */
+export function cocSanityMax(data: SkillSource): number | null {
+  const mythos = data.skills.cthulhu_mythos;
+  return mythos === null ? null : 99 - mythos;
+}
+
 /* ------------------------ damage bonus and build ------------------------ */
 
 export type CocDamageBonusMode = 'full' | 'half' | 'none';

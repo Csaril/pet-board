@@ -885,6 +885,7 @@ const systemHost = new SystemHost({
         sheetHeaderActions,
         rollControlsHome: systemRollControlsHome,
         sheetSettings: sheetSettingsContent,
+        floatingLayer: floatingPanelLayer,
       },
       services: {
         command: (type, data) => runCommand(type, data),
@@ -3063,7 +3064,7 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
     name.href = `#${sheetFocusHash(focusSheetId, focusCollection, focusItemId)}`;
     name.addEventListener('click', (event) => {
       event.preventDefault();
-      openSheetFocusLink(focusSheetId, focusCollection, focusItemId);
+      openSheetCardLink(focusSheetId, focusCollection, focusItemId);
     });
   }
   head.append(name);
@@ -3129,8 +3130,11 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
       const open = document.createElement('button');
       open.type = 'button';
       open.className = 'secondary';
-      open.textContent = focusCollection === 'weapons' ? 'Открыть карточку оружия' : 'Открыть карточку заклинания';
-      open.addEventListener('click', () => openSheetFocusLink(focusSheetId, focusCollection, focusItemId));
+      open.textContent = 'Карточка';
+      const cardLabel = focusCollection === 'weapons' ? 'Открыть карточку оружия' : 'Открыть карточку магии';
+      open.title = cardLabel;
+      open.setAttribute('aria-label', cardLabel);
+      open.addEventListener('click', () => openSheetCardLink(focusSheetId, focusCollection, focusItemId));
       actions.append(open);
       card.append(actions);
     }
@@ -3292,11 +3296,20 @@ function renderBleachEntry(roll: DiceRollEntry): HTMLLIElement {
 
 function renderCocEntry(roll: DiceRollEntry): HTMLLIElement {
   const details = roll.cocRoll;
+  const sanityCheck = details?.check?.kind === 'sanity';
+  const sanityDamage = Boolean(details?.sanityDamage);
   const item = document.createElement('li');
-  item.className = `dice-entry dice-entry-coc${details ? ` is-${details.degree}` : ''}`;
+  item.className = [
+    'dice-entry',
+    'dice-entry-coc',
+    details && !sanityDamage ? `is-${details.degree}` : '',
+    sanityCheck ? 'is-sanity-check' : '',
+    sanityDamage ? 'is-sanity-damage' : '',
+  ].filter(Boolean).join(' ');
   const title = document.createElement('div'); title.className = 'dice-entry-top';
   const actor = roll.actorName && roll.actorName !== roll.authorName ? `${roll.authorName} за ${roll.actorName}` : roll.authorName;
-  const heading = document.createElement('span'); heading.textContent = `${actor} · Проверка d100`;
+  const rollLabel = sanityDamage ? 'Урон по разуму' : sanityCheck ? 'Проверка рассудка' : 'Проверка d100';
+  const heading = document.createElement('span'); heading.textContent = `${actor} · ${rollLabel}`;
   const time = document.createElement('time'); time.className = 'dice-entry-time'; time.dateTime = roll.createdAt;
   time.textContent = new Date(roll.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   title.append(heading);
@@ -4044,6 +4057,23 @@ function openSheetFocusLink(
   openSheet(sheet, sheet.kind === 'token');
 }
 
+/**
+ * A system may own a standalone card for a weapon or spell. In that case the
+ * card must open without touching the sheet: a hash navigation would trigger
+ * the shared deep-link listener and open the whole character sheet.
+ */
+function openSheetCardLink(
+  sheetId: string,
+  collection: 'memories' | 'abilities' | 'weapons' | 'spells',
+  itemId: string,
+): void {
+  if ((collection === 'weapons' || collection === 'spells')
+    && systemHost.instance?.openSheetCard?.(sheetId, collection, itemId)) {
+    return;
+  }
+  openSheetFocusLink(sheetId, collection, itemId);
+}
+
 function openMemoryReference(roll: DiceRollEntry): void {
   const sheetId = roll.reference?.sheetId ?? roll.characterId;
   const memoryId = roll.reference?.itemId;
@@ -4588,7 +4618,23 @@ function renderSheetPanel() {
       : ownTokenElsewhere ? 'На другой сцене уже есть размещение — создать независимое размещение здесь'
         : 'Создать токен из портрета и добавить на доску';
   const editing = canChangeSheetStructure(sheetDialogMode, canEdit);
-  sheetContent.replaceChildren();
+  const activeSystem = roomState.system;
+  const moduleRendersSheet = systemHost.ownsProfile
+    && Boolean(systemHost.instance)
+    && Boolean(activeSystem.id && activeSystem.version)
+    && sheet.systemId === activeSystem.id
+    && sheet.systemVersion === activeSystem.version;
+  if (moduleRendersSheet) {
+    // System modules own replacement of their sheet DOM. Clearing the shared
+    // container here would detach the scrollable tab body before the module
+    // can read or keep its scroll position; only drop core placeholders.
+    for (const child of [...sheetContent.children]) {
+      if (child.classList.contains('sheet-placeholder-section')
+        || child.classList.contains('sheet-identity-section')) child.remove();
+    }
+  } else {
+    sheetContent.replaceChildren();
+  }
   sheetHeaderActions.replaceChildren();
 
   if (editing && !systemHost.ownsProfile) {

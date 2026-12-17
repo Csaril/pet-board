@@ -162,6 +162,8 @@ export interface SystemClientContext {
     rollControlsHome: HTMLElement;
     /** Content slot of the separately opened «Настройки» window. */
     sheetSettings: HTMLElement;
+    /** Core-owned layer for non-modal system cards that float above the board. */
+    floatingLayer: HTMLElement;
   };
   services: SystemClientServices;
 }
@@ -187,6 +189,12 @@ export interface SystemClientModule {
    * keeps the core's default rendering for that kind.
    */
   renderRollEntry?(roll: DiceRollEntry): HTMLElement | undefined;
+  /**
+   * Opens a system-owned item card as a standalone floating window without
+   * opening the sheet. Returns false when the system does not handle it, so
+   * the core can fall back to the normal deep-link behavior.
+   */
+  openSheetCard?(sheetId: string, collection: SheetFocusCollection, id: string): boolean;
   /** Closes system-owned floating UI that must not survive an explicitly closed sheet. */
   closeTransientUi?(): void;
   /**

@@ -126,3 +126,27 @@ export function stripCocDamageBonusToken(formula: string): string {
     .replace(/^\s*[+-]\s*/, '')
     .trim();
 }
+
+/** Allowed sides for the «Урон по разуму» dialog (`d1` is intentionally valid). */
+export const COC_SANITY_DAMAGE_SIDES = [1, 2, 3, 4, 10, 100] as const;
+export const COC_SANITY_DAMAGE_COUNT_MAX = 100;
+export const COC_SANITY_DAMAGE_VALUE_MAX = 9999;
+export const COC_SANITY_DAMAGE_BONUS_MAX = 9999;
+
+export interface CocSanityDamageFormulaInput {
+  mode: 'fixed' | 'dice';
+  fixed?: number | null;
+  count?: number | null;
+  sides?: number | null;
+  bonus: number;
+}
+
+/** Canonical formula shown in the damage dialog and frozen into history. */
+export function cocSanityDamageFormula(input: CocSanityDamageFormulaInput): string {
+  const base = input.mode === 'fixed'
+    ? String(input.fixed ?? 0)
+    : `${input.count ?? 1}d${input.sides ?? 1}`;
+  if (input.bonus > 0) return `${base} + ${input.bonus}`;
+  if (input.bonus < 0) return `${base} - ${Math.abs(input.bonus)}`;
+  return base;
+}

@@ -3,6 +3,8 @@ import type {
   CocAttackDetails,
   CocCheckDetails,
   CocDamageRollDetails,
+  CocRollDetails,
+  CocSanityDamageDetails,
   DiceRollEntry,
   SheetCharacteristicKey,
   SheetReferenceSnapshot,
@@ -42,6 +44,17 @@ import {
   COC_CONDITION_KEYS,
   COC_CUSTOM_SKILL_LIMIT,
   COC_CUSTOM_SKILL_NAME_MAX,
+  COC_GEAR_SPENDING_LEVEL_MAX,
+  COC_GEAR_TEXT_MAX,
+  COC_IMPORTANT_ITEM_LIMIT,
+  COC_IMPORTANT_ITEM_NAME_MAX,
+  COC_IMPORTANT_ITEM_SUMMARY_MAX,
+  COC_IMPORTANT_ITEM_TEXT_MAX,
+  COC_NOTES_TEXT_MAX,
+  COC_CHANGE_LIMIT,
+  COC_CHANGE_NAME_MAX,
+  COC_CHANGE_SUMMARY_MAX,
+  COC_CHANGE_TEXT_MAX,
   COC_QUICK_ACCESS_LIMIT,
   COC_SKILL_KEYS,
   COC_SKILL_LABELS,
@@ -75,17 +88,24 @@ import {
   type CocWeaponKind,
 } from '../../../src/modules/system/coc-7th/schema.js';
 import {
+  COC_SANITY_DAMAGE_BONUS_MAX,
+  COC_SANITY_DAMAGE_COUNT_MAX,
+  COC_SANITY_DAMAGE_SIDES,
+  COC_SANITY_DAMAGE_VALUE_MAX,
   cocDamageGroupsTotal,
+  cocSanityDamageFormula,
   parseCocDamageFormula,
   rollCocDamageGroups,
 } from '../../../src/modules/system/coc-7th/damage.js';
-import { cocApplyDamageBonusMode, cocDamageBonus } from '../../../src/modules/system/coc-7th/derived.js';
+import { cocApplyDamageBonusMode, cocDamageBonus, cocSanityMax } from '../../../src/modules/system/coc-7th/derived.js';
 
 const SYSTEM_ID = 'coc-7th';
 const SYSTEM_VERSION = '1.0.0';
 const FIELD_COMMAND = 'sheet:coc:field';
 const REFERENCE_COMMAND = 'sheet:coc:reference';
 const ATTACK_COMMAND = 'dice:coc:attack';
+const SANITY_DAMAGE_COMMAND = 'dice:coc:sanity-damage';
+const SANITY_DAMAGE_ALIASES = new Set([SANITY_DAMAGE_COMMAND, 'dice:coc:sanity']);
 const MAX_VALUE = 9999;
 const UNARMED_SKILL_KEY = 'fighting_brawl';
 const UNARMED_DAMAGE = '1d3';
@@ -99,23 +119,48 @@ const WEAPON_FIELD_KEYS = new Set([
 
 const SPELL_FIELD_KEYS = new Set(['name', 'cost', 'summary', 'description', 'imageAssetId']);
 
+const IMPORTANT_ITEM_FIELD_KEYS = new Set(['name', 'summary', 'description', 'imageAssetId']);
+const CHANGE_FIELD_KEYS = new Set(['name', 'summary', 'description', 'imageAssetId']);
+
 const NUMERIC_PATHS = new Set<string>([
   ...COC_CHARACTERISTIC_KEYS.map((key) => `characteristics.${key}`),
   ...COC_SKILL_KEYS.map((key) => `skills.${key}`),
-  'health.current', 'health.max',
-  'magic.current', 'magic.max',
+  'health.current',
+  'magic.current',
   'luck',
-  'sanity.current', 'sanity.max',
+  'sanity.current',
   'baseSanity',
   'madness.current',
   'age',
+  'cash',
 ]);
 
-const TEXT_PATHS = new Set<string>(['madness.summary', 'state']);
+const TEXT_PATHS = new Set<string>(['madness.summary', 'state', 'spendingLevel']);
+
+const GEAR_TEXT_LABELS: Record<string, string> = {
+  assets: 'Активы',
+  equipment: 'Снаряжение',
+  property: 'Имущество',
+};
+
+const NOTES_TEXT_LABELS: Record<string, string> = {
+  notesLeft: 'Заметка 1',
+  notesRight: 'Заметка 2',
+};
 
 const CONDITION_PATHS = new Set<string>(
   COC_CONDITION_KEYS.map((key) => `conditions.${key}`),
 );
+
+const SKILL_MARK_PATHS = new Set<string>(
+  COC_SKILL_KEYS.map((key) => `skillMarks.${key}`),
+);
+
+const DERIVED_RESOURCE_PATHS: Record<string, string> = {
+  'health.max': 'Максимум очков здоровья рассчитывается автоматически по Телосложению и Выносливости.',
+  'magic.max': 'Максимум очков магии рассчитывается автоматически по Мощи.',
+  'sanity.max': 'Максимум рассудка рассчитывается автоматически: 99 − значение навыка «Мифы Ктулху».',
+};
 
 function readSheetData(sheetSystemData: unknown): Coc7thSheetData {
   try {
@@ -228,6 +273,18 @@ function spellIndex(data: Coc7thSheetData, id: string): number {
   return index;
 }
 
+function importantItemIndex(data: Coc7thSheetData, id: string): number {
+  const index = data.importantItems.findIndex((item) => item.id === id);
+  if (index < 0) throw new BoardCommandError('Важный предмет не найден.');
+  return index;
+}
+
+function changeIndex(data: Coc7thSheetData, id: string): number {
+  const index = data.changes.findIndex((entry) => entry.id === id);
+  if (index < 0) throw new BoardCommandError('Изменение не найдено.');
+  return index;
+}
+
 function quickAccessKey(entry: Pick<CocQuickAccessEntry, 'kind' | 'id'>): string {
   return `${entry.kind}:${entry.id}`;
 }
@@ -295,6 +352,10 @@ function setWeaponField(
       ammoMax: source.ammoMax === undefined ? null : numericValue(source.ammoMax),
       malfunction: source.malfunction === undefined ? '' : limitedText(source.malfunction, 'Осечка', COC_WEAPON_MALFUNCTION_MAX),
     });
+    const added = next.weapons[next.weapons.length - 1]!;
+    if (added.ammoMax !== null && added.ammoCurrent !== null) {
+      added.ammoCurrent = Math.min(added.ammoCurrent, added.ammoMax);
+    }
     return true;
   }
 
@@ -340,8 +401,21 @@ function setWeaponField(
     case 'subtype': weapon.subtype = limitedText(rawValue, 'Подтип оружия', COC_WEAPON_SUBTYPE_MAX); break;
     case 'range': weapon.range = limitedText(rawValue, 'Радиус', COC_WEAPON_RANGE_MAX); break;
     case 'rateOfFire': weapon.rateOfFire = limitedText(rawValue, 'Темп', COC_WEAPON_RATE_MAX); break;
-    case 'ammoCurrent': weapon.ammoCurrent = numericValue(rawValue); break;
-    case 'ammoMax': weapon.ammoMax = numericValue(rawValue); break;
+    case 'ammoCurrent': {
+      const value = numericValue(rawValue);
+      weapon.ammoCurrent = value !== null && weapon.ammoMax !== null
+        ? Math.min(value, weapon.ammoMax)
+        : value;
+      break;
+    }
+    case 'ammoMax': {
+      const value = numericValue(rawValue);
+      weapon.ammoMax = value;
+      if (value !== null && weapon.ammoCurrent !== null && weapon.ammoCurrent > value) {
+        weapon.ammoCurrent = value;
+      }
+      break;
+    }
     case 'malfunction': weapon.malfunction = limitedText(rawValue, 'Осечка', COC_WEAPON_MALFUNCTION_MAX); break;
     default: throw new BoardCommandError('Неизвестное поле оружия.');
   }
@@ -402,6 +476,118 @@ function setSpellField(
   return true;
 }
 
+/**
+ * Important item cards use the same field command:
+ * - `importantItems.add` with an optional partial object creates one row;
+ * - `importantItems.<id>.<field>` edits one validated property;
+ * - `importantItems.<id>.remove` deletes the row.
+ */
+function setImportantItemField(
+  next: Coc7thSheetData,
+  field: string,
+  rawValue: unknown,
+  store: SystemSheetCommandContext['store'],
+  identity: SystemSheetCommandContext['identity'],
+): boolean {
+  if (field === 'importantItems.add') {
+    if (!rawValue || typeof rawValue !== 'object' || Array.isArray(rawValue)) {
+      throw new BoardCommandError('Некорректные данные нового важного предмета.');
+    }
+    const source = rawValue as Record<string, unknown>;
+    if (Object.keys(source).some((key) => !IMPORTANT_ITEM_FIELD_KEYS.has(key))) {
+      throw new BoardCommandError('Некорректные данные нового важного предмета.');
+    }
+    if (next.importantItems.length >= COC_IMPORTANT_ITEM_LIMIT) {
+      throw new BoardCommandError(`Нельзя добавить больше ${COC_IMPORTANT_ITEM_LIMIT} важных предметов.`);
+    }
+    next.importantItems.push({
+      id: randomUUID(),
+      name: source.name === undefined ? '' : limitedText(source.name, 'Название предмета', COC_IMPORTANT_ITEM_NAME_MAX),
+      summary: source.summary === undefined ? '' : limitedText(source.summary, 'Краткое описание', COC_IMPORTANT_ITEM_SUMMARY_MAX),
+      description: source.description === undefined ? '' : limitedText(source.description, 'Описание предмета', COC_IMPORTANT_ITEM_TEXT_MAX),
+      imageAssetId: optionalImageAssetId(source.imageAssetId, store, identity, 'Изображение предмета'),
+    });
+    return true;
+  }
+
+  const match = /^importantItems\.([A-Za-z0-9-]{1,64})\.([A-Za-z]+)$/.exec(field);
+  if (!match) return false;
+  const index = importantItemIndex(next, match[1]!);
+  const item = next.importantItems[index]!;
+  const action = match[2]!;
+  if (!IMPORTANT_ITEM_FIELD_KEYS.has(action) && action !== 'remove') {
+    throw new BoardCommandError('Неизвестное поле важного предмета.');
+  }
+  if (action === 'remove') {
+    next.importantItems.splice(index, 1);
+    return true;
+  }
+  switch (action) {
+    case 'name': item.name = limitedText(rawValue, 'Название предмета', COC_IMPORTANT_ITEM_NAME_MAX); break;
+    case 'summary': item.summary = limitedText(rawValue, 'Краткое описание', COC_IMPORTANT_ITEM_SUMMARY_MAX); break;
+    case 'description': item.description = limitedText(rawValue, 'Описание предмета', COC_IMPORTANT_ITEM_TEXT_MAX); break;
+    case 'imageAssetId': item.imageAssetId = optionalImageAssetId(rawValue, store, identity, 'Изображение предмета'); break;
+    default: throw new BoardCommandError('Неизвестное поле важного предмета.');
+  }
+  return true;
+}
+
+/**
+ * «Изменения» use the same field command:
+ * - `changes.add` with an optional partial object creates one row;
+ * - `changes.<id>.<field>` edits one validated property;
+ * - `changes.<id>.remove` deletes the row.
+ */
+function setChangeField(
+  next: Coc7thSheetData,
+  field: string,
+  rawValue: unknown,
+  store: SystemSheetCommandContext['store'],
+  identity: SystemSheetCommandContext['identity'],
+): boolean {
+  if (field === 'changes.add') {
+    if (!rawValue || typeof rawValue !== 'object' || Array.isArray(rawValue)) {
+      throw new BoardCommandError('Некорректные данные нового изменения.');
+    }
+    const source = rawValue as Record<string, unknown>;
+    if (Object.keys(source).some((key) => !CHANGE_FIELD_KEYS.has(key))) {
+      throw new BoardCommandError('Некорректные данные нового изменения.');
+    }
+    if (next.changes.length >= COC_CHANGE_LIMIT) {
+      throw new BoardCommandError(`Нельзя добавить больше ${COC_CHANGE_LIMIT} изменений.`);
+    }
+    next.changes.push({
+      id: randomUUID(),
+      name: source.name === undefined ? '' : limitedText(source.name, 'Название изменения', COC_CHANGE_NAME_MAX),
+      summary: source.summary === undefined ? '' : limitedText(source.summary, 'Краткое описание', COC_CHANGE_SUMMARY_MAX),
+      description: source.description === undefined ? '' : limitedText(source.description, 'Описание изменения', COC_CHANGE_TEXT_MAX),
+      imageAssetId: optionalImageAssetId(source.imageAssetId, store, identity, 'Изображение изменения'),
+    });
+    return true;
+  }
+
+  const match = /^changes\.([A-Za-z0-9-]{1,64})\.([A-Za-z]+)$/.exec(field);
+  if (!match) return false;
+  const index = changeIndex(next, match[1]!);
+  const entry = next.changes[index]!;
+  const action = match[2]!;
+  if (!CHANGE_FIELD_KEYS.has(action) && action !== 'remove') {
+    throw new BoardCommandError('Неизвестное поле изменения.');
+  }
+  if (action === 'remove') {
+    next.changes.splice(index, 1);
+    return true;
+  }
+  switch (action) {
+    case 'name': entry.name = limitedText(rawValue, 'Название изменения', COC_CHANGE_NAME_MAX); break;
+    case 'summary': entry.summary = limitedText(rawValue, 'Краткое описание', COC_CHANGE_SUMMARY_MAX); break;
+    case 'description': entry.description = limitedText(rawValue, 'Описание изменения', COC_CHANGE_TEXT_MAX); break;
+    case 'imageAssetId': entry.imageAssetId = optionalImageAssetId(rawValue, store, identity, 'Изображение изменения'); break;
+    default: throw new BoardCommandError('Неизвестное поле изменения.');
+  }
+  return true;
+}
+
 function setQuickAccessField(next: Coc7thSheetData, field: string, rawValue: unknown): boolean {
   if (field !== 'quickAccess.add' && field !== 'quickAccess.remove') return false;
   if (!rawValue || typeof rawValue !== 'object' || Array.isArray(rawValue)) {
@@ -430,7 +616,7 @@ function setQuickAccessField(next: Coc7thSheetData, field: string, rawValue: unk
 /**
  * User skills use the same field command as the rest of the sheet:
  * - `customSkills.add` with `{ name?, value? }` creates one server-id row;
- * - `customSkills.<id>.name` and `.value` edit it;
+ * - `customSkills.<id>.name`, `.value` and `.marked` edit it;
  * - `customSkills.<id>.remove` deletes it.
  * The fixed CoC skill list is never touched.
  */
@@ -450,17 +636,19 @@ function setCustomSkillField(next: Coc7thSheetData, field: string, rawValue: unk
       id: randomUUID(),
       name: source.name === undefined ? '' : customSkillName(source.name),
       value: source.value === undefined ? null : numericValue(source.value),
+      marked: false,
     };
     next.customSkills.push(skill);
     return true;
   }
 
-  const match = /^customSkills\.([A-Za-z0-9-]{1,64})\.(name|value|remove)$/.exec(field);
+  const match = /^customSkills\.([A-Za-z0-9-]{1,64})\.(name|value|marked|remove)$/.exec(field);
   if (!match) return false;
   const index = customSkillIndex(next, match[1]!);
   const action = match[2];
   if (action === 'name') next.customSkills[index]!.name = customSkillName(rawValue);
   else if (action === 'value') next.customSkills[index]!.value = numericValue(rawValue);
+  else if (action === 'marked') next.customSkills[index]!.marked = booleanValue(rawValue);
   else next.customSkills.splice(index, 1);
   return true;
 }
@@ -482,11 +670,14 @@ function setField(
     sanity: { ...data.sanity },
     madness: { ...data.madness },
     skills: { ...data.skills },
+    skillMarks: { ...data.skillMarks },
     customSkills: data.customSkills.map((skill) => ({ ...skill })),
     conditions: { ...data.conditions },
     weapons: data.weapons.map((weapon) => ({ ...weapon })),
     spells: data.spells.map((spell) => ({ ...spell })),
     quickAccess: data.quickAccess.map((entry) => ({ ...entry })),
+    importantItems: data.importantItems.map((item) => ({ ...item })),
+    changes: data.changes.map((entry) => ({ ...entry })),
   };
 
   // A legacy or brand-new sheet may not have an initialized Base Sanity yet.
@@ -505,12 +696,24 @@ function setField(
   if (setCustomSkillField(next, field, rawValue)) return next;
   if (setWeaponField(next, field, rawValue, store, identity)) return next;
   if (setSpellField(next, field, rawValue, store, identity)) return next;
+  if (setImportantItemField(next, field, rawValue, store, identity)) return next;
+  if (setChangeField(next, field, rawValue, store, identity)) return next;
   if (setQuickAccessField(next, field, rawValue)) return next;
 
   if (CONDITION_PATHS.has(field)) {
     const key = field.slice('conditions.'.length) as CocConditionKey;
     next.conditions[key] = booleanValue(rawValue);
     return next;
+  }
+
+  if (SKILL_MARK_PATHS.has(field)) {
+    const key = field.slice('skillMarks.'.length) as keyof Coc7thSheetData['skillMarks'];
+    next.skillMarks[key] = booleanValue(rawValue);
+    return next;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(DERIVED_RESOURCE_PATHS, field)) {
+    throw new BoardCommandError(DERIVED_RESOURCE_PATHS[field]!);
   }
 
   if (NUMERIC_PATHS.has(field)) {
@@ -520,22 +723,39 @@ function setField(
     } else if (field.startsWith('skills.')) {
       next.skills[field.slice('skills.'.length) as keyof Coc7thSheetData['skills']] = value;
     } else if (field === 'health.current') next.health.current = value;
-    else if (field === 'health.max') next.health.max = value;
     else if (field === 'magic.current') next.magic.current = value;
-    else if (field === 'magic.max') next.magic.max = value;
     else if (field === 'luck') next.luck = value;
     else if (field === 'sanity.current') next.sanity.current = value;
-    else if (field === 'sanity.max') next.sanity.max = value;
     else if (field === 'baseSanity') next.baseSanity = value;
     else if (field === 'madness.current') next.madness.current = value;
     else if (field === 'age') next.age = value;
+    else if (field === 'cash') next.cash = value;
     return next;
   }
 
   if (TEXT_PATHS.has(field)) {
+    if (field === 'spendingLevel') {
+      next.spendingLevel = limitedText(rawValue, 'Уровень затрат', COC_GEAR_SPENDING_LEVEL_MAX);
+      return next;
+    }
     const value = textValue(rawValue);
     if (field === 'state') next.state = value;
     else next.madness.summary = value;
+    return next;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(GEAR_TEXT_LABELS, field)) {
+    const value = limitedText(rawValue, GEAR_TEXT_LABELS[field]!, COC_GEAR_TEXT_MAX);
+    if (field === 'assets') next.assets = value;
+    else if (field === 'equipment') next.equipment = value;
+    else next.property = value;
+    return next;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(NOTES_TEXT_LABELS, field)) {
+    const value = limitedText(rawValue, NOTES_TEXT_LABELS[field]!, COC_NOTES_TEXT_MAX);
+    if (field === 'notesLeft') next.notesLeft = value;
+    else next.notesRight = value;
     return next;
   }
 
@@ -988,6 +1208,222 @@ function createAttackRoll(context: SystemRollContext): DiceRollEntry {
   };
 }
 
+const SANITY_DAMAGE_ALLOWED_KEYS = new Set([
+  'type', 'requestId', 'sheetId', 'mode',
+  'value', 'fixed', 'fixedValue', 'damage',
+  'sides', 'diceSides', 'count', 'diceCount',
+  'bonus', 'modifier',
+]);
+
+function readRollRequestId(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !value || value.length > 96) {
+    throw new BoardCommandError('Некорректный идентификатор запроса.');
+  }
+  return value;
+}
+
+function pickDamageField(
+  command: Record<string, unknown>,
+  keys: readonly string[],
+  label: string,
+): { value: unknown } | undefined {
+  let found: { value: unknown } | undefined;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(command, key) || command[key] === undefined) continue;
+    if (found) throw new BoardCommandError(`Параметр «${label}» указан дважды.`);
+    found = { value: command[key] };
+  }
+  return found;
+}
+
+function sanityDamageInteger(value: unknown, label: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new BoardCommandError(`${label}: целое число от ${min} до ${max}.`);
+  }
+  return value;
+}
+
+function isSanityDamageSides(value: number): boolean {
+  return (COC_SANITY_DAMAGE_SIDES as readonly number[]).includes(value);
+}
+
+/**
+ * Server-authoritative «Урон по разуму».
+ *
+ * The client supplies only the mode and the bounded inputs; dice are rolled
+ * with the shared generator, the total is checked against negative damage,
+ * current sanity is clamped at zero and the history entry carries the full
+ * snapshot. A repeated `requestId` returns the existing entry untouched so
+ * one event can never deduct sanity twice. `sanity.max` is never written.
+ */
+function createSanityDamageRoll(context: SystemRollContext): DiceRollEntry {
+  const { store, identity, command, activeSystem, randomInt } = context;
+  if (Object.keys(command).some((key) => !SANITY_DAMAGE_ALLOWED_KEYS.has(key))) {
+    throw new BoardCommandError('Некорректная команда урона по разуму CoC-7th.');
+  }
+  const requestId = readRollRequestId(command.requestId);
+  if (requestId) {
+    const existing = store.findDiceRollByRequestId(requestId);
+    if (existing) return existing;
+  }
+
+  const fixedField = pickDamageField(command, ['value', 'fixed', 'fixedValue', 'damage'], 'фиксированный урон');
+  const sidesField = pickDamageField(command, ['sides', 'diceSides'], 'грани кубика');
+  const countField = pickDamageField(command, ['count', 'diceCount'], 'количество кубиков');
+  const bonusField = pickDamageField(command, ['bonus', 'modifier'], 'бонус или штраф');
+
+  let mode: 'fixed' | 'dice';
+  if (command.mode === undefined) {
+    const hasDiceFields = sidesField !== undefined || countField !== undefined;
+    if (hasDiceFields && fixedField !== undefined) {
+      throw new BoardCommandError('Фиксированный урон не смешивается с кубиками.');
+    }
+    mode = hasDiceFields ? 'dice' : 'fixed';
+  } else if (command.mode === 'fixed' || command.mode === 'dice') {
+    mode = command.mode;
+  } else {
+    throw new BoardCommandError('Режим урона по разуму должен быть fixed или dice.');
+  }
+
+  let fixedValue: number | null = null;
+  let sides: number | null = null;
+  let count: number | null = null;
+  if (mode === 'fixed') {
+    if (sidesField !== undefined || countField !== undefined) {
+      throw new BoardCommandError('Фиксированный урон не смешивается с кубиками.');
+    }
+    if (fixedField === undefined) {
+      throw new BoardCommandError('Укажите фиксированный урон по разуму.');
+    }
+    fixedValue = sanityDamageInteger(fixedField.value, 'Фиксированный урон', 0, COC_SANITY_DAMAGE_VALUE_MAX);
+  } else {
+    if (fixedField !== undefined) {
+      throw new BoardCommandError('Фиксированный урон не смешивается с кубиками.');
+    }
+    if (sidesField === undefined) {
+      throw new BoardCommandError('Выберите грани кубика для урона по разуму.');
+    }
+    if (typeof sidesField.value !== 'number' || !Number.isSafeInteger(sidesField.value) || !isSanityDamageSides(sidesField.value)) {
+      throw new BoardCommandError('Допустимые кубики урона по разуму: d1, d2, d3, d4, d10, d100.');
+    }
+    sides = sidesField.value;
+    count = countField === undefined
+      ? 1
+      : sanityDamageInteger(countField.value, 'Количество кубиков', 1, COC_SANITY_DAMAGE_COUNT_MAX);
+  }
+  const bonus = bonusField === undefined
+    ? 0
+    : sanityDamageInteger(bonusField.value, 'Бонус или штраф', -COC_SANITY_DAMAGE_BONUS_MAX, COC_SANITY_DAMAGE_BONUS_MAX);
+
+  if (typeof command.sheetId !== 'string' || !command.sheetId || command.sheetId.length > 64) {
+    throw new BoardCommandError('Не указан лист для урона по разуму.');
+  }
+  const sheet = store.getSheet(command.sheetId);
+  if (!sheet || sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) {
+    throw new BoardCommandError('Лист для урона по разуму не найден в этой системе.');
+  }
+  if (!sheet.assignedPlayerId) {
+    throw new BoardCommandError('Лист не назначен игроку — урон по разуму недоступен.');
+  }
+  if (identity.role !== 'gm' && sheet.assignedPlayerId !== identity.participantId) {
+    throw new BoardCommandError('Урон по чужому листу доступен только ведущему.');
+  }
+
+  const data = readSheetData(sheet.systemData);
+  const before = data.sanity.current;
+  if (before === null) {
+    throw new BoardCommandError('Текущий рассудок не заполнен — урон нельзя применить.');
+  }
+
+  const groups = mode === 'dice'
+    ? rollCocDamageGroups([{ count: count!, sides: sides! }], randomInt)
+    : [];
+  const diceTotal = mode === 'dice' ? cocDamageGroupsTotal(groups) : 0;
+  const total = (mode === 'fixed' ? fixedValue! : diceTotal) + bonus;
+  if (!Number.isSafeInteger(total) || total < 0) {
+    throw new BoardCommandError('Урон по разуму не может быть отрицательным.');
+  }
+  const after = Math.max(0, before - total);
+  const applied = before - after;
+  const formula = cocSanityDamageFormula({ mode, fixed: fixedValue, count, sides, bonus });
+  const sanityMax = cocSanityMax(data);
+
+  const nextData: Coc7thSheetData = {
+    ...data,
+    sanity: { ...data.sanity, current: after },
+  };
+  store.updateSheetSystemData(sheet.id, nextData);
+
+  const sanityDamage: CocSanityDamageDetails = {
+    sheetId: sheet.id,
+    characterName: sheet.characterName,
+    mode,
+    fixed: fixedValue,
+    value: fixedValue,
+    sides,
+    count,
+    bonus,
+    formula,
+    groups,
+    diceTotal,
+    total,
+    applied,
+    sanityBefore: before,
+    sanityAfter: after,
+    sanityMax,
+  };
+  const dice = groups.flatMap((group) => group.values);
+  const details: CocRollDetails = {
+    difficulty: 0,
+    modifier: 0,
+    rolls: dice,
+    selected: total,
+    degree: 'success',
+    sanityDamage,
+  };
+  const entry: DiceRollEntry = {
+    id: randomUUID(),
+    authorId: identity.participantId,
+    authorName: identity.name,
+    actorId: identity.participantId,
+    actorName: identity.name,
+    createdAt: new Date().toISOString(),
+    kind: 'coc',
+    systemId: activeSystem.id,
+    systemVersion: activeSystem.version,
+    dice,
+    keptDice: [...dice],
+    discardedDie: null,
+    characteristicName: 'Урон по разуму',
+    characterId: sheet.id,
+    characterOwnerId: sheet.assignedPlayerId,
+    characteristicBonus: bonus,
+    situationalModifier: 0,
+    disadvantage: false,
+    sides: mode === 'dice' ? sides : null,
+    total,
+    category: null,
+    critical: null,
+    rerollOf: null,
+    abilityId: null,
+    abilitySheetId: null,
+    abilityCharacterName: sheet.characterName,
+    abilityName: null,
+    abilityAssetId: null,
+    abilitySummary: null,
+    abilityDescription: null,
+    abilityFontFamily: null,
+    reference: null,
+    cocRoll: details,
+    requestId: requestId ?? null,
+  };
+  // Persist here as well as in the WS dispatcher: direct module calls and
+  // repeated submissions then share the same requestId guard.
+  store.saveDiceRoll(entry);
+  return entry;
+}
+
 function createRoll(context: SystemRollContext): DiceRollEntry {
   const { identity, command, activeSystem, randomInt } = context;
   if (activeSystem.id !== SYSTEM_ID || activeSystem.version !== SYSTEM_VERSION) {
@@ -995,6 +1431,9 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   }
   if (command.type === ATTACK_COMMAND) {
     return createAttackRoll(context);
+  }
+  if (typeof command.type === 'string' && SANITY_DAMAGE_ALIASES.has(command.type)) {
+    return createSanityDamageRoll(context);
   }
   if (command.type !== 'dice:coc') {
     throw new BoardCommandError('Неизвестная команда броска CoC-7th.');
@@ -1091,7 +1530,7 @@ export const systemServerModule: SystemServerModule = {
   migrateRoomSheets,
   verifyRoomSheets,
   handlesRollCommand(type) {
-    return type === 'dice:coc' || type === ATTACK_COMMAND;
+    return type === 'dice:coc' || type === ATTACK_COMMAND || SANITY_DAMAGE_ALIASES.has(type);
   },
   createRoll,
 };

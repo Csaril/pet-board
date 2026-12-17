@@ -10,7 +10,7 @@ import {
   COC_SKILL_COLUMNS,
   parseCoc7thSheetData,
 } from '../src/modules/system/coc-7th/schema.js';
-import { cocBaseSanity, cocInsanityThreshold } from '../src/modules/system/coc-7th/derived.js';
+import { cocBaseSanity, cocInsanityThreshold, cocSanityMax } from '../src/modules/system/coc-7th/derived.js';
 import { executeSheetCommand } from './sheets.js';
 import { RoomStore, type Identity } from './store.js';
 import { loadSystemServer, serverLoaderKeys } from './system-registry.js';
@@ -114,7 +114,8 @@ test('CoC-7th is an exact registered pair with a structural advanced sheet', asy
 
   const clientSource = readFileSync('src/modules/system/coc-7th/client.ts', 'utf8');
   assert.match(clientSource, /coc7th-tabs/);
-  assert.match(clientSource, /Раздел находится в разработке/);
+  assert.match(clientSource, /tabPanel\('notes', buildNotes\(data, options\)\)/);
+  assert.doesNotMatch(clientSource, /Раздел находится в разработке/);
   assert.match(clientSource, /sheet:coc:field/, 'fields persist through the system command');
   assert.match(clientSource, /dice:coc/, 'the client submits the universal d100 command');
   assert.match(clientSource, /renderSheetSettings/, 'the settings window is rendered by the module');
@@ -169,7 +170,7 @@ test('CoC-7th sheets use core CRUD and reject mechanics that are not implemented
   );
 }));
 
-test('CoC-7th fields are stored as entered, validated, and never derived', () => withStore('fields', async (store) => {
+test('CoC-7th fields are stored as entered, validated, and resource maximums are derived', () => withStore('fields', async (store) => {
   await executeSheetCommand(store, gm, { type: 'sheet:create', characterName: 'Учёный' });
   const sheetId = store.getSheetsFor(gm)[0]!.id;
 
@@ -180,12 +181,13 @@ test('CoC-7th fields are stored as entered, validated, and never derived', () =>
   await setField('skills.accounting', 40);
   await setField('skills.cthulhu_mythos', 7);
   await setField('health.current', 9);
-  await setField('health.max', 12);
   await setField('magic.current', 5);
-  await setField('magic.max', 10);
   await setField('luck', 45);
   await setField('sanity.current', 50);
-  await setField('sanity.max', 99);
+  await assert.rejects(
+    () => setField('sanity.max', 99),
+    /Максимум рассудка рассчитывается автоматически: 99 − значение навыка «Мифы Ктулху»/,
+  );
   await setField('madness.current', 3);
   await setField('madness.summary', 'Ночные кошмары');
   await setField('state', 'Ранен');
@@ -198,10 +200,11 @@ test('CoC-7th fields are stored as entered, validated, and never derived', () =>
   assert.equal(data.skills.accounting, 40);
   assert.equal(data.skills.cthulhu_mythos, 7);
   assert.equal(data.skills.anthropology, null, 'skills are not back-filled with base values');
-  assert.deepEqual(data.health, { current: 9, max: 12 });
-  assert.deepEqual(data.magic, { current: 5, max: 10 });
+  assert.deepEqual(data.health, { current: 9, max: null });
+  assert.deepEqual(data.magic, { current: 5, max: null });
   assert.equal(data.luck, 45);
-  assert.deepEqual(data.sanity, { current: 50, max: 99 });
+  assert.deepEqual(data.sanity, { current: 50, max: null });
+  assert.equal(cocSanityMax(data), 92, 'maximum sanity is 99 minus Cthulhu Mythos (7)');
   assert.deepEqual(data.madness, { current: 3, summary: 'Ночные кошмары' });
   assert.equal(data.state, 'Ранен');
   assert.deepEqual(data.conditions, {

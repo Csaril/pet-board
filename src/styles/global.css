@@ -1678,27 +1678,80 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .coc-roll-modifier-button.is-active.is-penalty { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger-text); box-shadow: inset 0 0 0 1px var(--danger); }
 .coc-roll-caption { margin: 0; color: var(--text-label); font-size: 10px; }
 .coc-roll-submit { margin-top: 2px; }
-.coc-roll-card { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 8px; background: var(--surface-secondary); }
+.coc-roll-card { display: grid; gap: 6px; padding: 8px 9px; border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 8px; background: var(--surface-secondary); }
 .coc-roll-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .coc-roll-badge { padding: 1px 7px; border-radius: 999px; background: var(--surface-tertiary); color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-.coc-roll-degree { color: var(--text-primary); font-size: 12px; font-weight: 700; }
-.coc-roll-meta { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 0; }
+.coc-roll-degree { color: var(--text-primary); font-size: 14px; font-weight: 800; line-height: 1.15; text-align: right; }
+.coc-roll-value-main { display: flex; align-items: baseline; gap: 7px; }
+.coc-roll-value-label { color: var(--text-label); font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.coc-roll-value-die { color: var(--text-primary); font-size: 28px; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1; }
+.coc-roll-meta { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 0; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
 .coc-roll-meta div { display: flex; align-items: baseline; gap: 5px; }
 .coc-roll-meta dt { margin: 0; color: var(--text-tertiary); font-size: 10px; }
 .coc-roll-meta dd { margin: 0; color: var(--text-primary); font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 700; }
 .coc-roll-values { color: var(--text-label); font-size: 10px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.coc-roll-selected { color: var(--text-body); font-size: 11px; font-variant-numeric: tabular-nums; }
-.coc-roll-selected strong { color: var(--text-primary); font-size: 13px; }
 .coc-roll-card.is-extreme-success { border-left-color: var(--success); }
-.coc-roll-card.is-extreme-success .coc-roll-degree { color: var(--success-text); }
+.coc-roll-card.is-extreme-success .coc-roll-degree,
+.coc-roll-card.is-extreme-success .coc-roll-value-die { color: var(--success-text); }
 .coc-roll-card.is-hard-success { border-left-color: var(--accent); }
-.coc-roll-card.is-hard-success .coc-roll-degree { color: var(--accent-text); }
+.coc-roll-card.is-hard-success .coc-roll-degree,
+.coc-roll-card.is-hard-success .coc-roll-value-die { color: var(--accent-text); }
 .coc-roll-card.is-success { border-left-color: var(--accent-border); }
-.coc-roll-card.is-success .coc-roll-degree { color: var(--accent-text); }
+.coc-roll-card.is-success .coc-roll-degree,
+.coc-roll-card.is-success .coc-roll-value-die { color: var(--accent-text); }
 .coc-roll-card.is-failure { border-left-color: var(--warning-border); }
-.coc-roll-card.is-failure .coc-roll-degree { color: var(--warning-text); }
+.coc-roll-card.is-failure .coc-roll-degree,
+.coc-roll-card.is-failure .coc-roll-value-die { color: var(--warning-text); }
 .coc-roll-card.is-critical-failure { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface-secondary)); }
-.coc-roll-card.is-critical-failure .coc-roll-degree { color: var(--danger-text); font-weight: 800; }
+.coc-roll-card.is-critical-failure .coc-roll-degree,
+.coc-roll-card.is-critical-failure .coc-roll-value-die { color: var(--danger-text); font-weight: 800; }
+.coc-roll-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.coc-roll-die-badge { padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.coc-roll-card.is-sanity-check {
+  border-color: var(--accent-border);
+  border-left-color: var(--accent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, var(--surface-secondary)) 0%, var(--surface-secondary) 62%);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 70%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.coc-roll-card.is-sanity-check .coc-sanity-badge { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-contrast); }
+.coc-roll-card.is-sanity-check .coc-roll-value-label { color: var(--accent-text); }
+.coc-roll-actions { display: flex; justify-content: flex-end; }
+.coc-sanity-damage-button { width: auto; height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent); color: var(--accent-contrast); font-size: 11px; font-weight: 700; }
+.coc-sanity-damage-button:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.coc-sanity-damage-card { border-left-color: var(--danger); }
+.coc-sanity-damage-card .coc-sanity-badge { background: var(--danger-soft); color: var(--danger-text); }
+.coc-sanity-damage-card .coc-roll-value-die { color: var(--danger-text); }
+.dice-entry-coc.is-sanity-check { border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.dice-entry-coc.is-sanity-damage { border-left: 3px solid var(--danger); background: color-mix(in srgb, var(--danger) 5%, var(--surface)); }
+/* «Урон по разуму» dialog: compact floating card on the shared layer. */
+.coc7th-card.coc-sanity-damage-dialog {
+  left: 50%;
+  top: 50%;
+  width: min(360px, calc(100vw - 24px));
+  gap: 8px;
+  transform: translate(-50%, -50%);
+}
+.coc-sanity-damage-target { margin: 0; color: var(--text-secondary); font-size: 11px; }
+.coc-sanity-damage-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.coc-sanity-mode-button { width: auto; height: 30px; margin: 0; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 10.5px; font-weight: 700; }
+.coc-sanity-mode-button:hover { border-color: var(--border-strong); background: var(--hover); }
+.coc-sanity-mode-button.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent); }
+.coc-sanity-damage-fields { display: grid; gap: 6px; }
+.coc-sanity-damage-dice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.coc-sanity-damage-dice[hidden] { display: none; }
+.coc-sanity-damage-field { display: grid; gap: 3px; color: var(--text-secondary); font-size: 10px; }
+.coc-sanity-damage-field[hidden] { display: none; }
+.coc-sanity-damage-field input,
+.coc-sanity-damage-field select { width: 100%; height: 30px; margin: 0; }
+.coc-sanity-damage-formula { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 11px; }
+.coc-sanity-damage-formula strong { color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.coc-sanity-damage-error { min-height: 14px; margin: 0; color: var(--danger-text); font-size: 10px; }
+.coc-sanity-damage-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.coc-sanity-damage-actions button { width: auto; height: 30px; margin: 0; padding: 0 12px; font-size: 11px; }
+.coc-sanity-cancel { border: 1px solid var(--border); background: var(--surface-secondary); color: var(--text-primary); }
+.coc-sanity-cancel:hover { background: var(--hover); }
+.coc-sanity-confirm { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-contrast); }
 .dice-entry-reference-card { display: grid; gap: 4px; padding: 7px 8px; border-radius: 7px; background: var(--surface-secondary); }
 .dice-entry-reference-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dice-reference-image { width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
@@ -5922,6 +5975,27 @@ button.secondary.bleach-wtm-effects-add:hover {
   background: var(--surface);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
+/* Calculated maximums are read-only by design and share the vital slot size.
+   They use the accent surface and an accent edge so a stored current value is
+   never mistaken for a derived maximum, while the row stays compact. */
+.coc7th-vital-derived {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 30px;
+  padding: 0 5px;
+  border: 1px solid var(--accent-border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--accent-soft), color-mix(in srgb, var(--accent) 12%, var(--surface)));
+  color: var(--accent-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 45%, transparent);
+}
+.coc7th-vital-derived.is-empty { color: var(--text-tertiary); }
 .coc7th-luck-input { width: 100%; }
 .coc7th-parameter-luck {
   gap: 3px;
@@ -5997,6 +6071,19 @@ button.secondary.bleach-wtm-effects-add:hover {
   font-variant-numeric: tabular-nums;
 }
 .coc7th-metric-value.is-placeholder { color: var(--text-tertiary); }
+/* The sanity maximum uses the same contrast treatment as derived HP/MP. */
+.coc7th-metric-value.coc7th-derived-max {
+  min-height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--accent-border);
+  border-left: 3px solid var(--accent);
+  border-radius: 5px;
+  background: linear-gradient(180deg, var(--accent-soft), color-mix(in srgb, var(--accent) 12%, var(--surface)));
+  color: var(--accent-text);
+  font-weight: 800;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 45%, transparent);
+}
+.coc7th-metric-value.coc7th-derived-max.is-placeholder { color: var(--text-tertiary); }
 .coc7th-subsection {
   margin-top: 7px;
   padding-top: 6px;
@@ -6197,10 +6284,10 @@ button.secondary.bleach-wtm-effects-add:hover {
 .coc7th-skills { min-width: 0; }
 .coc7th-skills-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(146px, 1fr));
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
   align-items: start;
   gap: 0 12px;
-  min-width: 462px;
+  min-width: 504px;
 }
 .coc7th-skill-column {
   display: grid;
@@ -6212,15 +6299,29 @@ button.secondary.bleach-wtm-effects-add:hover {
 }
 .coc7th-skill-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 36px;
+  grid-template-columns: 14px minmax(0, 1fr) 36px;
   align-items: center;
   min-width: 0;
   height: 27px;
-  gap: 5px;
-  padding: 0 4px 0 7px;
+  gap: 3px;
+  padding: 0 3px 0 5px;
   border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent);
   border-radius: 4px;
 }
+.coc7th-skill-mark {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.coc7th-skill-mark:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.coc7th-rollable input.coc7th-skill-mark { cursor: pointer; }
+.coc7th-rollable input.coc7th-skill-mark:disabled { cursor: not-allowed; }
 .coc7th-skill-row:nth-child(even) {
   background: color-mix(in srgb, var(--surface-secondary) 42%, transparent);
 }
@@ -6284,8 +6385,8 @@ button.secondary.bleach-wtm-effects-add:hover {
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 .coc7th-custom-skill-row.is-editing {
-  grid-template-columns: minmax(0, 1fr) 36px 20px;
-  gap: 4px;
+  grid-template-columns: 14px minmax(0, 1fr) 36px 20px;
+  gap: 3px;
   padding-right: 3px;
 }
 .coc7th-skill-name-input {
@@ -6387,9 +6488,9 @@ button.secondary.bleach-wtm-effects-add:hover {
 .coc7th-speed {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
-  padding: 3px 7px;
+  padding: 2px 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
@@ -6397,28 +6498,19 @@ button.secondary.bleach-wtm-effects-add:hover {
   font: inherit;
   cursor: default;
 }
-button.coc7th-speed { cursor: pointer; }
-button.coc7th-speed:hover {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
 .coc7th-speed-label {
   color: var(--text-label);
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 700;
   letter-spacing: .05em;
   text-transform: uppercase;
 }
 .coc7th-speed-value {
   color: var(--accent-text);
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1;
 }
 .coc7th-speed-value.is-empty { color: var(--text-tertiary); }
-.coc7th-speed-detail {
-  color: var(--text-tertiary);
-  font-size: 8.5px;
-}
 .coc7th-quick-list {
   display: flex;
   flex-direction: column;
@@ -6549,10 +6641,11 @@ button.coc7th-speed:hover {
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-.coc7th-weapons-table th:nth-child(1), .coc7th-weapons-table td:nth-child(1) { width: 23%; }
-.coc7th-weapons-table th:nth-child(2), .coc7th-weapons-table td:nth-child(2) { width: 14%; }
-.coc7th-weapons-table th:nth-child(3), .coc7th-weapons-table td:nth-child(3) { width: 20%; }
-.coc7th-weapons-table th:nth-child(4), .coc7th-weapons-table td:nth-child(4) { width: 15%; }
+.coc7th-weapons-table th:nth-child(1), .coc7th-weapons-table td:nth-child(1) { width: calc(19% - 3px); }
+.coc7th-weapons-table th:nth-child(2), .coc7th-weapons-table td:nth-child(2) { width: calc(11% + 3px); }
+.coc7th-weapons-table th:nth-child(3), .coc7th-weapons-table td:nth-child(3) { width: 24%; }
+.coc7th-weapons-table th:nth-child(4), .coc7th-weapons-table td:nth-child(4) { width: 11%; }
+.coc7th-weapons-table th:nth-child(5), .coc7th-weapons-table td:nth-child(5) { width: 14%; }
 .coc7th-spells-table th:nth-child(1), .coc7th-spells-table td:nth-child(1) { width: 28%; }
 .coc7th-spells-table th:nth-child(2), .coc7th-spells-table td:nth-child(2) { width: 22%; }
 .coc7th-combat-row:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
@@ -6594,11 +6687,48 @@ button.coc7th-combat-description:hover {
   color: var(--text-secondary);
   font-size: 9.5px;
 }
+.coc7th-combat-type { white-space: nowrap; }
+.coc7th-combat-skill { line-height: 1.25; }
 .coc7th-combat-damage {
   color: var(--text-primary);
   font-size: 10px;
   font-weight: 600;
 }
+.coc7th-ammo-cell { color: var(--text-primary); }
+.coc7th-ammo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.coc7th-ammo-value { font-weight: 700; line-height: 1.2; }
+.coc7th-ammo-current { color: var(--text-primary); font-weight: 700; }
+.coc7th-ammo-max { color: var(--text-secondary); font-weight: 500; }
+.coc7th-ammo-sep { color: var(--text-tertiary); font-weight: 400; }
+.coc7th-ammo-empty { color: var(--text-tertiary); }
+.coc7th-ammo-input {
+  width: 34px;
+  min-width: 0;
+  height: 21px;
+  margin: 0;
+  padding: 0 2px;
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.coc7th-ammo-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.coc7th-card-ammo .coc7th-ammo { gap: 5px; font-size: 12px; }
+.coc7th-card-ammo .coc7th-ammo-input { width: 48px; height: 26px; font-size: 11px; }
 .coc7th-combat-empty td {
   padding: 12px 6px;
   color: var(--text-tertiary);
@@ -6627,37 +6757,189 @@ button.coc7th-combat-description:hover {
 }
 .coc7th-combat-add:disabled { opacity: .6; cursor: wait; }
 
-/* Cards and the age editor share one in-sheet overlay. */
-.coc7th-card-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
+/* «Имущество»: money/assets, two separate gear texts and important items. */
+.coc7th-gear {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.coc7th-gear-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px 9px;
+}
+.coc7th-gear-panel .coc7th-section-title { margin: 0; }
+.coc7th-gear-kit > .coc7th-section-title {
   justify-content: center;
-  padding: 14px;
-  overflow: auto;
-  background: color-mix(in srgb, #000 36%, transparent);
+  text-align: center;
+}
+.coc7th-gear-assets > .coc7th-field-label,
+.coc7th-gear-two .coc7th-gear-field > .coc7th-field-label {
+  text-align: center;
+}
+.coc7th-gear-money-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+  min-width: 0;
+}
+.coc7th-gear-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.coc7th-gear-row,
+.coc7th-gear-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.coc7th-gear-row .coc7th-input {
+  width: 100%;
+  text-align: left;
+}
+.coc7th-gear-value {
+  min-height: 20px;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.coc7th-gear-value.is-empty { color: var(--text-tertiary); }
+.coc7th-gear-credit {
+  padding: 2px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+}
+.coc7th-gear-textarea {
+  width: 100%;
+  height: 112px;
+  min-height: 72px;
+  max-height: 200px;
+  margin: 0;
+  padding: 6px 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  resize: vertical;
+}
+.coc7th-gear-assets .coc7th-gear-textarea,
+.coc7th-gear-assets .coc7th-gear-text { height: 140px; }
+.coc7th-gear-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.coc7th-gear-text {
+  height: 112px;
+  overflow-y: auto;
+  padding: 6px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--text-body);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.coc7th-gear-text.is-empty { color: var(--text-tertiary); }
+.coc7th-gear-items {
+  gap: 8px;
+  min-width: 0;
+}
+.coc7th-gear-items-scroll {
+  max-height: 236px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.coc7th-gear-items-table { margin: 0; }
+.coc7th-gear-items-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.coc7th-gear-items-table th:nth-child(1), .coc7th-gear-items-table td:nth-child(1) { width: 32%; }
+.coc7th-gear-items-table th:nth-child(2), .coc7th-gear-items-table td:nth-child(2) { width: 46%; }
+.coc7th-gear-items-table th:nth-child(3), .coc7th-gear-items-table td:nth-child(3) { width: 22%; }
+.coc7th-gear-items-table .coc7th-combat-name,
+.coc7th-gear-items-table .coc7th-combat-description { font-size: 10px; }
+.coc7th-item-card-description .coc7th-card-value,
+.coc7th-item-card-description .coc7th-card-textarea {
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.coc7th-item-card-description .coc7th-card-textarea { min-height: 120px; }
+
+/* «Заметки»: two independent scrollable notes and the changes table. */
+.coc7th-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.coc7th-notes .coc7th-gear-textarea,
+.coc7th-notes .coc7th-gear-text { height: 150px; }
+.coc7th-notes-changes-panel { min-width: 0; }
+
+/* Combat cards are non-modal, draggable, collapsible floating windows. */
+.coc7th-card-layer {
+  position: fixed;
+  inset: 0;
+  /* Above the sheet band, below the game-panel band (1000+). */
+  z-index: 900;
+  pointer-events: none;
 }
 .coc7th-card {
   display: flex;
   flex-direction: column;
   gap: 9px;
   width: min(560px, 100%);
-  margin: auto 0;
+  margin: 0;
   padding: 12px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 18px 50px rgb(0 0 0 / .28);
 }
-.coc7th-age-card { width: min(340px, 100%); }
+.coc7th-floating-card {
+  position: fixed;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  pointer-events: auto;
+}
+.coc7th-floating-card.is-collapsed { overflow: hidden; }
+.coc7th-floating-card.is-collapsed > :not(.coc7th-card-head) { display: none; }
+.coc7th-card-drag-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.coc7th-card-drag-handle:active { cursor: grabbing; }
 .coc7th-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+.coc7th-card-head .coc7th-card-title { flex: 1 1 auto; min-width: 0; }
 .coc7th-card-title {
   margin: 0;
   color: var(--accent-text);
@@ -6665,7 +6947,8 @@ button.coc7th-combat-description:hover {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
-.coc7th-card-close {
+.coc7th-card-close,
+.coc7th-card-collapse {
   flex: 0 0 auto;
   width: 26px;
   height: 26px;
@@ -6684,6 +6967,11 @@ button.coc7th-combat-description:hover {
   border-color: var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger-text);
+}
+.coc7th-card-collapse:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .coc7th-card-top {
   display: grid;
@@ -6820,6 +7108,7 @@ button.coc7th-combat-description:hover {
 .coc-attack-weapon {
   color: var(--accent-text);
   font-weight: 700;
+  overflow-wrap: anywhere;
   text-decoration: none;
 }
 a.coc-attack-weapon:hover { text-decoration: underline; }
@@ -6832,7 +7121,7 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 7px;
+  padding: 7px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--surface-secondary);
@@ -6845,7 +7134,9 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
 }
 .coc-attack-total {
   color: var(--accent-text);
-  font-size: 15px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
   line-height: 1;
 }
 .coc-attack-damage-line {
@@ -6880,12 +7171,14 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   .coc7th-tabs { padding: 7px 10px 8px; }
   .coc7th-tab { font-size: 10.5px; }
   .coc7th-tab-body { padding: 8px 10px 16px; }
-  .coc7th-skills-grid { gap: 0 8px; min-width: 438px; }
-  .coc7th-skill-row { grid-template-columns: minmax(0, 1fr) 34px; gap: 4px; padding-left: 6px; }
+  .coc7th-skills-grid { gap: 0 8px; min-width: 496px; }
+  .coc7th-skill-row { grid-template-columns: 14px minmax(0, 1fr) 34px; gap: 4px; padding-left: 6px; }
   .coc7th-card-top { grid-template-columns: minmax(0, 1fr); }
   .coc7th-card-grid { grid-template-columns: minmax(0, 1fr); }
-  .coc7th-card-overlay { padding: 8px; }
   .coc7th-combat-table { font-size: 9.5px; }
+  .coc7th-gear-money-grid { grid-template-columns: minmax(0, 1fr); }
+  .coc7th-gear-two { grid-template-columns: minmax(0, 1fr); }
+  .coc7th-combat-type { white-space: normal; }
 }
 /* A narrow window shrinks the settings panel below the width a two-button row
    needs. Stack the state buttons so every full label stays on one line. */
