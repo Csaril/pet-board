@@ -1895,6 +1895,13 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
 .nechronica-catalog-thumb.sheet-portrait-fallback { display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 18px; font-weight: 700; }
 .nechronica-catalog-card-title { min-width: 0; flex: 1 1 auto; }
 .nechronica-catalog-card-title h4 { margin: 0; overflow: hidden; color: var(--text-primary); font-size: 13px; line-height: 1.35; text-overflow: ellipsis; }
+.nechronica-catalog-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.nechronica-catalog-badge { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.nechronica-catalog-badge.type-ordinary { border-color: var(--accent-border); color: var(--accent-text); }
+.nechronica-catalog-badge.type-special { border-color: #9b6bc4; color: #7b4aa6; }
+.nechronica-catalog-badge.type-dod { border-color: #bd7b20; color: #8a5812; }
+.nechronica-catalog-badge.type-hidden { border-color: var(--danger); color: var(--danger); }
+.nechronica-catalog-badge.scope-npc { border-color: #5b7fa8; color: #3f6288; }
 .nechronica-catalog-effect {
   display: -webkit-box;
   overflow: hidden;
