@@ -318,12 +318,22 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
   }
 
   function renderMetaLine(timing: string, cost: string, range: string): HTMLElement | undefined {
-    const parts: string[] = [];
-    if (timing) parts.push(`Тайминг: ${timing}`);
-    if (cost) parts.push(`Цена: ${cost}`);
-    if (range) parts.push(`Дистанция: ${range}`);
-    if (!parts.length) return undefined;
-    return el('p', 'nechronica-catalog-card-meta', parts.join(' · '));
+    const items: Array<[string, string]> = [];
+    if (timing) items.push(['Тайминг', timing]);
+    if (cost) items.push(['Цена', cost]);
+    if (range) items.push(['Дистанция', range]);
+    if (!items.length) return undefined;
+
+    const row = el('div', 'nechronica-catalog-card-meta');
+    for (const [label, value] of items) {
+      const chip = el('span', 'nechronica-catalog-meta-item');
+      chip.append(
+        el('span', 'nechronica-catalog-meta-label', label),
+        el('strong', 'nechronica-catalog-meta-value', value),
+      );
+      row.append(chip);
+    }
+    return row;
   }
 
   function mountOverlay(): void {
@@ -925,12 +935,12 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     if (ability.effect) card.append(el('p', 'nechronica-catalog-effect', ability.effect));
     const actions = el('div', 'nechronica-catalog-card-actions');
     if (canAddToSheet()) {
-      const add = actionButton('Добавить на лист');
+      const add = actionButton('Добавить на лист', 'nechronica-catalog-btn-add');
       add.addEventListener('click', () => void addEntries([{ kind: 'ability', presetId: ability.id }]));
       actions.append(add);
     }
     if (services().getIdentity().role === 'gm') {
-      const edit = actionButton('Изменить', 'secondary');
+      const edit = actionButton('Изменить', 'secondary nechronica-catalog-btn-edit');
       edit.addEventListener('click', () => {
         form = {
           kind: 'ability', mode: 'edit', presetId: ability.id,
@@ -940,7 +950,7 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
         pendingDelete = undefined;
         render();
       });
-      const remove = actionButton('Удалить', 'secondary danger-text');
+      const remove = actionButton('Удалить', 'secondary danger-text nechronica-catalog-btn-delete');
       remove.addEventListener('click', () => {
         pendingDelete = { kind: 'ability', id: ability.id, name: ability.name };
         render();
@@ -972,7 +982,7 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     const actions = el('div', 'nechronica-catalog-card-actions');
     if (canAddToSheet()) {
       if (preset.placement === 'any' && preset.category !== 'basic') {
-        const choose = actionButton('Добавить…');
+        const choose = actionButton('Добавить…', 'nechronica-catalog-btn-add');
         choose.addEventListener('click', () => {
           anyPickerPresetId = preset.id;
           anyPickerZone = 'head';
@@ -980,13 +990,13 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
         });
         actions.append(choose);
       } else {
-        const add = actionButton('Добавить на лист');
+        const add = actionButton('Добавить на лист', 'nechronica-catalog-btn-add');
         add.addEventListener('click', () => void addEntries([{ kind: 'body', presetId: preset.id }]));
         actions.append(add);
       }
     }
     if (services().getIdentity().role === 'gm') {
-      const edit = actionButton('Изменить', 'secondary');
+      const edit = actionButton('Изменить', 'secondary nechronica-catalog-btn-edit');
       edit.addEventListener('click', () => {
         form = {
           kind: 'body', mode: 'edit', presetId: preset.id, category: preset.category,
@@ -995,7 +1005,7 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
         pendingDelete = undefined;
         render();
       });
-      const remove = actionButton('Удалить', 'secondary danger-text');
+      const remove = actionButton('Удалить', 'secondary danger-text nechronica-catalog-btn-delete');
       remove.addEventListener('click', () => {
         pendingDelete = { kind: 'body', id: preset.id, name: preset.name };
         render();
