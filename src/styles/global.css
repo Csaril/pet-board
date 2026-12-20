@@ -1930,6 +1930,39 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   .nechronica-catalog-nav-item { width: auto; flex: 0 0 auto; height: 32px; padding: 0 10px; white-space: nowrap; }
   .nechronica-catalog-nav-item.active { box-shadow: inset 0 -2px 0 var(--accent); }
   .nechronica-catalog-content { flex: 1 1 auto; }
+  .nechronica-catalog-card-meta { margin: 0; color: var(--text-secondary); font-size: 10px; line-height: 1.35; }
+.nechronica-catalog-zone-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--overlay);
+}
+.nechronica-catalog-zone-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, 100%);
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: 0 18px 48px var(--shadow-float);
+}
+.nechronica-catalog-zone-dialog h3 { margin: 0; font-size: 16px; }
+.nechronica-catalog-zone-dialog p { margin: 0; }
+.nechronica-catalog-zone-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.nechronica-catalog-zone-options button { width: 100%; height: 36px; margin: 0; font-size: 12px; }
+.nechronica-catalog-zone-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.nechronica-catalog-zone-actions button { width: auto; height: 32px; margin: 0; padding: 0 12px; font-size: 11px; }
 }
 @media (max-width: 640px) {
   .nechronica-catalog-overlay { padding: 8px; }

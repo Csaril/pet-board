@@ -1,3 +1,35 @@
+import {
+  NECHRONICA_BASIC_SET_QUANTITIES,
+  NECHRONICA_SEED_ABILITIES,
+  NECHRONICA_SEED_BODY_PRESETS,
+  NECHRONICA_SEED_GROUPS,
+} from './modules/nechronica/catalog-seed.js';
+
+const LEGACY_TEST_GROUP_IDS: readonly string[] = [
+  'ncat-p-pos-1', 'ncat-p-pos-2', 'ncat-p-cls-1', 'ncat-p-cls-2',
+  'ncat-n-pos-1', 'ncat-n-pos-2', 'ncat-n-cls-1', 'ncat-n-cls-2',
+];
+
+const LEGACY_TEST_ABILITY_IDS: readonly string[] = [
+  'ncat-p-pos-1-a', 'ncat-p-pos-2-a', 'ncat-p-cls-1-a', 'ncat-p-cls-2-a',
+  'ncat-n-pos-1-a', 'ncat-n-pos-2-a', 'ncat-n-cls-1-a', 'ncat-n-cls-2-a',
+];
+
+const LEGACY_TEST_BODY_IDS: readonly string[] = [
+  ...[
+    'ncat-basic-head-1', 'ncat-basic-head-2',
+    'ncat-basic-arms-1', 'ncat-basic-arms-2',
+    'ncat-basic-torso-1', 'ncat-basic-torso-2',
+    'ncat-basic-legs-1', 'ncat-basic-legs-2',
+  ],
+  ...(['p', 'n'] as const).flatMap((scope) =>
+    (['arm', 'mut', 'enh'] as const).flatMap((cat) =>
+      ([1, 2, 3] as const).flatMap((tier) =>
+        (['ordinary', 'dod', 'hidden'] as const).map((type) => `ncat-${scope}-${cat}-t${tier}-${type}`),
+      ),
+    ),
+  ),
+];
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { BoardFontFamily, CharacterSheet } from '../src/shared/board.js';
@@ -36,7 +68,7 @@ import type { Identity, RoomStore } from './store.js';
 
 const SYSTEM_ID = 'nechronica';
 const SYSTEM_MISMATCH = 'SYSTEM_MISMATCH';
-const SEED_VERSION = '1';
+const SEED_VERSION = '2';
 const MAX_CATALOG_ENTRIES = 200;
 const FONT_VALUES = "('default', 'amatic', 'caveat')";
 
@@ -336,59 +368,53 @@ function nextOrder(db: Db, table: string, where: string, ...params: unknown[]): 
  */
 export function ensureNechronicaCatalogSeeded(db: Db): void {
   const seeded = db.prepare('SELECT value FROM nechronica_catalog_meta WHERE key = ?').get('seed_version') as { value: string } | undefined;
-  if (seeded) return;
+  if (seeded?.value === SEED_VERSION) return;
+
   db.transaction(() => {
+    if (seeded?.value === '1') {
+      const deleteAbility = db.prepare('DELETE FROM nechronica_catalog_abilities WHERE id = ?');
+      for (const id of LEGACY_TEST_ABILITY_IDS) deleteAbility.run(id);
+
+      const deleteBody = db.prepare('DELETE FROM nechronica_catalog_body_presets WHERE id = ?');
+      for (const id of LEGACY_TEST_BODY_IDS) deleteBody.run(id);
+
+      // Удаляем тестовые группы только если в них не осталось пользовательских способностей.
+      const deleteEmptyGroup = db.prepare(`DELETE FROM nechronica_catalog_groups
+        WHERE id = ? AND NOT EXISTS (
+          SELECT 1 FROM nechronica_catalog_abilities WHERE group_id = ?
+        )`);
+      for (const id of LEGACY_TEST_GROUP_IDS) deleteEmptyGroup.run(id, id);
+    }
+
     const insertGroup = db.prepare(`INSERT OR IGNORE INTO nechronica_catalog_groups
       (id, scope, kind, name, order_index) VALUES (?, ?, ?, ?, ?)`);
-    const groupOrder = new Map<string, number>();
-    for (const group of SEED_GROUPS) {
-      const key = `${group.scope}:${group.kind}`;
-      const index = groupOrder.get(key) ?? 0;
-      groupOrder.set(key, index + 1);
-      insertGroup.run(group.id, group.scope, group.kind, group.name, index);
+    for (const group of NECHRONICA_SEED_GROUPS) {
+      insertGroup.run(group.id, group.scope, group.kind, group.name, group.orderIndex);
     }
 
     const insertAbility = db.prepare(`INSERT OR IGNORE INTO nechronica_catalog_abilities
       (id, scope, group_id, type, image_asset_id, name, source, ability_type, timing, cost, range, effect,
        name_font_family, effect_font_family, order_index)
-      VALUES (?, ?, ?, ?, NULL, ?, 'Тестовый каталог', 'Тестовая', '1', '0', '0', ?, ?, ?, ?)`);
-    for (const ability of SEED_ABILITIES) {
-      const group = SEED_GROUPS.find((entry) => entry.id === ability.groupId);
-      if (!group) continue;
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const ability of NECHRONICA_SEED_ABILITIES) {
       insertAbility.run(
-        ability.id, group.scope, group.id, ability.type, ability.name,
-        `Тестовый эффект способности. ${ability.name}.`,
-        NECHRONICA_DEFAULT_ABILITY_NAME_FONT, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT, 0,
+        ability.id, ability.scope, ability.groupId, ability.type,
+        ability.name, ability.source, ability.abilityType,
+        ability.timing, ability.cost, ability.range, ability.effect,
+        NECHRONICA_DEFAULT_ABILITY_NAME_FONT, NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
+        ability.orderIndex,
       );
     }
 
     const insertBody = db.prepare(`INSERT OR IGNORE INTO nechronica_catalog_body_presets
       (id, scope, category, tier, type, placement, image_asset_id, name, timing, cost, range, effect,
        name_font_family, order_index)
-      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, '1', '0', '0', ?, ?, ?)`);
-    for (const scope of ['player', 'npc'] as const) {
-      for (const category of ['armaments', 'mutations', 'enhancements'] as const) {
-        let index = 0;
-        for (const tier of [1, 2, 3] as const) {
-          for (const type of ['ordinary', 'dod', 'hidden'] as const) {
-            const placement = SEED_BODY_PLACEMENTS[index % SEED_BODY_PLACEMENTS.length]!;
-            const id = `ncat-${scope === 'player' ? 'p' : 'n'}-${category.slice(0, 3)}-t${tier}-${type}`;
-            const name = `Тестовый ${scope === 'npc' ? 'NPC ' : ''}${BODY_CATEGORY_NAMES[category]} ${TIER_NAMES[tier]}: ${BODY_TYPE_NAMES[type]}`;
-            insertBody.run(
-              id, scope, category, tier, type, placement, name,
-              `Тестовый эффект записи каталога. ${name}.`,
-              NECHRONICA_DEFAULT_BODY_NAME_FONT, index,
-            );
-            index += 1;
-          }
-        }
-      }
-    }
-    for (const [index, part] of BASIC_SEED_PARTS.entries()) {
+      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const preset of NECHRONICA_SEED_BODY_PRESETS) {
       insertBody.run(
-        part.id, 'shared', 'basic', null, 'ordinary', part.zone, part.name,
-        `Тестовый эффект базовой части. ${part.name}.`,
-        NECHRONICA_DEFAULT_BODY_NAME_FONT, index,
+        preset.id, preset.scope, preset.category, preset.tier, preset.type, preset.placement,
+        preset.name, preset.timing, preset.cost, preset.range, preset.effect,
+        NECHRONICA_DEFAULT_BODY_NAME_FONT, preset.orderIndex,
       );
     }
 
@@ -962,12 +988,32 @@ function resolveBodyZone(row: BodyRow, requested: unknown): NechronicaCatalogZon
  * The caller performs the actual copy and sheet save inside its own version
  * module, so the frozen sheet schemas stay untouched.
  */
+function isBasicCountMap(
+  existing: ReadonlySet<string> | ReadonlyMap<string, number>,
+): existing is ReadonlyMap<string, number> {
+  return typeof (existing as ReadonlyMap<string, number>).get === 'function';
+}
+
+function normalizeBasicCounts(
+  existing: ReadonlySet<string> | ReadonlyMap<string, number>,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (isBasicCountMap(existing)) {
+    for (const [id, count] of existing) {
+      if (count > 0) counts.set(id, count);
+    }
+    return counts;
+  }
+  for (const id of existing) counts.set(id, Number.MAX_SAFE_INTEGER);
+  return counts;
+}
+
 export function resolveCatalogAdditions(
   store: RoomStore,
   identity: Identity,
   sheet: CharacterSheet,
   rawEntries: unknown,
-  existingBasicPresetIds: ReadonlySet<string>,
+  existingBasic: ReadonlySet<string> | ReadonlyMap<string, number>,
 ): { additions: ResolvedCatalogAddition[]; skipped: number } {
   requireNechronicaRoom(store);
   ensureNechronicaCatalogSeeded(store.db);
@@ -976,23 +1022,32 @@ export function resolveCatalogAdditions(
   }
   const settings = readSettings(store.db);
   const additions: ResolvedCatalogAddition[] = [];
-  const basicIds = new Set(existingBasicPresetIds);
+  const basicCounts = normalizeBasicCounts(existingBasic);
   let skipped = 0;
 
   for (const rawEntry of rawEntries) {
     const entry = objectValue(rawEntry, 'Запись каталога');
     if (entry.kind === 'basic-set') {
-      for (const row of store.db.prepare("SELECT * FROM nechronica_catalog_body_presets WHERE category = 'basic' ORDER BY order_index ASC, created_at ASC, id ASC").all() as BodyRow[]) {
-        if (basicIds.has(row.id)) {
-          skipped += 1;
-          continue;
-        }
+      const basicRows = store.db.prepare(
+        "SELECT * FROM nechronica_catalog_body_presets WHERE category = 'basic' ORDER BY order_index ASC, created_at ASC, id ASC",
+      ).all() as BodyRow[];
+      const rowsById = new Map(basicRows.map((row) => [row.id, row]));
+      for (const [presetId, targetCount] of Object.entries(NECHRONICA_BASIC_SET_QUANTITIES)) {
+        const row = rowsById.get(presetId);
+        if (!row) throw new BoardCommandError(`В каталоге отсутствует базовая часть набора: ${presetId}.`);
         if (!isNechronicaCatalogZone(row.placement)) throw new BoardCommandError('Базовый набор содержит некорректное размещение.');
-        additions.push({ kind: 'body', preset: bodyInput(row), zone: row.placement, basicPresetId: row.id });
-        basicIds.add(row.id);
+        const currentCount = basicCounts.get(row.id) ?? 0;
+        const alreadyHave = Math.min(currentCount, targetCount);
+        const missing = Math.max(0, targetCount - currentCount);
+        skipped += alreadyHave;
+        for (let i = 0; i < missing; i += 1) {
+          additions.push({ kind: 'body', preset: bodyInput(row), zone: row.placement, basicPresetId: row.id });
+        }
+        basicCounts.set(row.id, currentCount + missing);
       }
       continue;
     }
+
     const presetId = text(entry.presetId, 'ID пресета каталога', 64, false);
     if (entry.kind === 'ability') {
       const row = getAbility(store.db, presetId);
@@ -1005,12 +1060,14 @@ export function resolveCatalogAdditions(
       const row = getBody(store.db, presetId);
       if (!row) throw new BoardCommandError('Часть тела каталога не найдена.');
       assertBodyUsable(identity, sheet, row, settings);
+      const zone = resolveBodyZone(row, entry.zone);
       additions.push({
         kind: 'body',
         preset: bodyInput(row),
-        zone: resolveBodyZone(row, entry.zone),
+        zone,
         basicPresetId: row.category === 'basic' ? row.id : null,
       });
+      if (row.category === 'basic') basicCounts.set(row.id, (basicCounts.get(row.id) ?? 0) + 1);
       continue;
     }
     throw new BoardCommandError('Неизвестный вид записи каталога.');

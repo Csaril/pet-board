@@ -251,6 +251,7 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
   let form: CatalogForm | undefined;
   let pendingDelete: PendingDelete | undefined;
   let anyPickerPresetId: string | undefined;
+  let anyPickerZone: NechronicaCatalogZone = 'head';
   let notice = '';
   let busy = false;
 
@@ -303,10 +304,26 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     pendingDelete = undefined;
     anyPickerPresetId = undefined;
     notice = '';
+    anyPickerZone = 'head';
   }
 
-  function onKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') close();
+ function onKeyDown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return;
+    if (anyPickerPresetId) {
+      anyPickerPresetId = undefined;
+      render();
+      return;
+    }
+    close();
+  }
+
+  function renderMetaLine(timing: string, cost: string, range: string): HTMLElement | undefined {
+    const parts: string[] = [];
+    if (timing) parts.push(`Тайминг: ${timing}`);
+    if (cost) parts.push(`Цена: ${cost}`);
+    if (range) parts.push(`Дистанция: ${range}`);
+    if (!parts.length) return undefined;
+    return el('p', 'nechronica-catalog-card-meta', parts.join(' · '));
   }
 
   function mountOverlay(): void {
@@ -390,6 +407,14 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     noticeHost.textContent = notice;
     dialog.append(noticeHost);
     renderContent(data);
+    const zoneModal = renderZonePickerModal(data);
+    if (zoneModal && overlay) {
+      // Убираем предыдущий оверлей, если был, и монтируем актуальный поверх каталога
+      overlay.querySelector('.nechronica-catalog-zone-overlay')?.remove();
+      overlay.append(zoneModal);
+    } else {
+      overlay?.querySelector('.nechronica-catalog-zone-overlay')?.remove();
+    }
   }
 
   function renderHeader(data: NechronicaCatalog | undefined): HTMLElement {
@@ -895,6 +920,8 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     title.append(badges);
     head.append(title);
     card.append(head);
+    const meta = renderMetaLine(ability.timing, ability.cost, ability.range);
+    if (meta) card.append(meta);
     if (ability.effect) card.append(el('p', 'nechronica-catalog-effect', ability.effect));
     const actions = el('div', 'nechronica-catalog-card-actions');
     if (canAddToSheet()) {
@@ -938,33 +965,20 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     title.append(badges);
     head.append(title);
     card.append(head);
+    const meta = renderMetaLine(preset.timing, preset.cost, preset.range);
+    if (meta) card.append(meta);
     if (preset.effect) card.append(el('p', 'nechronica-catalog-effect', preset.effect));
 
     const actions = el('div', 'nechronica-catalog-card-actions');
     if (canAddToSheet()) {
       if (preset.placement === 'any' && preset.category !== 'basic') {
-        if (anyPickerPresetId === preset.id) {
-          const zoneSelect = selectField('zone', ZONES.map((zone) => ({ value: zone, label: NECHRONICA_CATALOG_ZONE_LABELS[zone] })), 'head');
-          const confirm = actionButton('Добавить');
-          confirm.addEventListener('click', () => {
-            const zone = zoneSelect.value;
-            if (!isNechronicaCatalogZone(zone)) return;
-            void addEntries([{ kind: 'body', presetId: preset.id, zone }]);
-          });
-          const cancel = actionButton('Отмена', 'secondary');
-          cancel.addEventListener('click', () => {
-            anyPickerPresetId = undefined;
-            render();
-          });
-          actions.append(zoneSelect, confirm, cancel);
-        } else {
-          const choose = actionButton('Добавить…');
-          choose.addEventListener('click', () => {
-            anyPickerPresetId = preset.id;
-            render();
-          });
-          actions.append(choose);
-        }
+        const choose = actionButton('Добавить…');
+        choose.addEventListener('click', () => {
+          anyPickerPresetId = preset.id;
+          anyPickerZone = 'head';
+          render();
+        });
+        actions.append(choose);
       } else {
         const add = actionButton('Добавить на лист');
         add.addEventListener('click', () => void addEntries([{ kind: 'body', presetId: preset.id }]));
@@ -991,6 +1005,62 @@ export function createNechronicaCatalogUi(host: NechronicaCatalogUiHost): Nechro
     card.append(actions);
     if (pendingDelete?.kind === 'body' && pendingDelete.id === preset.id) card.append(renderDeleteConfirm());
     return card;
+  }
+
+  function renderZonePickerModal(data: NechronicaCatalog): HTMLElement | undefined {
+    if (!anyPickerPresetId) return undefined;
+    const preset = data.bodyPresets.find((entry) => entry.id === anyPickerPresetId && entry.placement === 'any' && entry.category !== 'basic');
+    if (!preset) {
+      anyPickerPresetId = undefined;
+      return undefined;
+    }
+
+    const backdrop = el('div', 'nechronica-catalog-zone-overlay');
+    backdrop.addEventListener('mousedown', (event) => {
+      if (event.target === backdrop) {
+        anyPickerPresetId = undefined;
+        render();
+      }
+    });
+
+    const modal = el('div', 'nechronica-catalog-zone-dialog');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', `Выбор области тела для «${preset.name}»`);
+
+    modal.append(el('h3', '', 'Выберите область тела'));
+    modal.append(el('p', 'panel-note', `«${preset.name}» можно установить в любую из подходящих областей:`));
+
+    const options = el('div', 'nechronica-catalog-zone-options');
+    options.setAttribute('role', 'radiogroup');
+    options.setAttribute('aria-label', 'Область тела');
+    for (const zone of ZONES) {
+      const option = actionButton(NECHRONICA_CATALOG_ZONE_LABELS[zone], zone === anyPickerZone ? '' : 'secondary');
+      option.setAttribute('role', 'radio');
+      option.setAttribute('aria-checked', String(zone === anyPickerZone));
+      option.addEventListener('click', () => {
+        anyPickerZone = zone;
+        render();
+      });
+      options.append(option);
+    }
+    modal.append(options);
+
+    const footer = el('div', 'nechronica-catalog-zone-actions');
+    const cancel = actionButton('Отмена', 'secondary');
+    cancel.addEventListener('click', () => {
+      anyPickerPresetId = undefined;
+      render();
+    });
+    const confirm = actionButton('Добавить');
+    confirm.addEventListener('click', () => {
+      void addEntries([{ kind: 'body', presetId: preset.id, zone: anyPickerZone }]);
+    });
+    footer.append(cancel, confirm);
+    modal.append(footer);
+
+    backdrop.append(modal);
+    return backdrop;
   }
 
   function renderDeleteConfirm(): HTMLElement {

@@ -586,13 +586,15 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
     case 'sheet:nechronica:catalog:add': {
       assertKeys(command, ['entries']);
-      const existingBasicPresetIds = new Set<string>();
+      const existingBasicCounts = new Map<string, number>();
       for (const zone of NECHRONICA_BODY_ZONES) {
         for (const part of data.bodyParts[zone]) {
-          if (typeof part.catalogPresetId === 'string') existingBasicPresetIds.add(part.catalogPresetId);
+          if (typeof part.catalogPresetId === 'string') {
+            existingBasicCounts.set(part.catalogPresetId, (existingBasicCounts.get(part.catalogPresetId) ?? 0) + 1);
+          }
         }
       }
-      const { additions, skipped } = resolveCatalogAdditions(store, identity, sheet, command.entries, existingBasicPresetIds);
+      const { additions, skipped } = resolveCatalogAdditions(store, identity, sheet, command.entries, existingBasicCounts);
       for (const addition of additions) {
         if (addition.kind === 'ability') {
           data.abilities.push(newAbility(addition.preset, store, identity, sheet.kind === 'token'));

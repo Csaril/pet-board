@@ -631,10 +631,7 @@ export function createClientModule(): SystemClientModule {
       nameInput.addEventListener('change', () => {
         void services().command('sheet:update', { id: sheet.id, changes: { characterName: nameInput.value } });
       });
-      const pick = el('button', 'secondary nechronica-portrait-button', 'Портрет');
-      pick.type = 'button';
-      pick.addEventListener('click', () => openGallery(sheet));
-      profileEditor.append(labeled('Имя персонажа', nameInput), pick, catalogUi.button());
+      profileEditor.append(labeled('Имя персонажа', nameInput), catalogUi.button());
       headerNode.append(profileEditor);
     }
     return headerNode;
