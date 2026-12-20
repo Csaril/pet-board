@@ -1915,10 +1915,9 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   -webkit-line-clamp: 3;
 }
 .nechronica-catalog-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
@@ -1926,7 +1925,7 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
 .nechronica-catalog-card-actions button,
 .nechronica-catalog-card-actions button.secondary,
 .nechronica-catalog-card-actions select {
-  width: auto;
+  width: 100%;
   height: 28px;
   margin: 0;
   padding: 0 8px;
@@ -1936,6 +1935,7 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .nechronica-catalog-card-actions button.nechronica-catalog-btn-add {
+  grid-column: 1 / -1;
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text);
@@ -1954,7 +1954,6 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   background: var(--surface-tertiary);
 }
 .nechronica-catalog-card-actions button.nechronica-catalog-btn-delete {
-  margin-left: auto;
   border: 1px solid var(--danger-border);
   background: transparent;
   color: var(--danger-text);
@@ -2073,7 +2072,6 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
   .nechronica-catalog-dialog { max-height: 94vh; }
   .nechronica-catalog-grid { grid-template-columns: 1fr; }
   .nechronica-catalog-form { grid-template-columns: 1fr; }
-  .nechronica-catalog-card-actions button.nechronica-catalog-btn-delete { margin-left: 0; }
 }
 
 /* Bleach-WTM neutral sheet skeleton: common name/portrait plus a reserved area. */
