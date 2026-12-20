@@ -1,9 +1,17 @@
-import type { BoardFontFamily, CharacterSheet } from '../../../shared/board.js';
+import type { BoardFontFamily, CharacterSheet, ImageCrop } from '../../../shared/board.js';
 import { BOARD_FONT_OPTIONS, isBoardFontFamily } from '../../../shared/fonts.js';
-import type { SystemClientContext, SystemClientModule, SystemSheetRenderOptions } from '../../client-contract.js';
-import { makeRowButton, makeSheetPortrait, makeStepper, sheetSection } from '../../../client/sheet-dom.js';
+import type {
+  SheetGalleryRequest,
+  SheetGalleryView,
+  SystemClientContext,
+  SystemClientModule,
+  SystemSheetRenderOptions,
+} from '../../client-contract.js';
+import { makeRowButton, makeSheetPortrait, makeStepper, sheetAssetCrop, sheetSection } from '../../../client/sheet-dom.js';
 import {
+  effectiveNechronicaGallery,
   isBrokenHeart,
+  nechronicaSelectedAssetId,
   NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
   NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
   NECHRONICA_DEFAULT_BODY_NAME_FONT,
@@ -16,6 +24,7 @@ import {
   type NechronicaBodyZone,
   type NechronicaDeployment,
   type NechronicaFetter,
+  type NechronicaImage,
   type NechronicaMemory,
   type NechronicaSheetData,
 } from './schema.js';
@@ -103,6 +112,7 @@ export function createClientModule(): SystemClientModule {
   let highlightedMemoryId: string | undefined;
   let focusedMemoryId: string | undefined;
   let previousMemoryIds: Set<string> | undefined;
+  let headerGalleryButton: HTMLButtonElement | undefined;
 
   const services = () => context!.services;
   const catalogUi = createNechronicaCatalogUi({
@@ -117,6 +127,189 @@ export function createClientModule(): SystemClientModule {
 
   function rerender(): void {
     services().renderSheet();
+  }
+
+  const cropFor = (assetId: string | null): ImageCrop | undefined =>
+    currentSheet && assetId ? sheetAssetCrop(currentSheet, assetId) : undefined;
+
+  function framedThumb(assetId: string | null, name: string, className: string, frameClass: string): HTMLElement {
+    const frame = el('span', frameClass);
+    frame.append(makeSheetPortrait(assetId, name, className, services().assetUrl, cropFor(assetId)));
+    return frame;
+  }
+
+  const findSheet = (sheetId: string): CharacterSheet | undefined =>
+    context?.services.getState().sheets?.find((entry) => entry.id === sheetId);
+
+  const imageLabel = (assetId: string): string =>
+    context?.services.getState().assets?.find((entry) => entry.id === assetId)?.originalName || 'Изображение';
+
+  const galleryFor = (sheet: CharacterSheet, data: NechronicaSheetData): NechronicaImage[] =>
+    effectiveNechronicaGallery(data, sheet.portraitAssetId, sheet.tokenAssetId);
+
+  const canManage = (sheet: CharacterSheet): boolean => {
+    const identity = context?.services.getIdentity();
+    if (!identity) return false;
+    return identity.role === 'gm' || sheet.assignedPlayerId === identity.participantId;
+  };
+
+  const saveGallery = async (
+    sheet: CharacterSheet,
+    assetIds: readonly string[],
+    selectedAssetId: string | null,
+    successMessage: string,
+  ): Promise<boolean> => {
+    if (!context) return false;
+    const unique = [...new Set(assetIds)];
+    if (sheet.kind === 'token' && (!unique.length || !selectedAssetId)) {
+      context.services.message('У токена должно оставаться активное изображение.', true);
+      return false;
+    }
+    if (selectedAssetId && !unique.includes(selectedAssetId)) {
+      context.services.message('Активное изображение должно входить в галерею листа.', true);
+      return false;
+    }
+    const result = await context.services.commandResult('sheet:nechronica:images:set', {
+      sheetId: sheet.id,
+      assetIds: unique,
+      selectedAssetId,
+    });
+    if (result === undefined) return false;
+    context.services.message(successMessage);
+    return true;
+  };
+
+  const openGallery = (initialSheet: CharacterSheet, onSelected?: (assetId: string) => void): void => {
+    if (!context) return;
+    const view = (): SheetGalleryView => {
+      const sheet = findSheet(initialSheet.id) ?? initialSheet;
+      let data: NechronicaSheetData;
+      try { data = parseNechronicaSheetData(sheet.systemData); }
+      catch { return { images: [], selectedAssetId: nechronicaSelectedAssetId(sheet), canEdit: false }; }
+      return {
+        images: galleryFor(sheet, data).map((image) => ({
+          assetId: image.assetId,
+          label: imageLabel(image.assetId),
+          ...(image.crop ? { crop: image.crop } : {}),
+        })),
+        selectedAssetId: nechronicaSelectedAssetId(sheet),
+        canEdit: canManage(sheet),
+      };
+    };
+
+    const request: SheetGalleryRequest = {
+      getView: view,
+      add() {
+        const sheet = findSheet(initialSheet.id) ?? initialSheet;
+        const data = parseNechronicaSheetData(sheet.systemData);
+        const currentIds = galleryFor(sheet, data).map((image) => image.assetId);
+        context?.services.openSheetGalleryPicker({
+          selectedAssetIds: currentIds,
+          select(assetIds) {
+            const current = findSheet(initialSheet.id) ?? initialSheet;
+            const unique = [...new Set(assetIds)];
+            const selected = nechronicaSelectedAssetId(current);
+            const nextSelected = selected && unique.includes(selected) ? selected : unique[0] ?? null;
+            void saveGallery(current, unique, nextSelected, 'Галерея листа обновлена.');
+          },
+        });
+      },
+      select(assetId) {
+        const sheet = findSheet(initialSheet.id) ?? initialSheet;
+        const data = parseNechronicaSheetData(sheet.systemData);
+        const ids = galleryFor(sheet, data).map((image) => image.assetId);
+        if (!ids.includes(assetId)) return;
+        void (async () => {
+          const ok = await saveGallery(sheet, ids, assetId, 'Активное изображение обновлено.');
+          if (ok) onSelected?.(assetId);
+        })();
+      },
+      remove(assetId) {
+        const sheet = findSheet(initialSheet.id) ?? initialSheet;
+        const data = parseNechronicaSheetData(sheet.systemData);
+        const images = galleryFor(sheet, data);
+        if (!images.some((image) => image.assetId === assetId)) return;
+        const remaining = images.filter((image) => image.assetId !== assetId).map((image) => image.assetId);
+        const selected = nechronicaSelectedAssetId(sheet);
+        if (assetId === selected) {
+          if (remaining.length) {
+            context?.services.message('Сначала выберите другое изображение активным.', true);
+            return;
+          }
+          if (sheet.kind === 'token') {
+            context?.services.message('У токена должно оставаться активное изображение.', true);
+            return;
+          }
+        }
+        const nextSelected = assetId === selected ? null : selected;
+        void saveGallery(sheet, remaining, nextSelected, 'Изображение откреплено от листа.');
+      },
+      crop(assetId, nextCrop) {
+        const sheet = findSheet(initialSheet.id) ?? initialSheet;
+        void (async () => {
+          const result = await context?.services.commandResult('sheet:nechronica:image:crop', {
+            sheetId: sheet.id,
+            assetId,
+            crop: nextCrop,
+          });
+          if (result !== undefined) {
+            context?.services.message(nextCrop ? 'Кадрирование сохранено.' : 'Кадрирование сброшено.');
+          }
+        })();
+      },
+    };
+
+    context.services.openSheetGallery(request);
+  };
+
+  function removeHeaderGalleryButton(): void {
+    headerGalleryButton?.remove();
+    headerGalleryButton = undefined;
+  }
+
+  function createGalleryIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.classList.add('nechronica-header-gallery-icon');
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('x', '3');
+    rect.setAttribute('y', '3');
+    rect.setAttribute('width', '18');
+    rect.setAttribute('height', '18');
+    rect.setAttribute('rx', '2');
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '9');
+    circle.setAttribute('cy', '9');
+    circle.setAttribute('r', '2');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21');
+    svg.append(rect, circle, path);
+    return svg;
+  }
+
+  function renderHeaderGallery(sheet: CharacterSheet, data: NechronicaSheetData): void {
+    const host = context?.elements.sheetHeaderActions;
+    if (!host) return;
+    if (!headerGalleryButton || headerGalleryButton.parentElement !== host) {
+      headerGalleryButton?.remove();
+      headerGalleryButton = el('button', 'secondary nechronica-header-gallery');
+      headerGalleryButton.type = 'button';
+      headerGalleryButton.setAttribute('aria-haspopup', 'dialog');
+      host.append(headerGalleryButton);
+    }
+    const count = galleryFor(sheet, data).length;
+    headerGalleryButton.replaceChildren(createGalleryIcon());
+    if (count) headerGalleryButton.append(el('span', 'nechronica-header-gallery-count', String(count)));
+    headerGalleryButton.title = count ? `Изображения (${count})` : 'Изображения';
+    headerGalleryButton.setAttribute('aria-label', count ? `Открыть галерею изображений персонажа: ${count}` : 'Открыть галерею изображений персонажа');
+    headerGalleryButton.onclick = () => openGallery(sheet);
   }
 
   function toggleExpanded(key: string): void {
@@ -273,7 +466,7 @@ export function createClientModule(): SystemClientModule {
     if (!editor) return undefined;
     const section = sheetSection(editorTitle(), 'nechronica-editor');
     const assetRow = el('div', 'nechronica-editor-asset');
-    assetRow.append(makeSheetPortrait(editor.assetId, editor.values.name || 'Изображение', 'nechronica-editor-thumb', services().assetUrl));
+    assetRow.append(framedThumb(editor.assetId, editor.values.name || 'Изображение', 'nechronica-editor-thumb', 'nechronica-editor-thumb-frame'));
     const assetButton = el('button', 'secondary', editor.assetId ? 'Сменить изображение' : 'Выбрать изображение');
     assetButton.type = 'button';
     assetButton.addEventListener('click', pickAsset);
@@ -440,10 +633,7 @@ export function createClientModule(): SystemClientModule {
       });
       const pick = el('button', 'secondary nechronica-portrait-button', 'Портрет');
       pick.type = 'button';
-      pick.addEventListener('click', () => services().openSheetAssetPicker({
-        currentAssetId: sheet.portraitAssetId,
-        select(assetId) { void services().command('sheet:update', { id: sheet.id, changes: { portraitAssetId: assetId } }); },
-      }));
+      pick.addEventListener('click', () => openGallery(sheet));
       profileEditor.append(labeled('Имя персонажа', nameInput), pick, catalogUi.button());
       headerNode.append(profileEditor);
     }
@@ -518,7 +708,7 @@ export function createClientModule(): SystemClientModule {
 
   function imageCell(assetId: string | null): HTMLTableCellElement {
     const cell = el('td', 'nechronica-image-cell');
-    cell.append(makeSheetPortrait(assetId, 'Изображение', 'nechronica-row-thumb', services().assetUrl));
+    cell.append(framedThumb(assetId, 'Изображение', 'nechronica-row-thumb', 'nechronica-row-thumb-frame'));
     return cell;
   }
 
@@ -820,7 +1010,7 @@ export function createClientModule(): SystemClientModule {
         focusFound = true;
       }
       const image = el('div', 'nechronica-memory-image');
-      image.append(makeSheetPortrait(memory.imageAssetId, memory.name || 'Воспоминание', 'nechronica-memory-thumb', services().assetUrl));
+      image.append(makeSheetPortrait(memory.imageAssetId, memory.name || 'Воспоминание', 'nechronica-memory-thumb', services().assetUrl, cropFor(memory.imageAssetId)));
       const name = el('div', 'nechronica-memory-name');
       const nameButton = referenceButton(memory.name || 'Воспоминание', 'memory', memory.id);
       services().applyFont(nameButton, memory.fontFamily);
@@ -928,6 +1118,7 @@ export function createClientModule(): SystemClientModule {
 
     dispose() {
       catalogUi.dispose();
+      removeHeaderGalleryButton();
       controls?.remove();
       controls = undefined;
       actorSelect = undefined;
@@ -973,6 +1164,7 @@ export function createClientModule(): SystemClientModule {
       try {
         data = parseNechronicaSheetData(sheet.systemData);
       } catch (error) {
+        removeHeaderGalleryButton();
         container.replaceChildren();
         const section = sheetSection('Лист персонажа', 'sheet-schema-error');
         const note = el('p', 'panel-note error-text');
@@ -986,6 +1178,7 @@ export function createClientModule(): SystemClientModule {
         return;
       }
       container.replaceChildren();
+      renderHeaderGallery(sheet, data);
       container.append(header(sheet, data, options), renderTabs(tabs));
       const body = el('div', 'nechronica-tab-body');
       if (activeTab === 'Способности') body.append(renderAbilities(data, options));
@@ -994,6 +1187,17 @@ export function createClientModule(): SystemClientModule {
       else if (activeTab === 'Инфо') body.append(renderInfo(data, options));
       else body.append(renderMemories(data, options));
       container.append(body);
+    },
+    openTokenImagePicker(sheetId: string, onSelected?: (assetId: string) => void): boolean {
+      if (!context) return false;
+      const sheet = findSheet(sheetId);
+      if (!sheet || sheet.systemId !== 'nechronica' || !canManage(sheet)) return false;
+      let data: NechronicaSheetData;
+      try { data = parseNechronicaSheetData(sheet.systemData); }
+      catch { return false; }
+      if (!galleryFor(sheet, data).length) return false;
+      openGallery(sheet, onSelected);
+      return true;
     },
     openCatalog() {
       catalogUi.openList();

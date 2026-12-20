@@ -413,6 +413,24 @@ const pendingCommands = new Map<string, PendingCommand>();
 /** Revision of authoritative WebSocket frames, used to reject stale HTTP snapshots. */
 const boardRevision = new BoardRevision();
 
+/** Systems whose sheet owns a room-asset gallery with per-image crops. */
+function sheetUsesGallery(sheet: { systemId?: string } | undefined): boolean {
+  return sheet?.systemId === 'bleach-wtm' || sheet?.systemId === 'nechronica';
+}
+
+/** Crop-only portion of sheet data, used to refresh lists after a crop edit. */
+function sheetGalleryCropSignature(sheet: CharacterSheet | undefined): string {
+  if (!sheet) return '';
+  const images = (sheet.systemData as { images?: unknown } | null)?.images;
+  if (!Array.isArray(images)) return '';
+  return images.map((entry) => {
+    if (!entry || typeof entry !== 'object') return '';
+    const image = entry as { assetId?: unknown; crop?: { x?: unknown; y?: unknown; zoom?: unknown } };
+    if (!image.crop) return `${String(image.assetId ?? '')}:`;
+    return `${String(image.assetId ?? '')}:${String(image.crop.x ?? '')},${String(image.crop.y ?? '')},${String(image.crop.zoom ?? '')}`;
+  }).join(';');
+}
+
 function showConnection(label: string, state: 'online' | 'reconnecting' | 'offline') {
   connectionStatus.className = `status ${state}`;
   connectionStatus.querySelector('span')!.textContent = label;
@@ -711,21 +729,21 @@ function connect() {
       // the open NPC panel reflects the update without a full room reload.
       if (openSheetOverride?.id === updated.id) openSheetOverride = updated;
       renderSheetsCatalog();
-      if (outcome.linkedTokenChanged) {
+      const gallerySheet = sheetUsesGallery(updated);
+      if (outcome.linkedTokenChanged || gallerySheet) {
         renderTokensLibrary();
         drawObjects();
-        if (tokenDialog.open) {
-          const linkedSheet = tokenDialogGallerySheet();
-          if (linkedSheet) {
-            selectedTokenAssetId = linkedSheet.portraitAssetId ?? linkedSheet.tokenAssetId ?? undefined;
-            updateTokenDialogPreview();
-          }
+      }
+      if (tokenDialog.open) {
+        const linkedSheet = tokenDialogGallerySheet();
+        if (linkedSheet && (outcome.linkedTokenChanged || linkedSheet.id === updated.id)) {
+          selectedTokenAssetId = linkedSheet.portraitAssetId ?? linkedSheet.tokenAssetId ?? undefined;
+          updateTokenDialogPreview();
         }
-      } else if (updated.systemId === 'bleach-wtm') {
-        drawObjects();
       }
       if (cocPlayerSidebarOpen && isCocPlayer()) syncCocPlayerSheetPanel();
       else if (openSheetId === updated.id) renderSheetPanel();
+      if (sheetGalleryDialog.open) renderSheetGallery();
       return;
     }
     if (message.type !== 'room:state' || !message.identity) return;
@@ -1445,7 +1463,7 @@ function drawObjects() {
       const defeated = token.statuses.includes('defeated');
       if (token.assetId) {
         const linkedSheet = token.sheetId ? roomState?.sheets?.find((entry) => entry.id === token.sheetId) : undefined;
-        const customCrop = linkedSheet?.systemId === 'bleach-wtm' ? sheetAssetCrop(linkedSheet, token.assetId) : undefined;
+        const customCrop = sheetUsesGallery(linkedSheet) ? sheetAssetCrop(linkedSheet, token.assetId) : undefined;
         const crop = tokenCoverCrop(asset, token.width, token.height, customCrop);
         const bitmap = cachedImage(token.assetId);
         const image = new Konva.Image({
@@ -2099,7 +2117,7 @@ function updateSelectionControls() {
     const tokenSheet = token.sheetId ? roomState?.sheets.find((sheet) => sheet.id === token.sheetId) : undefined;
     select<HTMLButtonElement>('#token-change-image').hidden = !canEditToken
       || !tokenSheet
-      || tokenSheet.systemId !== 'bleach-wtm'
+      || !sheetUsesGallery(tokenSheet)
       || !systemHost.instance?.openTokenImagePicker;
     select<HTMLButtonElement>('#token-remove').hidden = identity?.role !== 'gm'
       && (token.ownerId === null || token.ownerId !== identity?.participantId);
@@ -3414,8 +3432,12 @@ function makeCreateSheetButton(): HTMLButtonElement {
 function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'sheet-catalog-item';
-  const portraitCrop = sheet.systemId === 'bleach-wtm' ? sheetAssetCrop(sheet, sheet.portraitAssetId) : undefined;
+  const gallerySheet = sheetUsesGallery(sheet);
+  const portraitCrop = gallerySheet ? sheetAssetCrop(sheet, sheet.portraitAssetId) : undefined;
   const portrait = makeSheetPortrait(sheet.portraitAssetId, sheet.characterName || 'Без имени', 'sheet-catalog-portrait', assetUrl, portraitCrop);
+  const portraitNode = gallerySheet
+    ? (() => { const frame = document.createElement('span'); frame.className = 'sheet-catalog-portrait-frame'; frame.append(portrait); return frame; })()
+    : portrait;
   const copy = document.createElement('div');
   copy.className = 'sheet-catalog-copy';
   const owner = document.createElement('span');
@@ -3426,7 +3448,7 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   character.textContent = sheet.characterName || 'Без имени';
   applyBoardFont(character, sheet.fontFamily);
   copy.append(owner, character);
-  item.append(portrait, copy);
+  item.append(portraitNode, copy);
   const actions = document.createElement('div');
   actions.className = 'sheet-catalog-actions';
   const open = document.createElement('button');
@@ -3515,6 +3537,7 @@ function sheetsCatalogStateSignature(): string {
       sheet.id,
       sheet.characterName,
       sheet.portraitAssetId ?? '',
+      sheetUsesGallery(sheet) ? sheetGalleryCropSignature(sheet) : '',
       sheet.fontFamily,
       sheet.assignedPlayerId ?? '',
       sheet.assignedPlayerName ?? '',
@@ -3595,11 +3618,14 @@ function updateTokenUi(): void {
 function updateTokenDialogPreview(): void {
   const image = select<HTMLImageElement>('#token-image-preview');
   const fallback = select<HTMLElement>('#token-image-fallback');
+  const gallerySheet = tokenDialogGallerySheet();
   if (selectedTokenAssetId) {
     image.src = assetUrl(selectedTokenAssetId);
+    applyImageCropStyle(image, gallerySheet ? sheetAssetCrop(gallerySheet, selectedTokenAssetId) : undefined);
     image.hidden = false;
     fallback.hidden = true;
   } else {
+    applyImageCropStyle(image, undefined);
     image.removeAttribute('src');
     image.hidden = true;
     fallback.hidden = false;
@@ -3613,7 +3639,7 @@ function openTokenDialog(mode: 'create' | 'edit', token?: NechronicaToken): void
   const linkedSheet = mode === 'edit' && token
     ? roomState?.sheets.find((sheet) => sheet.id === token.sheetId)
     : undefined;
-  const galleryDriven = linkedSheet?.systemId === 'bleach-wtm';
+  const galleryDriven = sheetUsesGallery(linkedSheet);
   selectedTokenAssetId = galleryDriven
     ? linkedSheet?.portraitAssetId ?? linkedSheet?.tokenAssetId ?? undefined
     : mode === 'edit' ? token?.assetId : undefined;
@@ -3632,7 +3658,7 @@ function tokenDialogGallerySheet(): CharacterSheet | undefined {
   const token = roomState?.tokens?.find((entry) => entry.id === editingTokenId);
   if (!token) return undefined;
   const sheet = roomState?.sheets.find((entry) => entry.id === token.sheetId);
-  return sheet?.systemId === 'bleach-wtm' ? sheet : undefined;
+  return sheetUsesGallery(sheet) ? sheet : undefined;
 }
 
 async function saveTokenDialog(): Promise<void> {
@@ -3719,6 +3745,7 @@ async function placeTokenOnBoard(token: NechronicaToken): Promise<void> {
 function tokensLibraryStateSignature(): string {
   const tokens = roomState?.tokens || [];
   const folders = roomState?.tokenFolders || [];
+  const sheetsById = new Map((roomState?.sheets || []).map((sheet) => [sheet.id, sheet]));
   const current = currentScene();
   const placedIds = (list: BoardToken[]) => [...new Set(list.map((entry) => entry.tokenId ?? ''))].sort().join('\u0002');
   return [
@@ -3733,6 +3760,7 @@ function tokensLibraryStateSignature(): string {
       token.sheetId,
       token.folderId ?? '',
       token.visibleToPlayers ? '1' : '0',
+      sheetUsesGallery(sheetsById.get(token.sheetId)) ? sheetGalleryCropSignature(sheetsById.get(token.sheetId)) : '',
     ].join('\u0001')).join('\u0002'),
     folders.map((folder) => [folder.id, folder.name, folder.orderIndex].join('\u0001')).join('\u0002'),
     placedIds(currentSceneTokens()),
@@ -3778,8 +3806,14 @@ function renderTokensLibrary(): void {
     thumb.src = assetUrl(token.assetId);
     thumb.alt = '';
     const linkedSheet = token.sheetId ? roomState?.sheets?.find((entry) => entry.id === token.sheetId) : undefined;
-    if (linkedSheet?.systemId === 'bleach-wtm') {
+    const gallerySheet = sheetUsesGallery(linkedSheet);
+    let thumbNode: HTMLElement = thumb;
+    if (gallerySheet && linkedSheet) {
       applyImageCropStyle(thumb, sheetAssetCrop(linkedSheet, token.assetId));
+      const frame = document.createElement('span');
+      frame.className = 'token-library-thumb-frame';
+      frame.append(thumb);
+      thumbNode = frame;
     }
     const copy = document.createElement('div');
     copy.className = 'token-library-copy';
@@ -3792,7 +3826,7 @@ function renderTokensLibrary(): void {
       badge.textContent = placed ? 'На этой сцене' : 'На другой сцене';
       copy.append(badge);
     }
-    identityBlock.append(thumb, copy);
+    identityBlock.append(thumbNode, copy);
     const actions = document.createElement('div');
     actions.className = 'token-library-actions';
     const open = document.createElement('button');
@@ -4574,7 +4608,7 @@ function renderSheetPanel() {
     }
     applyImageCropStyle(
       sheetPortrait,
-      sheet.systemId === 'bleach-wtm' ? sheetAssetCrop(sheet, sheet.portraitAssetId) : undefined,
+      sheetUsesGallery(sheet) ? sheetAssetCrop(sheet, sheet.portraitAssetId) : undefined,
     );
     sheetPortrait.alt = `Портрет ${sheet.characterName || sheet.assignedPlayerName || sheet.creatorName}`;
     sheetPortrait.hidden = false;

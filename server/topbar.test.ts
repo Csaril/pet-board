@@ -47,6 +47,8 @@ test('topbar: three zones and a shared create menu for GM and players', async (t
     const moreMenu = sliceBetween(indexSource, '<div id="topbar-more-menu"', '<button id="leave"');
     assert.match(moreMenu, /id="notes-toggle"/);
     assert.match(moreMenu, /id="library-toggle"/);
+    assert.match(moreMenu, /id="system-catalog-open"/);
+    assert.match(moreMenu, /id="drawing-toggle"/);
     assert.match(moreMenu, /id="topbar-more-static"/);
   });
 

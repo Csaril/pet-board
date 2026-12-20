@@ -5,10 +5,12 @@ import { BoardCommandError, SYSTEM_MISMATCH } from '../../board.js';
 import type { Identity, RoomStore } from '../../store.js';
 import {
   createDefaultNechronicaSheetData,
+  effectiveNechronicaGallery,
   isCurrentNechronicaSheetData,
   isNechronicaBodyZone,
   isNechronicaDeployment,
   migrateNechronicaSheetData,
+  nechronicaSelectedAssetId,
   NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
   NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
   NECHRONICA_DEFAULT_BODY_NAME_FONT,
@@ -17,6 +19,7 @@ import {
   NECHRONICA_BODY_ZONES,
   NECHRONICA_LIMITS,
   NECHRONICA_SHEET_SCHEMA_VERSION,
+  type NechronicaImage,
   NechronicaSheetSchemaError,
   parseNechronicaSheetData,
   type NechronicaAbility,
@@ -27,6 +30,7 @@ import {
   type NechronicaMemory,
   type NechronicaSheetData,
 } from '../../../src/modules/system/nechronica/schema.js';
+import { parseImageCrop } from '../../../src/modules/system/bleach-wtm/schema.js';
 import {
   calculateNechronicaRoll,
   NECHRONICA_BONUS_LIMIT,
@@ -317,6 +321,34 @@ function applyMemoryChanges(
   return next;
 }
 
+function readAssetIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > NECHRONICA_LIMITS.maxGalleryImages) {
+    throw new BoardCommandError('Галерея изображений Nechronica содержит недопустимый список.');
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !entry || entry.length > 64) {
+      throw new BoardCommandError('Галерея изображений Nechronica содержит недопустимый ресурс.');
+    }
+    if (seen.has(entry)) throw new BoardCommandError('Одно и то же изображение нельзя добавить в галерею дважды.');
+    seen.add(entry);
+    result.push(entry);
+  }
+  return result;
+}
+
+function readSelectedImage(value: unknown, assetIds: readonly string[]): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !value || value.length > 64) {
+    throw new BoardCommandError('Выберите активное изображение из галереи листа.');
+  }
+  if (!assetIds.includes(value)) {
+    throw new BoardCommandError('Активное изображение отсутствует в галерее листа.');
+  }
+  return value;
+}
+
 /* ---------- History reference cards ---------- */
 
 function referenceForAbility(ability: NechronicaAbility): SheetReferenceSnapshot {
@@ -574,6 +606,55 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       context.result = { added: additions.length, skipped };
       return true;
     }
+    case 'sheet:nechronica:images:set': {
+      assertKeys(command, ['assetIds', 'selectedAssetId']);
+      if (!owns(command, 'assetIds') || !owns(command, 'selectedAssetId')) {
+        throw new BoardCommandError('Команда галереи должна содержать список изображений и активное изображение.');
+      }
+      const assetIds = readAssetIds(command.assetIds);
+      for (const assetId of assetIds) {
+        if (!store.getAsset(assetId) || !store.canReadAsset(assetId, identity)) {
+          throw new BoardCommandError('Изображение недоступно в этой комнате.');
+        }
+      }
+      const selectedAssetId = readSelectedImage(command.selectedAssetId, assetIds);
+      if (sheet.kind === 'token' && !selectedAssetId) {
+        throw new BoardCommandError('У токена должно оставаться активное изображение.');
+      }
+      const byAssetId = new Map(
+        effectiveNechronicaGallery(data, sheet.portraitAssetId, sheet.tokenAssetId)
+          .map((image) => [image.assetId, image]),
+      );
+      const images: NechronicaImage[] = assetIds.map((assetId) => {
+        const existing = byAssetId.get(assetId);
+        return existing ? { ...existing, assetId } : { id: randomUUID(), assetId };
+      });
+      store.updateSheet(sheet.id, { systemData: { ...data, images }, portraitAssetId: selectedAssetId, tokenAssetId: null });
+      context.result = { images, selectedAssetId };
+      return true;
+    }
+    case 'sheet:nechronica:image:crop': {
+      assertKeys(command, ['assetId', 'crop']);
+      const assetId = assetIdValue(command.assetId, store, identity, 'Изображение');
+      if (!assetId) throw new BoardCommandError('Укажите изображение для кадрирования.');
+      const gallery = effectiveNechronicaGallery(data, sheet.portraitAssetId, sheet.tokenAssetId);
+      if (!gallery.some((image) => image.assetId === assetId)) {
+        throw new BoardCommandError('Изображение не входит в галерею этого листа.');
+      }
+      let nextCrop: ReturnType<typeof parseImageCrop> = undefined;
+      if (command.crop !== null) {
+        nextCrop = parseImageCrop(command.crop);
+        if (!nextCrop) throw new BoardCommandError('Некорректные параметры кадрирования.');
+      }
+      const images: NechronicaImage[] = gallery.map((image) => {
+        if (image.assetId !== assetId) return image;
+        const { crop: _previousCrop, ...rest } = image;
+        return nextCrop ? { ...rest, id: image.id, assetId: image.assetId, crop: nextCrop } : { ...rest, id: image.id, assetId: image.assetId };
+      });
+      store.updateSheet(sheet.id, { systemData: { ...data, images } });
+      context.result = { assetId, crop: nextCrop ?? null };
+      return true;
+    }
     case 'sheet:nechronica:create': {
       assertKeys(command, ['collection', 'zone', 'item']);
       const collection = collectionValue(command.collection);
@@ -758,6 +839,14 @@ function verifyRoomSheets(context: SystemRoomVerificationContext): string[] {
       if (data.schemaVersion !== target.schemaVersion) {
         problems.push(`${label}: схема после разбора ${data.schemaVersion}, ожидается ${target.schemaVersion}.`);
       }
+      const selected = nechronicaSelectedAssetId(sheet);
+      const gallery = effectiveNechronicaGallery(data, sheet.portraitAssetId, sheet.tokenAssetId);
+      if (selected && !gallery.some((image) => image.assetId === selected)) {
+        problems.push(`${label}: активное изображение отсутствует в галерее.`);
+      }
+      if (sheet.kind === 'token' && !selected) {
+        problems.push(`${label}: у токена нет активного изображения.`);
+      }
     } catch (error) {
       problems.push(`${label}: ${error instanceof Error ? error.message : 'не удалось разобрать данные.'}`);
     }
@@ -883,6 +972,60 @@ const serverModule: SystemServerModule = {
       systemData: createDefaultNechronicaSheetData(),
     };
   },
+
+  prepareTokenSheet(defaults, assetId) {
+    const data = parseNechronicaSheetData(defaults.systemData);
+    return {
+      systemData: { ...data, images: [{ id: randomUUID(), assetId }] } satisfies NechronicaSheetData,
+      portraitAssetId: assetId,
+      tokenAssetId: null,
+    };
+  },
+
+  validatePortraitAsset(sheet) {
+    requireNechronicaSheet(sheet);
+    // The core already checked that the asset is accessible. The effective
+    // gallery shows the selected portrait even when it predates `images`, so
+    // old sheets and the direct portrait picker remain compatible.
+  },
+
+  applyTokenImage(sheet, assetId) {
+    requireNechronicaSheet(sheet);
+    const data = readData(sheet);
+    const gallery = effectiveNechronicaGallery(data, sheet.portraitAssetId, sheet.tokenAssetId);
+    const images = gallery.some((image) => image.assetId === assetId)
+      ? gallery
+      : [...gallery, { id: randomUUID(), assetId }];
+    return {
+      tokenAssetId: null,
+      portraitAssetId: assetId,
+      systemData: { ...data, images } satisfies NechronicaSheetData,
+    };
+  },
+
+  duplicateSheetData(value) {
+    const data = parseNechronicaSheetData(value);
+    const bodyParts = Object.fromEntries(NECHRONICA_BODY_ZONES.map((zone) => [
+      zone,
+      data.bodyParts[zone].map((entry) => ({
+        ...entry,
+        id: randomUUID(),
+        used: false,
+        destroyed: false,
+        hidden: true,
+      })),
+    ])) as NechronicaSheetData['bodyParts'];
+    return {
+      ...data,
+      profile: { ...data.profile, currentAp: data.profile.maxAp },
+      images: data.images.map((entry) => ({ ...entry, id: randomUUID() })),
+      abilities: data.abilities.map((entry) => ({ ...entry, id: randomUUID(), used: false, hidden: true })),
+      bodyParts,
+      fetters: data.fetters.map((entry) => ({ ...entry, id: randomUUID() })),
+      memories: data.memories.map((entry) => ({ ...entry, id: randomUUID() })),
+    } satisfies NechronicaSheetData;
+  },
+
   applySheetChanges,
   executeSheetCommand,
   migrateRoomSheets,

@@ -311,6 +311,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:experience:update',
     'sheet:bleach:experience:delete',
     'sheet:bleach:catalog:add',
+    'sheet:nechronica:images:set',
+    'sheet:nechronica:image:crop',
   ]);
 
   const sendSheetUpdatedToRoom = (roomId: string, sheetId: string): void => {

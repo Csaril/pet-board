@@ -10,8 +10,16 @@
  * fields (such as the per-entry typography preferences) are read with defaults
  * and preserved by older builds, so they keep the current version.
  */
-import type { BoardFontFamily } from '../../../shared/board.js';
+import type { BoardFontFamily, ImageCrop } from '../../../shared/board.js';
 import { isBoardFontFamily } from '../../../shared/fonts.js';
+import { parseImageCrop } from '../bleach-wtm/schema.js';
+
+export interface NechronicaImage {
+  id: string;
+  assetId: string;
+  crop?: ImageCrop;
+  [key: string]: unknown;
+}
 
 export const NECHRONICA_SHEET_SCHEMA_VERSION = 3;
 
@@ -143,6 +151,8 @@ export interface NechronicaSheetData {
   fetters: NechronicaFetter[];
   info: NechronicaInfo;
   memories: NechronicaMemory[];
+  /** Character gallery. One entry is active through the core portrait field. */
+  images: NechronicaImage[];
   [key: string]: unknown;
 }
 
@@ -166,6 +176,7 @@ export const NECHRONICA_LIMITS = {
   premonition: 2000,
   notes: 20000,
   number: 1_000_000_000,
+  maxGalleryImages: 50,
 } as const;
 
 export function isNechronicaBodyZone(value: unknown): value is NechronicaBodyZone {
@@ -198,6 +209,7 @@ export function createDefaultNechronicaSheetData(): NechronicaSheetData {
       notes: '',
     },
     memories: [],
+    images: [],
   };
 }
 
@@ -244,13 +256,14 @@ function uniqueId(value: unknown, index: number, seen: Set<string>): string {
   return next;
 }
 
-const SHEET_KEYS = ['schemaVersion', 'profile', 'abilities', 'bodyParts', 'fetters', 'info', 'memories'] as const;
+const SHEET_KEYS = ['schemaVersion', 'profile', 'abilities', 'bodyParts', 'fetters', 'info', 'memories', 'images'] as const;
 const PROFILE_KEYS = ['maxAp', 'currentAp', 'deployment', 'approval'] as const;
 const INFO_KEYS = ['position', 'mainClass', 'secondaryClass', 'premonition', 'armaments', 'mutations', 'enhancements', 'notes'] as const;
 const ABILITY_KEYS = ['id', 'imageAssetId', 'name', 'source', 'type', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'effectFontFamily', 'used', 'hidden'] as const;
 const BODY_PART_KEYS = ['id', 'imageAssetId', 'name', 'timing', 'cost', 'range', 'effect', 'nameFontFamily', 'used', 'destroyed', 'hidden'] as const;
 const FETTER_KEYS = ['id', 'imageAssetId', 'target', 'fetter', 'madness', 'description', 'nameFontFamily', 'spentMadness'] as const;
 const MEMORY_KEYS = ['id', 'imageAssetId', 'name', 'number', 'content', 'fontFamily'] as const;
+const IMAGE_KEYS = ['id', 'assetId', 'crop'] as const;
 
 /** Copies fields this build does not know about instead of discarding them. */
 function copyUnknown(source: Record<string, unknown>, known: readonly string[], target: Record<string, unknown>): void {
@@ -330,6 +343,26 @@ function parseMemory(value: unknown, index: number, seen: Set<string>): Nechroni
   return parsed;
 }
 
+function parseImages(value: unknown): NechronicaImage[] {
+  if (!Array.isArray(value)) return [];
+  const images: NechronicaImage[] = [];
+  const seenAssetIds = new Set<string>();
+  const seenIds = new Set<string>();
+  value.forEach((entry, index) => {
+    if (!isRecord(entry)) return;
+    const imageAssetId = assetId(entry.assetId);
+    if (!imageAssetId || seenAssetIds.has(imageAssetId)) return;
+    const id = uniqueId(entry.id, index, seenIds);
+    seenAssetIds.add(imageAssetId);
+    const parsed: NechronicaImage = { id, assetId: imageAssetId };
+    const crop = parseImageCrop(entry.crop);
+    if (crop) parsed.crop = crop;
+    copyUnknown(entry, IMAGE_KEYS, parsed);
+    images.push(parsed);
+  });
+  return images;
+}
+
 function parseList<T>(value: unknown, parse: (entry: unknown, index: number, seen: Set<string>) => T | undefined): T[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -344,7 +377,8 @@ function parseList<T>(value: unknown, parse: (entry: unknown, index: number, see
 /**
  * True when the payload is already a complete current-schema sheet. This lets
  * the migration skip a rewrite (and keep byte-identical JSON) when only the
- * module version changed but the sheet format did not.
+ * module version changed but the sheet format did not. `images` stays optional
+ * so a current sheet written before the gallery existed is not rewritten.
  */
 export function isCurrentNechronicaSheetData(value: unknown): boolean {
   if (!isRecord(value)) return false;
@@ -436,6 +470,7 @@ export function migrateNechronicaSheetData(value: unknown): NechronicaSheetData 
     fetters: parseList(source.fetters, parseFetter),
     info: parsedInfo,
     memories: parseList(source.memories, parseMemory),
+    images: parseImages(source.images),
   };
   copyUnknown(source, SHEET_KEYS, parsed as Record<string, unknown>);
   return parsed;
@@ -450,6 +485,33 @@ export function migrateNechronicaSheetData(value: unknown): NechronicaSheetData 
  */
 export function parseNechronicaSheetData(value: unknown): NechronicaSheetData {
   return migrateNechronicaSheetData(value);
+}
+
+/**
+ * Effective gallery used by the client and validation. The stored portrait and
+ * a legacy token image are also available even when they predate the gallery,
+ * which makes the additive migration transparent for old Nechronica sheets.
+ */
+export function effectiveNechronicaGallery(
+  data: NechronicaSheetData,
+  portraitAssetId: string | null,
+  tokenAssetId: string | null = null,
+): NechronicaImage[] {
+  const images = data.images.map((image) => ({ ...image }));
+  if (portraitAssetId && !images.some((image) => image.assetId === portraitAssetId)) {
+    images.unshift({ id: portraitAssetId, assetId: portraitAssetId });
+  }
+  if (tokenAssetId && !images.some((image) => image.assetId === tokenAssetId)) {
+    images.push({ id: tokenAssetId, assetId: tokenAssetId });
+  }
+  return images;
+}
+
+/** Single active image for the sheet, portrait and token, including legacy rows. */
+export function nechronicaSelectedAssetId(
+  sheet: { portraitAssetId: string | null; tokenAssetId: string | null },
+): string | null {
+  return sheet.portraitAssetId ?? sheet.tokenAssetId;
 }
 
 /** True when all four madness boxes of a fetter are spent. */

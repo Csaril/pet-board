@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -262,6 +262,14 @@ test('catalog images participate in asset usage and follow visibility', () =>
     assert.equal(store.canReadAsset('asset-catalog-hidden', player), false);
     assert.equal(store.canReadAsset('asset-catalog-hidden', gm), true);
   }));
+
+test('Nechronica catalog entry opens the shared catalog list', () => {
+  const client = readFileSync('src/modules/system/nechronica/client-1.3.0.ts', 'utf8');
+  const ui = readFileSync('src/modules/system/nechronica/catalog-ui.ts', 'utf8');
+  assert.match(client, /openCatalog\(\) \{\s*catalogUi\.openList\(\);\s*\}/);
+  assert.match(ui, /function openList\(\): void \{[\s\S]*?mountOverlay\(\);/);
+  assert.match(ui, /title\.append\(el\('h2', '', 'Каталог Nechronica'\)\)/);
+});
 
 test('catalog persists across reopen and stays isolated per room', async () => {
   const firstDir = mkdtempSync(join(tmpdir(), 'tabletop-nechronica-catalog-persist-a-'));
