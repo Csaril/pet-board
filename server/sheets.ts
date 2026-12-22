@@ -38,8 +38,12 @@ function requireSheetSystem(sheet: CharacterSheet, active: SystemMetadata): void
   }
 }
 
-function editableSheet(store: RoomStore, identity: Identity, value: unknown): CharacterSheet {
-  const active = activeSystemMetadata(store);
+function editableSheet(
+  store: RoomStore,
+  identity: Identity,
+  value: unknown,
+  active: SystemMetadata = activeSystemMetadata(store),
+): CharacterSheet {
   const id = text(value, 'ID листа', 64);
   const sheet = store.getSheet(id);
   if (!sheet) throw new BoardCommandError('Лист персонажа не найден.');
@@ -151,7 +155,7 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
         // read and written synchronously, so two concurrent commands can no
         // longer overwrite each other with stale system_data_json copies.
         const loaded = await loadSystemServer(active.id, active.version);
-        const sheet = editableSheet(store, identity, command.sheetId);
+        const sheet = editableSheet(store, identity, command.sheetId, active);
         const module = requireAdvanced(loaded, active);
         const context: SystemSheetCommandContext = { store, identity, command, sheet };
         if (!module.executeSheetCommand || !module.executeSheetCommand(context)) {

@@ -29,6 +29,7 @@ import {
   type NechronicaSheetData,
 } from './schema.js';
 import { createNechronicaCatalogUi } from './catalog-ui.js';
+import { NechronicaOptimisticSheets } from './optimistic-sheet.js';
 
 const ZONES: readonly NechronicaBodyZone[] = ['head', 'arms', 'torso', 'legs'];
 const ZONE_LABELS: Record<NechronicaBodyZone, string> = { head: 'Голова', arms: 'Руки', torso: 'Торс', legs: 'Ноги' };
@@ -125,8 +126,83 @@ export function createClientModule(): SystemClientModule {
     void services().command(type, { ...data, sheetId: currentSheet.id });
   }
 
+  const optimisticSheets = new NechronicaOptimisticSheets();
+
+  const CARD_FONT_SCALE_MIN = 0.85;
+  const CARD_FONT_SCALE_MAX = 1.4;
+  const CARD_FONT_SCALE_DEFAULT = 1;
+
+  const clampCardFontScale = (value: number): number =>
+    Math.min(CARD_FONT_SCALE_MAX, Math.max(CARD_FONT_SCALE_MIN, Math.round(value * 100) / 100));
+
+  function cardFontScaleKey(sheetId: string): string {
+    const scope = context?.services.storageScope() ?? 'default';
+    const participantId = context?.identity.participantId ?? 'anonymous';
+    return `tabletop:sheet:v1:${scope}:${participantId}:${sheetId}:card-font-scale`;
+  }
+
+  function readCardFontScale(sheetId: string): number {
+    try {
+      const value = Number(localStorage.getItem(cardFontScaleKey(sheetId)));
+      return Number.isFinite(value) && value > 0 ? clampCardFontScale(value) : CARD_FONT_SCALE_DEFAULT;
+    } catch {
+      return CARD_FONT_SCALE_DEFAULT;
+    }
+  }
+
+  function applyCardFontScale(sheetId: string): void {
+    context?.elements.sheet.style.setProperty('--nechronica-card-font-scale', String(readCardFontScale(sheetId)));
+  }
+
+  function writeCardFontScale(sheetId: string, value: number): void {
+    const scale = clampCardFontScale(value);
+    try { localStorage.setItem(cardFontScaleKey(sheetId), String(scale)); } catch { /* optional preference */ }
+    context?.elements.sheet.style.setProperty('--nechronica-card-font-scale', String(scale));
+  }
+
+  /**
+   * Shows a mutation immediately and settles it against the command result.
+   * Only this command's mutation is rolled back on failure; other in-flight
+   * changes remain visible until their own server frame arrives.
+   */
+  function sendOptimistic(
+    type: string,
+    data: Record<string, unknown>,
+    mutate: (draft: NechronicaSheetData) => void,
+  ): Promise<boolean> {
+    const sheet = currentSheet;
+    if (!sheet) return Promise.resolve(false);
+    const mutationId = optimisticSheets.begin(sheet.id, sheet.systemData, mutate);
+    if (mutationId === undefined) {
+      return services().command(type, { ...data, sheetId: sheet.id });
+    }
+    rerender();
+
+    const settle = (ok: boolean): boolean => {
+      if (ok) {
+        optimisticSheets.confirm(sheet.id, mutationId);
+      } else {
+        optimisticSheets.reject(sheet.id, mutationId);
+        if (currentSheet?.id === sheet.id) rerender();
+      }
+      return ok;
+    };
+
+    let command: Promise<boolean>;
+    try {
+      command = services().command(type, { ...data, sheetId: sheet.id });
+    } catch {
+      return Promise.resolve(settle(false));
+    }
+    return command.then((ok) => settle(ok), () => settle(false));
+  }
+
   function rerender(): void {
     services().renderSheet();
+  }
+
+  function revealOptimisticEntry(entry: { hidden?: boolean }): void {
+    if (currentSheet?.kind === 'token' && entry.hidden !== false) entry.hidden = false;
   }
 
   const cropFor = (assetId: string | null): ImageCrop | undefined =>
@@ -414,8 +490,12 @@ export function createClientModule(): SystemClientModule {
         nameFontFamily: isBoardFontFamily(state.values.nameFontFamily) ? state.values.nameFontFamily : NECHRONICA_DEFAULT_ABILITY_NAME_FONT,
         effectFontFamily: isBoardFontFamily(state.values.effectFontFamily) ? state.values.effectFontFamily : NECHRONICA_DEFAULT_ABILITY_EFFECT_FONT,
       };
-      if (state.id) send('sheet:nechronica:update', { collection: 'abilities', id: state.id, changes: item });
-      else send('sheet:nechronica:create', { collection: 'abilities', item });
+      if (state.id) {
+        void sendOptimistic('sheet:nechronica:update', { collection: 'abilities', id: state.id, changes: item }, (draft) => {
+          const entry = draft.abilities.find((value) => value.id === state.id);
+          if (entry) Object.assign(entry, item);
+        });
+      } else send('sheet:nechronica:create', { collection: 'abilities', item });
     } else if (state.collection === 'body') {
       const item = {
         imageAssetId: state.assetId,
@@ -426,8 +506,14 @@ export function createClientModule(): SystemClientModule {
         effect: state.values.effect ?? '',
         nameFontFamily: isBoardFontFamily(state.values.nameFontFamily) ? state.values.nameFontFamily : NECHRONICA_DEFAULT_BODY_NAME_FONT,
       };
-      if (state.id) send('sheet:nechronica:update', { collection: 'body', zone: state.zone, id: state.id, changes: item });
-      else send('sheet:nechronica:create', { collection: 'body', zone: state.zone, item });
+      if (state.id) {
+        const zone = state.zone;
+        void sendOptimistic('sheet:nechronica:update', { collection: 'body', zone, id: state.id, changes: item }, (draft) => {
+          if (!zone) return;
+          const entry = draft.bodyParts[zone].find((value) => value.id === state.id);
+          if (entry) Object.assign(entry, item);
+        });
+      } else send('sheet:nechronica:create', { collection: 'body', zone: state.zone, item });
     } else if (state.collection === 'fetters') {
       const item = {
         imageAssetId: state.assetId,
@@ -437,8 +523,12 @@ export function createClientModule(): SystemClientModule {
         description: state.values.description ?? '',
         nameFontFamily: isBoardFontFamily(state.values.nameFontFamily) ? state.values.nameFontFamily : NECHRONICA_DEFAULT_FETTER_NAME_FONT,
       };
-      if (state.id) send('sheet:nechronica:update', { collection: 'fetters', id: state.id, changes: item });
-      else send('sheet:nechronica:create', { collection: 'fetters', item });
+      if (state.id) {
+        void sendOptimistic('sheet:nechronica:update', { collection: 'fetters', id: state.id, changes: item }, (draft) => {
+          const entry = draft.fetters.find((value) => value.id === state.id);
+          if (entry) Object.assign(entry, item);
+        });
+      } else send('sheet:nechronica:create', { collection: 'fetters', item });
     } else {
       const item = {
         imageAssetId: state.assetId,
@@ -447,8 +537,12 @@ export function createClientModule(): SystemClientModule {
         content: state.values.content ?? '',
         fontFamily: isBoardFontFamily(state.values.fontFamily) ? state.values.fontFamily : NECHRONICA_DEFAULT_MEMORY_FONT,
       };
-      if (state.id) send('sheet:nechronica:update', { collection: 'memories', id: state.id, changes: item });
-      else send('sheet:nechronica:create', { collection: 'memories', item });
+      if (state.id) {
+        void sendOptimistic('sheet:nechronica:update', { collection: 'memories', id: state.id, changes: item }, (draft) => {
+          const entry = draft.memories.find((value) => value.id === state.id);
+          if (entry) Object.assign(entry, item);
+        });
+      } else send('sheet:nechronica:create', { collection: 'memories', item });
     }
     editor = undefined;
     rerender();
@@ -534,7 +628,7 @@ export function createClientModule(): SystemClientModule {
 
   function moveItem(collection: Collection, zone: NechronicaBodyZone | undefined, id: string, direction: -1 | 1): void {
     if (!currentSheet) return;
-    const data = parseNechronicaSheetData(currentSheet.systemData);
+    const data = optimisticSheets.display(currentSheet.id) ?? parseNechronicaSheetData(currentSheet.systemData);
     const ids = collection === 'body' && zone ? data.bodyParts[zone].map((entry) => entry.id)
       : collection === 'abilities' ? data.abilities.map((entry) => entry.id)
         : collection === 'fetters' ? data.fetters.map((entry) => entry.id)
@@ -544,7 +638,37 @@ export function createClientModule(): SystemClientModule {
     if (index < 0 || target < 0 || target >= ids.length) return;
     const next = [...ids];
     [next[index], next[target]] = [next[target]!, next[index]!];
-    send('sheet:nechronica:reorder', { collection, ...(zone ? { zone } : {}), ids: next });
+    void sendOptimistic('sheet:nechronica:reorder', { collection, ...(zone ? { zone } : {}), ids: next }, (draft) => {
+      reorderDraft(draft, collection, zone, next);
+    });
+  }
+
+  function reorderDraft(
+    draft: NechronicaSheetData,
+    collection: Collection,
+    zone: NechronicaBodyZone | undefined,
+    ids: readonly string[],
+  ): void {
+    const reorder = <T extends { id: string }>(items: T[]): T[] => {
+      const byId = new Map(items.map((item) => [item.id, item]));
+      return ids.map((id) => byId.get(id)).filter((item): item is T => Boolean(item));
+    };
+    if (collection === 'abilities') draft.abilities = reorder(draft.abilities);
+    else if (collection === 'body' && zone) draft.bodyParts[zone] = reorder(draft.bodyParts[zone]);
+    else if (collection === 'fetters') draft.fetters = reorder(draft.fetters);
+    else if (collection === 'memories') draft.memories = reorder(draft.memories);
+  }
+
+  function findDraftEntry(
+    draft: NechronicaSheetData,
+    collection: Collection,
+    zone: NechronicaBodyZone | undefined,
+    id: string,
+  ): NechronicaAbility | NechronicaBodyPart | NechronicaFetter | NechronicaMemory | undefined {
+    if (collection === 'abilities') return draft.abilities.find((entry) => entry.id === id);
+    if (collection === 'body') return zone ? draft.bodyParts[zone].find((entry) => entry.id === id) : undefined;
+    if (collection === 'fetters') return draft.fetters.find((entry) => entry.id === id);
+    return draft.memories.find((entry) => entry.id === id);
   }
 
   function rowActions(
@@ -563,14 +687,22 @@ export function createClientModule(): SystemClientModule {
     if (currentSheet?.kind === 'token' && (collection === 'abilities' || collection === 'body')) {
       const hidden = item.hidden !== false;
       actions.append(makeRowButton(hidden ? '👁' : '🙈', hidden ? 'Показать игрокам' : 'Скрыть от игроков', () => {
-        send('sheet:nechronica:update', { collection, ...(zone ? { zone } : {}), id, changes: { hidden: !hidden } });
+        void sendOptimistic('sheet:nechronica:update', { collection, ...(zone ? { zone } : {}), id, changes: { hidden: !hidden } }, (draft) => {
+          const entry = findDraftEntry(draft, collection, zone, id);
+          if (entry) entry.hidden = !hidden;
+        });
       }));
     }
     if (index > 0) actions.append(makeRowButton('↑', 'Переместить выше', () => moveItem(collection, zone, id, -1)));
     if (index < total - 1) actions.append(makeRowButton('↓', 'Переместить ниже', () => moveItem(collection, zone, id, 1)));
     actions.append(makeRowButton('✎', 'Изменить', () => openEditor(collection, zone, item)));
     actions.append(makeRowButton('×', 'Удалить', () => {
-      send('sheet:nechronica:delete', { collection, ...(zone ? { zone } : {}), id });
+      void sendOptimistic('sheet:nechronica:delete', { collection, ...(zone ? { zone } : {}), id }, (draft) => {
+        if (collection === 'abilities') draft.abilities = draft.abilities.filter((entry) => entry.id !== id);
+        else if (collection === 'body' && zone) draft.bodyParts[zone] = draft.bodyParts[zone].filter((entry) => entry.id !== id);
+        else if (collection === 'fetters') draft.fetters = draft.fetters.filter((entry) => entry.id !== id);
+        else if (collection === 'memories') draft.memories = draft.memories.filter((entry) => entry.id !== id);
+      });
     }, true));
     return actions;
   }
@@ -581,7 +713,11 @@ export function createClientModule(): SystemClientModule {
     const apValue = (label: string, value: number, key: 'maxAp' | 'currentAp'): HTMLElement => {
       const box = el('div', 'nechronica-stat');
       box.append(el('span', 'nechronica-stat-label', label));
-      if (options.canEdit) box.append(makeStepper(value, 0, 1_000_000_000, label, (next) => send('sheet:nechronica:ap', { [key]: next })));
+      if (options.canEdit) {
+        box.append(makeStepper(value, 0, 1_000_000_000, label, (next) => {
+          void sendOptimistic('sheet:nechronica:ap', { [key]: next }, (draft) => { draft.profile[key] = next; });
+        }));
+      }
       else box.append(el('strong', 'nechronica-stat-value', String(value)));
       return box;
     };
@@ -601,7 +737,10 @@ export function createClientModule(): SystemClientModule {
         }
         select.value = data.profile.deployment ?? '';
         select.addEventListener('change', () => {
-          send('sheet:nechronica:profile', { deployment: select.value || null });
+          const deployment = (select.value || null) as NechronicaDeployment | null;
+          void sendOptimistic('sheet:nechronica:profile', { deployment }, (draft) => {
+            draft.profile.deployment = deployment;
+          });
         });
         deployment.append(select);
       } else {
@@ -612,7 +751,11 @@ export function createClientModule(): SystemClientModule {
       const favor = el('div', 'nechronica-stat');
       favor.append(el('span', 'nechronica-stat-label', 'Одобрение (Favor)'));
       if (options.editing) {
-        favor.append(makeStepper(data.profile.approval, 0, 1_000_000_000, 'Одобрение', (next) => send('sheet:nechronica:profile', { approval: next })));
+        favor.append(makeStepper(data.profile.approval, 0, 1_000_000_000, 'Одобрение', (next) => {
+          void sendOptimistic('sheet:nechronica:profile', { approval: next }, (draft) => {
+            draft.profile.approval = next;
+          });
+        }));
       } else {
         favor.append(el('strong', 'nechronica-stat-value', String(data.profile.approval)));
       }
@@ -667,7 +810,18 @@ export function createClientModule(): SystemClientModule {
     if (!currentOptions?.canEdit) return undefined;
     const button = el('button', 'secondary', zone ? `Сбросить Used: ${ZONE_LABELS[zone]}` : 'Сбросить Used');
     button.type = 'button';
-    button.addEventListener('click', () => send('sheet:nechronica:reset-used', { collection, ...(zone ? { zone } : {}) }));
+    button.addEventListener('click', () => {
+      void sendOptimistic('sheet:nechronica:reset-used', { collection, ...(zone ? { zone } : {}) }, (draft) => {
+        if (collection === 'abilities') {
+          for (const ability of draft.abilities) ability.used = false;
+          return;
+        }
+        const zones = zone ? [zone] : ZONES;
+        for (const targetZone of zones) {
+          for (const part of draft.bodyParts[targetZone]) part.used = false;
+        }
+      });
+    });
     return button;
   }
 
@@ -761,7 +915,14 @@ export function createClientModule(): SystemClientModule {
       effect.append(effectCell(ability.effect, itemKey('abilities', ability.id), ability.effectFontFamily));
       row.append(effect);
       const used = el('td', 'nechronica-check-cell');
-      used.append(usedCheckbox(ability.used, `Used: ${ability.name}`, (checked) => send('sheet:nechronica:used', { collection: 'abilities', id: ability.id, used: checked })));
+      used.append(usedCheckbox(ability.used, `Used: ${ability.name}`, (checked) => {
+        void sendOptimistic('sheet:nechronica:used', { collection: 'abilities', id: ability.id, used: checked }, (draft) => {
+          const entry = draft.abilities.find((item) => item.id === ability.id);
+          if (!entry) return;
+          entry.used = checked;
+          if (checked) revealOptimisticEntry(entry);
+        });
+      }));
       row.append(used);
       const actions = el('td', 'nechronica-actions-cell');
       actions.append(rowActions('abilities', undefined, ability.id, index, data.abilities.length, ability));
@@ -806,10 +967,24 @@ export function createClientModule(): SystemClientModule {
           effect.append(effectCell(part.effect, itemKey('body', part.id, zone)));
           row.append(effect);
           const used = el('td', 'nechronica-check-cell');
-          used.append(usedCheckbox(part.used, `Used: ${part.name}`, (checked) => send('sheet:nechronica:used', { collection: 'body', zone, id: part.id, used: checked })));
+          used.append(usedCheckbox(part.used, `Used: ${part.name}`, (checked) => {
+            void sendOptimistic('sheet:nechronica:used', { collection: 'body', zone, id: part.id, used: checked }, (draft) => {
+              const entry = draft.bodyParts[zone].find((item) => item.id === part.id);
+              if (!entry) return;
+              entry.used = checked;
+              if (checked) revealOptimisticEntry(entry);
+            });
+          }));
           row.append(used);
           const destroyed = el('td', 'nechronica-check-cell');
-          destroyed.append(usedCheckbox(part.destroyed, `Destroyed: ${part.name}`, (checked) => send('sheet:nechronica:destroyed', { zone, id: part.id, destroyed: checked })));
+          destroyed.append(usedCheckbox(part.destroyed, `Destroyed: ${part.name}`, (checked) => {
+            void sendOptimistic('sheet:nechronica:destroyed', { zone, id: part.id, destroyed: checked }, (draft) => {
+              const entry = draft.bodyParts[zone].find((item) => item.id === part.id);
+              if (!entry) return;
+              entry.destroyed = checked;
+              if (checked) revealOptimisticEntry(entry);
+            });
+          }));
           row.append(destroyed);
           const actions = el('td', 'nechronica-actions-cell');
           actions.append(rowActions('body', zone, part.id, index, parts.length, part));
@@ -849,7 +1024,12 @@ export function createClientModule(): SystemClientModule {
       row.append(description);
       const boxes = el('td', 'nechronica-madness-cell');
       fetter.spentMadness.forEach((checked, boxIndex) => {
-        const input = usedCheckbox(checked, `Очко безумия ${boxIndex + 1}: ${fetter.target || fetter.fetter}`, (next) => send('sheet:nechronica:madness', { id: fetter.id, index: boxIndex, checked: next }));
+        const input = usedCheckbox(checked, `Очко безумия ${boxIndex + 1}: ${fetter.target || fetter.fetter}`, (next) => {
+          void sendOptimistic('sheet:nechronica:madness', { id: fetter.id, index: boxIndex, checked: next }, (draft) => {
+            const entry = draft.fetters.find((item) => item.id === fetter.id);
+            if (entry) entry.spentMadness[boxIndex] = next;
+          });
+        });
         input.classList.add('nechronica-madness-box');
         boxes.append(input);
       });
@@ -898,8 +1078,8 @@ export function createClientModule(): SystemClientModule {
       }
       const save = el('button', '', 'Сохранить');
       save.type = 'button';
-      save.addEventListener('click', () => send('sheet:nechronica:info', {
-        changes: {
+      save.addEventListener('click', () => {
+        const changes = {
           position: values.position,
           mainClass: values.mainClass,
           secondaryClass: values.secondaryClass,
@@ -908,8 +1088,11 @@ export function createClientModule(): SystemClientModule {
           mutations: Number(values.mutations || 0),
           enhancements: Number(values.enhancements || 0),
           notes: values.notes,
-        },
-      }));
+        };
+        void sendOptimistic('sheet:nechronica:info', { changes }, (draft) => {
+          Object.assign(draft.info, changes);
+        });
+      });
       fields.append(save);
       section.append(fields);
       return section;
@@ -1115,6 +1298,9 @@ export function createClientModule(): SystemClientModule {
 
     dispose() {
       catalogUi.dispose();
+      optimisticSheets.clear();
+      context?.elements.sheet.style.removeProperty('--nechronica-card-font-scale');
+      context?.elements.sheetSettings.replaceChildren();
       removeHeaderGalleryButton();
       controls?.remove();
       controls = undefined;
@@ -1143,6 +1329,9 @@ export function createClientModule(): SystemClientModule {
         focusedMemoryId = undefined;
         previousMemoryIds = undefined;
       }
+      // The overlay is per sheet; drop drafts of a sheet that is no longer
+      // rendered so a later server frame cannot resurrect stale values.
+      optimisticSheets.syncServer(sheet.id, sheet.systemData);
       // Token sheets keep the character editor but expose no memory or info tabs.
       const tabs: readonly Tab[] = sheet.kind === 'token'
         ? TAB_LABELS.filter((tab) => tab !== 'Инфо' && tab !== 'Память')
@@ -1155,11 +1344,12 @@ export function createClientModule(): SystemClientModule {
       }
       currentSheet = sheet;
       currentOptions = options;
+      applyCardFontScale(sheet.id);
       catalogUi.refresh();
       const container = context.elements.sheet;
       let data: NechronicaSheetData;
       try {
-        data = parseNechronicaSheetData(sheet.systemData);
+        data = optimisticSheets.display(sheet.id) ?? parseNechronicaSheetData(sheet.systemData);
       } catch (error) {
         removeHeaderGalleryButton();
         container.replaceChildren();
@@ -1185,6 +1375,67 @@ export function createClientModule(): SystemClientModule {
       else body.append(renderMemories(data, options));
       container.append(body);
     },
+    renderSheetSettings(sheet) {
+      if (!context) return;
+      const host = context.elements.sheetSettings;
+      host.replaceChildren();
+      applyCardFontScale(sheet.id);
+
+      const wrap = el('div', 'nechronica-settings');
+      wrap.append(el('h3', 'nechronica-settings-title', 'Масштаб текста карточек'));
+      wrap.append(el(
+        'p',
+        'panel-note nechronica-settings-note',
+        'Настройка меняет только текст в карточках способностей, частей тела, воспоминаний и уз. Размеры панели, изображения и таблицы остаются прежними.',
+      ));
+
+      const scale = readCardFontScale(sheet.id);
+      const row = el('div', 'nechronica-settings-row');
+      const range = el('input');
+      range.type = 'range';
+      range.min = String(CARD_FONT_SCALE_MIN * 100);
+      range.max = String(CARD_FONT_SCALE_MAX * 100);
+      range.step = '5';
+      range.value = String(Math.round(scale * 100));
+      range.setAttribute('aria-label', 'Масштаб текста карточек');
+      const output = el('output', 'nechronica-settings-value', `${Math.round(scale * 100)}%`);
+      output.setAttribute('aria-live', 'polite');
+
+      const apply = (next: number): void => {
+        writeCardFontScale(sheet.id, next);
+        range.value = String(Math.round(next * 100));
+        output.textContent = `${Math.round(next * 100)}%`;
+      };
+      range.addEventListener('input', () => apply(Number(range.value) / 100));
+      row.append(range, output);
+
+      const presets = el('div', 'nechronica-settings-presets');
+      for (const percent of [85, 100, 115, 130]) {
+        const button = el('button', 'secondary', `${percent}%`);
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(Math.round(scale * 100) === percent));
+        button.addEventListener('click', () => {
+          apply(percent / 100);
+          for (const other of presets.querySelectorAll<HTMLButtonElement>('button')) {
+            other.setAttribute('aria-pressed', String(other === button));
+          }
+        });
+        presets.append(button);
+      }
+
+      const reset = el('button', 'secondary nechronica-settings-reset', 'Сбросить');
+      reset.type = 'button';
+      reset.addEventListener('click', () => {
+        apply(CARD_FONT_SCALE_DEFAULT);
+        for (const other of presets.querySelectorAll<HTMLButtonElement>('button')) {
+          other.setAttribute('aria-pressed', String(other.textContent === '100%'));
+        }
+      });
+
+      wrap.append(row, presets, reset);
+      host.append(wrap);
+    },
+
     openTokenImagePicker(sheetId: string, onSelected?: (assetId: string) => void): boolean {
       if (!context) return false;
       const sheet = findSheet(sheetId);

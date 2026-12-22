@@ -2239,10 +2239,15 @@ export class RoomStore {
     const row = this.db.prepare('SELECT * FROM character_sheets WHERE id = ?').get(id) as SheetRow | undefined;
     return row ? this.hydrateSheet(row) : undefined;
   }
-  getSheetForViewer(id: string, identity: Identity, visibleTokenSheetIds?: ReadonlySet<string>): CharacterSheet | undefined {
+  getSheetForViewer(
+    id: string,
+    identity: Identity,
+    visibleTokenSheetIds?: ReadonlySet<string>,
+    preloadedSheet?: CharacterSheet,
+  ): CharacterSheet | undefined {
     const active = this.fixedSystem;
     if (!active) return undefined;
-    const sheet = this.getSheet(id);
+    const sheet = preloadedSheet ?? this.getSheet(id);
     if (!sheet || sheet.systemId !== active.id || sheet.systemVersion !== active.version) return undefined;
     if (identity.role === 'gm') return sheet;
     const visible = (sheet.kind === 'character' && sheet.assignedPlayerId !== null)
@@ -2259,7 +2264,7 @@ export class RoomStore {
    * placement points either at a GM token (and through it at its sheet) or at
    * a player's assigned sheet. GM-only or invisible layers never qualify.
    */
-  private playerVisibleTokenSheetIds(scene: BoardScene = this.activeScene): string[] {
+  playerVisibleTokenSheetIds(scene: BoardScene = this.activeScene): string[] {
     const rows = this.db.prepare(`SELECT sheet_id FROM nechronica_tokens WHERE visible_to_players = 1
       UNION
       SELECT DISTINCT COALESCE(token.sheet_id, source.sheet_id) AS sheet_id
@@ -2371,14 +2376,15 @@ export class RoomStore {
     if (!active) throw new Error('Игровая система комнаты не закреплена.');
     return active;
   }
-  private assertSheetInFixedSystem(id: string): void {
+  private assertSheetInFixedSystem(id: string): { system_id: string; system_version: string; sheet_kind: CharacterSheetKind } {
     const active = this.fixedSystemOrThrow();
-    const row = this.db.prepare('SELECT system_id, system_version FROM character_sheets WHERE id = ?').get(id) as
-      { system_id: string; system_version: string } | undefined;
+    const row = this.db.prepare('SELECT system_id, system_version, sheet_kind FROM character_sheets WHERE id = ?').get(id) as
+      { system_id: string; system_version: string; sheet_kind: CharacterSheetKind } | undefined;
     if (!row) throw new Error('Лист персонажа не найден.');
     if (row.system_id !== active.id || row.system_version !== active.version) {
       throw new Error('Лист относится к другой игровой системе.');
     }
+    return row;
   }
   private hydrateSheet(row: SheetRow, related?: SheetRelatedRows): CharacterSheet {
     let characteristics: Record<SheetCharacteristicKey, number>;
@@ -2469,8 +2475,7 @@ export class RoomStore {
       .run(sheet.id, sheet.creatorId, sheet.creatorName, sheet.assignedPlayerId, sheet.assignedPlayerName, sheet.systemId, sheet.systemVersion, sheet.schemaVersion, sheet.characterName, sheet.portraitAssetId, sheet.tokenAssetId ?? null, JSON.stringify(sheet.characteristics), sheet.fate, sheet.systemData === undefined ? null : JSON.stringify(sheet.systemData), sheet.kind ?? 'character', sheet.fontFamily ?? DEFAULT_BOARD_FONT);
   }
   updateSheet(id: string, patch: SheetPatch): void {
-    this.assertSheetInFixedSystem(id);
-    const kind = (this.db.prepare('SELECT sheet_kind FROM character_sheets WHERE id = ?').get(id) as { sheet_kind: CharacterSheetKind }).sheet_kind;
+    const { sheet_kind: kind } = this.assertSheetInFixedSystem(id);
     const columns: Record<keyof SheetPatch, string> = { characterName: 'character_name', portraitAssetId: 'portrait_asset_id', tokenAssetId: 'token_asset_id', characteristics: 'characteristics_json', fate: 'fate', fontFamily: 'font_family', systemData: 'system_data_json' };
     const entries = Object.entries(patch) as Array<[keyof SheetPatch, SheetPatch[keyof SheetPatch]]>;
     if (!entries.length) return;

@@ -66,6 +66,9 @@ const notesModePlayers = select<HTMLButtonElement>('#notes-mode-players');
 const noteDialog = select<HTMLDialogElement>('#note-dialog');
 const assetPickerDialog = select<HTMLDialogElement>('#asset-picker-dialog');
 const sheetGalleryDialog = select<HTMLDialogElement>('#sheet-gallery-dialog');
+const imageLightboxDialog = select<HTMLDialogElement>('#image-lightbox-dialog');
+const imageLightboxImage = select<HTMLImageElement>('#image-lightbox-image');
+const imageLightboxClose = select<HTMLButtonElement>('#image-lightbox-close');
 const assetDeleteDialog = select<HTMLDialogElement>('#asset-delete-dialog');
 const leaveDialog = select<HTMLDialogElement>('#leave-dialog');
 const stickerCreateDialog = select<HTMLDialogElement>('#sticker-create-dialog');
@@ -246,7 +249,7 @@ function commandError(message: string, options: { definitive?: boolean; silent?:
  * rejection therefore needs no full board reload; only an unknown result does.
  */
 function isAtomicSheetCommand(type: string): boolean {
-  return type.startsWith('sheet:bleach:');
+  return type.startsWith('sheet:bleach:') || type.startsWith('sheet:nechronica:');
 }
 interface RenderedObject {
   group: Konva.Group;
@@ -2965,6 +2968,30 @@ function appendHistoricalBadge(container: HTMLElement): void {
   container.append(badge);
 }
 
+function openImageLightbox(src: string, alt: string): void {
+  imageLightboxImage.src = src;
+  imageLightboxImage.alt = alt || 'Увеличенное изображение';
+  if (!imageLightboxDialog.open) imageLightboxDialog.showModal();
+}
+
+/** History thumbnails stay inline; clicking one opens a modal zoom instead. */
+function attachImageZoom(image: HTMLImageElement): void {
+  image.classList.add('is-zoomable');
+  image.tabIndex = 0;
+  image.setAttribute('role', 'button');
+  image.setAttribute('aria-label', `${image.alt || 'Изображение'} — открыть увеличенный просмотр`);
+  image.title = 'Увеличить изображение';
+  const open = (event: Event): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    openImageLightbox(image.currentSrc || image.src, image.alt);
+  };
+  image.addEventListener('click', open);
+  image.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') open(event);
+  });
+}
+
 function renderAbilityEntry(roll: DiceRollEntry): HTMLLIElement {
   const item = document.createElement('li'); item.className = 'dice-entry dice-entry-ability';
   const title = document.createElement('div'); title.className = 'dice-entry-top';
@@ -2979,6 +3006,7 @@ function renderAbilityEntry(roll: DiceRollEntry): HTMLLIElement {
 
   const abilityRow = document.createElement('div'); abilityRow.className = 'dice-entry-ability-row';
   const image = makeSheetPortrait(roll.abilityAssetId, roll.abilityName || 'Способность', 'dice-ability-image', assetUrl);
+  if (image instanceof HTMLImageElement) attachImageZoom(image);
   const abilityCopy = document.createElement('div'); abilityCopy.className = 'dice-entry-ability-copy';
   const abilityName = document.createElement('strong'); abilityName.className = 'dice-entry-ability-name';
   abilityName.textContent = roll.abilityName || 'Без названия';
@@ -3040,6 +3068,7 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
     image.src = assetUrl(reference.imageAssetId);
     image.alt = reference.name ? `Изображение: ${reference.name}` : 'Изображение';
     image.loading = 'lazy';
+    attachImageZoom(image);
     head.append(image);
   }
   const memorySheetId = reference?.type === 'memory' ? reference.sheetId ?? roll.characterId : null;
@@ -3248,6 +3277,7 @@ function renderBleachAbilityContext(
     image.src = assetUrl(reference.imageAssetId);
     image.alt = reference.name ? `Изображение: ${reference.name}` : 'Изображение';
     image.loading = 'lazy';
+    attachImageZoom(image);
     head.append(image);
   }
   const link = abilityReferenceLink(roll, reference);
@@ -4182,9 +4212,13 @@ function positionSheetSettingsPanel(): void {
   sheetSettingsPanel.style.bottom = 'auto';
 }
 
+function supportsSheetSettings(sheet: CharacterSheet): boolean {
+  return sheet.systemId === 'coc-7th' || sheet.systemId === 'nechronica';
+}
+
 function openSheetSettingsPanel(): void {
   const sheet = currentSheetForSettings();
-  if (!sheet || sheet.systemId !== 'coc-7th') return;
+  if (!sheet || !supportsSheetSettings(sheet)) return;
   systemHost.renderSettings(sheet, { canEdit: canEditSheet(sheet) });
   if (sheetSettingsPanel.hidden) {
     sheetSettingsPanel.hidden = false;
@@ -4358,8 +4392,8 @@ function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPr
   sheetPanel.classList.toggle('is-token-sheet', compact && sheet.kind === 'token');
   sheetPanel.classList.remove('is-coc-empty');
   sheetCollapse.hidden = !cocPlayer && compact;
-  sheetSettingsToggle.hidden = sheet.systemId !== 'coc-7th';
-  if (sheet.systemId !== 'coc-7th') closeSheetSettingsPanel();
+  sheetSettingsToggle.hidden = !supportsSheetSettings(sheet);
+  if (!supportsSheetSettings(sheet)) closeSheetSettingsPanel();
   sheetEmptyState.hidden = true;
   sheetContent.hidden = false;
   // The fixed sidebar is always expanded when it opens.
@@ -4557,14 +4591,14 @@ function renderSheetPanel() {
   // The CoC player rail is collapsible; compact token sheets keep the shared
   // compact header without the collapse control.
   sheetCollapse.hidden = !cocPlayer && sheetPanelCompact;
-  sheetSettingsToggle.hidden = sheet.systemId !== 'coc-7th';
+  sheetSettingsToggle.hidden = !supportsSheetSettings(sheet);
   if (cocPlayer) {
     const collapsed = sheetPanel.classList.contains('is-collapsed');
     sheetCollapse.textContent = collapsed ? '›' : '‹';
     sheetCollapse.title = collapsed ? 'Развернуть лист' : 'Свернуть лист';
     sheetCollapse.setAttribute('aria-label', sheetCollapse.title);
   }
-  if (sheet.systemId !== 'coc-7th') closeSheetSettingsPanel();
+  if (!supportsSheetSettings(sheet)) closeSheetSettingsPanel();
   sheetEmptyState.hidden = true;
   sheetContent.hidden = false;
   sheetPanel.classList.toggle('nechronica-theme', sheet.systemId === 'nechronica');
@@ -6023,6 +6057,16 @@ select<HTMLButtonElement>('#sheet-gallery-close').addEventListener('click', () =
 select<HTMLButtonElement>('#sheet-gallery-cancel').addEventListener('click', () => sheetGalleryDialog.close());
 select<HTMLButtonElement>('#sheet-gallery-add').addEventListener('click', () => sheetGalleryRequest?.add());
 sheetGalleryDialog.addEventListener('close', () => { sheetGalleryRequest = undefined; });
+imageLightboxClose.addEventListener('click', () => imageLightboxDialog.close());
+imageLightboxDialog.addEventListener('click', (event) => {
+  // The dialog itself fills the viewport; clicks on the dimmed area close it,
+  // while clicks on the image or its close button stay inside the frame.
+  if (event.target === imageLightboxDialog) imageLightboxDialog.close();
+});
+imageLightboxDialog.addEventListener('close', () => {
+  imageLightboxImage.removeAttribute('src');
+  imageLightboxImage.alt = '';
+});
 select<HTMLButtonElement>('#asset-delete-close').addEventListener('click', () => assetDeleteDialog.close());
 select<HTMLButtonElement>('#asset-delete-cancel').addEventListener('click', () => assetDeleteDialog.close());
 select<HTMLButtonElement>('#asset-delete-confirm').addEventListener('click', () => void confirmAssetDelete());

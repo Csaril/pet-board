@@ -311,6 +311,22 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:experience:update',
     'sheet:bleach:experience:delete',
     'sheet:bleach:catalog:add',
+    // Nechronica sheet commands only touch their own sheet row (and, for
+    // `used`/`destroyed` on a token, reveal the affected entry in place).
+    // Reference-card and random-memory commands intentionally stay on the full
+    // room snapshot because they also append to the shared dice history.
+    'sheet:nechronica:ap',
+    'sheet:nechronica:profile',
+    'sheet:nechronica:info',
+    'sheet:nechronica:used',
+    'sheet:nechronica:destroyed',
+    'sheet:nechronica:madness',
+    'sheet:nechronica:reset-used',
+    'sheet:nechronica:catalog:add',
+    'sheet:nechronica:create',
+    'sheet:nechronica:update',
+    'sheet:nechronica:delete',
+    'sheet:nechronica:reorder',
     'sheet:nechronica:images:set',
     'sheet:nechronica:image:crop',
   ]);
@@ -335,8 +351,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       const gmPayload = JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: rawSheet });
       // Player projections are not identical any more: CoC-7th players see only
       // their own assignment. Cache per participant instead of reusing the first
-      // player's snapshot for the whole room.
+      // player's snapshot for the whole room. The raw sheet and the visible
+      // token ids are resolved once for the whole broadcast, not once per player.
       const playerPayloads = new Map<string, string | null>();
+      let visibleTokenSheetIds: ReadonlySet<string> | undefined;
       for (const [sessionId, connections] of map) {
         const identity = store.getSession(sessionId);
         if (!identity) continue;
@@ -345,7 +363,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           payload = gmPayload;
         } else {
           if (!playerPayloads.has(identity.participantId)) {
-            const visibleSheet = store.getSheetForViewer(sheetId, identity);
+            visibleTokenSheetIds ??= new Set(store.playerVisibleTokenSheetIds());
+            const visibleSheet = store.getSheetForViewer(sheetId, identity, visibleTokenSheetIds, rawSheet);
             playerPayloads.set(
               identity.participantId,
               visibleSheet

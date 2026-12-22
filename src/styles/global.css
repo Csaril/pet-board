@@ -1198,6 +1198,49 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   .nechronica-memory.has-image { grid-template-columns: 64px minmax(0, 1fr) auto; padding: 9px 10px; }
   .nechronica-memory-image, .nechronica-memory-thumb { width: 64px; height: 64px; }
 }
+/* Reader scale for card text only. The variable is set by the sheet settings
+   window; paddings, images and panel geometry stay fixed. */
+.nechronica-abilities .nechronica-table,
+.nechronica-body .nechronica-table,
+.nechronica-fetters .nechronica-table { font-size: calc(12px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-abilities .nechronica-reference-link,
+.nechronica-body .nechronica-reference-link,
+.nechronica-fetters .nechronica-reference-link { font-size: calc(14px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-abilities .nechronica-effect-toggle,
+.nechronica-body .nechronica-effect-toggle,
+.nechronica-fetters .nechronica-effect-toggle { font-size: calc(10px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-memory-name,
+.nechronica-memory-heading h4 { font-size: calc(15px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-memory-name .nechronica-reference-link { font-size: calc(14px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-memory-number { font-size: calc(11px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-memory .nechronica-longtext { font-size: calc(15px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-memory .nechronica-effect-toggle { font-size: calc(11px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-table { font-size: calc(11px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-table tbody td { font-size: calc(11px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-reference-link { font-size: calc(13px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-effect-toggle { font-size: calc(9px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-abilities .nechronica-table td:nth-child(n+3):nth-child(-n+7),
+.floating-sheet-panel.is-compact-sheet .nechronica-body .nechronica-table td:nth-child(n+3):nth-child(-n+5),
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(3),
+.floating-sheet-panel.is-compact-sheet .nechronica-fetters .nechronica-table td:nth-child(4) {
+  font-size: calc(10px * var(--nechronica-card-font-scale, 1));
+}
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-name,
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-name .nechronica-reference-link { font-size: calc(13px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-memory-number { font-size: calc(10px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-effect-text.nechronica-longtext { font-size: calc(12px * var(--nechronica-card-font-scale, 1)); }
+.floating-sheet-panel.is-compact-sheet .nechronica-memory .nechronica-effect-toggle { font-size: calc(9px * var(--nechronica-card-font-scale, 1)); }
+.nechronica-settings { display: grid; gap: 10px; }
+.nechronica-settings-title { margin: 0; font-size: 15px; }
+.nechronica-settings-note { margin: 0; }
+.nechronica-settings-row { display: flex; align-items: center; gap: 10px; }
+.nechronica-settings-row input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+.nechronica-settings-value { flex: 0 0 auto; min-width: 44px; color: var(--accent-text); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.nechronica-settings-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.nechronica-settings-presets button,
+.nechronica-settings-reset { width: auto; height: 30px; margin: 0; padding: 0 10px; font-size: 11px; }
+.nechronica-settings-presets button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.nechronica-settings-reset { justify-self: start; }
 /* Nechronica-only Gothic Monochrome / Burgundy palette. */
 .nechronica-theme {
   color-scheme: light;
@@ -1903,16 +1946,21 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
 .nechronica-catalog-badge.type-hidden { border-color: var(--danger); color: var(--danger); }
 .nechronica-catalog-badge.scope-npc { border-color: #5b7fa8; color: #3f6288; }
 .nechronica-catalog-effect {
-  display: -webkit-box;
-  overflow: hidden;
+  display: block;
+  min-width: 0;
+  max-height: calc(4.35em + 7px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   margin: 0;
   padding-top: 7px;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-body);
   font-size: 11.5px;
   line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .nechronica-catalog-card-actions {
   display: grid;
@@ -2107,6 +2155,72 @@ a.dice-entry-reference-name:hover { text-decoration: underline; }
 @media (max-width: 520px) {
   .sheet-gallery-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .sheet-gallery-card img { height: 88px; }
+}
+/* Roll-history image zoom. The modal dialog covers the viewport so a click on
+   the dimmed backdrop is easy to detect; the history list itself is untouched. */
+.dice-ability-image.is-zoomable,
+.dice-reference-image.is-zoomable { cursor: zoom-in; }
+.dice-ability-image.is-zoomable:hover,
+.dice-reference-image.is-zoomable:hover { border-color: var(--accent-border); }
+.dice-ability-image.is-zoomable:focus-visible,
+.dice-reference-image.is-zoomable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.image-lightbox-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 24px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.image-lightbox-dialog[open] { display: grid; place-items: center; }
+.image-lightbox-dialog::backdrop { background: var(--overlay); }
+.image-lightbox-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+.image-lightbox-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(92vw, 1400px);
+  max-height: calc(100vh - 96px);
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 18px 60px var(--shadow-float);
+}
+.image-lightbox-close {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 22px;
+  box-shadow: 0 4px 18px var(--shadow-float);
+}
+.image-lightbox-close:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+@media (max-width: 640px) {
+  .image-lightbox-dialog { padding: 12px; }
+  .image-lightbox-image {
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 88px);
+    border-radius: 8px;
+  }
+  .image-lightbox-close { top: 10px; right: 10px; width: 34px; height: 34px; font-size: 20px; }
 }
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-header { gap: 10px; }
 .floating-sheet-panel.is-compact-sheet .bleach-wtm-portrait { width: 64px; height: 84px; flex-basis: 64px; }

@@ -436,6 +436,12 @@ import '../styles/global.css';
       <p id="sheet-gallery-empty" class="panel-note" hidden></p>
       <div class="note-dialog-actions"><button id="sheet-gallery-cancel" class="secondary" type="button">Закрыть</button><button id="sheet-gallery-add" class="secondary" type="button">Добавить изображения</button></div>
     </dialog>
+    <dialog id="image-lightbox-dialog" class="image-lightbox-dialog" aria-label="Просмотр изображения">
+      <div class="image-lightbox-frame">
+        <button id="image-lightbox-close" class="icon-button image-lightbox-close" type="button" aria-label="Закрыть просмотр изображения" title="Закрыть">×</button>
+        <img id="image-lightbox-image" class="image-lightbox-image" alt="" />
+      </div>
+    </dialog>
     <script>
       import '../client/app.ts';
     </script>
