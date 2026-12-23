@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaRollDetails, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
 import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
@@ -204,6 +204,13 @@ function parseBleachRollDetails(value: unknown): BleachRollDetails | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   return parsed as BleachRollDetails;
 }
+function parseNechronicaRollDetails(value: unknown): NechronicaRollDetails | null {
+  if (typeof value !== 'string' || !value) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed as NechronicaRollDetails;
+}
 function parseCocRollDetails(value: unknown): CocRollDetails | null {
   if (typeof value !== 'string' || !value) return null;
   let parsed: unknown;
@@ -252,6 +259,7 @@ function toDiceRollEntry(row: Record<string, unknown>): DiceRollEntry {
     reference: parseSheetReference(row.reference_json),
     bleachRoll: row.kind === 'bleach' ? parseBleachRollDetails(row.roll_data_json) : null,
     cocRoll: row.kind === 'coc' ? parseCocRollDetails(row.roll_data_json) : null,
+    nechronicaRoll: row.kind === 'nechronica' ? parseNechronicaRollDetails(row.roll_data_json) : null,
     requestId: row.request_id === null || row.request_id === undefined ? null : String(row.request_id),
     bleachAttack: parseBleachAttackSnapshot(row.attack_data_json),
     bleachReaction: parseBleachReactionSnapshot(row.reaction_data_json),
@@ -1261,7 +1269,9 @@ export class RoomStore {
         reference: entry.reference ? JSON.stringify(entry.reference) : null,
         bleachRoll: entry.cocRoll
           ? JSON.stringify(entry.cocRoll)
-          : entry.bleachRoll ? JSON.stringify(entry.bleachRoll) : null,
+          : entry.nechronicaRoll
+            ? JSON.stringify(entry.nechronicaRoll)
+            : entry.bleachRoll ? JSON.stringify(entry.bleachRoll) : null,
         requestId: entry.requestId ?? null,
         bleachAttack: entry.bleachAttack ? JSON.stringify(entry.bleachAttack) : null,
         bleachReaction: entry.bleachReaction ? JSON.stringify(entry.bleachReaction) : null,

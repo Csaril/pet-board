@@ -19,6 +19,8 @@ import { createFrameBatcher } from './frame-batcher.js';
 import { BoardRevision, mergeBoardSnapshot, applySheetUpdate } from './room-sync.js';
 import { rejectAllPending } from './pending-commands.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
+import { classifyNechronicaAttack, NECHRONICA_ATTACK_TABLE } from '../shared/nechronica-attack.js';
+import type { NechronicaAttackResult } from '../shared/board.js';
 
 const select = <T extends HTMLElement>(selector: string): T => {
   const element = document.querySelector<T>(selector);
@@ -76,6 +78,9 @@ const noteImageDropZone = select<HTMLElement>('#note-image-drop-zone');
 const noteImageUploadStatus = select<HTMLUListElement>('#note-image-upload-status');
 const notePlacementHint = select<HTMLElement>('#note-place-hint');
 const diceToolsPanel = select<HTMLElement>('#dice-tools-panel');
+const sheetsRollTools = select<HTMLButtonElement>('#sheets-roll-tools');
+const tokensRollTools = select<HTMLButtonElement>('#tokens-roll-tools');
+const nechronicaAttackTooltip = select<HTMLElement>('#nechronica-attack-tooltip');
 const diceHistoryPanel = select<HTMLElement>('#dice-history-panel');
 const drawingPanel = select<HTMLElement>('#drawing-panel');
 const drawingToggle = select<HTMLButtonElement>('#drawing-toggle');
@@ -118,6 +123,7 @@ const sheetCollapse = select<HTMLButtonElement>('#sheet-collapse');
 const sheetContent = select<HTMLElement>('#sheet-content');
 const sheetEmptyState = select<HTMLElement>('#sheet-empty-state');
 const sheetHeaderActions = select<HTMLElement>('#sheet-header-actions');
+const sheetHeaderPrimaryActions = select<HTMLElement>('#sheet-header-primary-actions');
 const sheetNameHeading = select<HTMLElement>('#sheet-name-heading');
 const sheetOwnerLabel = select<HTMLElement>('#sheet-owner');
 const sheetSystemLabel = select<HTMLElement>('#sheet-system');
@@ -904,6 +910,7 @@ const systemHost = new SystemHost({
       elements: {
         sheet: sheetContent,
         sheetHeaderActions,
+        sheetHeaderPrimaryActions,
         rollControlsHome: systemRollControlsHome,
         sheetSettings: sheetSettingsContent,
         floatingLayer: floatingPanelLayer,
@@ -935,6 +942,7 @@ const systemHost = new SystemHost({
         },
         openSheetGallery: (request) => openSheetGallery(request),
         openPersonalNotes: () => openPersonalNotesPanel(),
+        openRollTools: (options) => openSystemRollTools(options?.actorId),
         applyFont: (element, font) => applyBoardFont(element, font),
         assetUrl,
         memoryLink: (sheetId, memoryId) => sheetMemoryUrl(location.href, sheetId, memoryId),
@@ -2525,6 +2533,137 @@ function closeSheetRollPanel(): void {
   if (hadCheck) systemHost.renderRollControls();
 }
 
+function isNechronicaRollToolsAvailable(): boolean {
+  return roomState?.system.fixed === true
+    && roomState.system.id === 'nechronica'
+    && roomState.system.version === '1.3.0';
+}
+
+function updateRollToolsShortcuts(): void {
+  const available = isNechronicaRollToolsAvailable();
+  sheetsRollTools.hidden = !available;
+  tokensRollTools.hidden = !(available && identity?.role === 'gm');
+}
+
+function openSystemRollTools(actorId?: string | null): void {
+  if (!isNechronicaRollToolsAvailable()) return;
+  closeSheetRollPanel();
+  systemRollControlsHome.hidden = false;
+  if (actorId !== undefined) systemHost.selectRollActor(actorId);
+  else systemHost.renderRollControls();
+  setFloatingPanelOpen(diceToolsPanel, 'dice-tools', true);
+}
+
+function makeRollToolsButton(actorId?: string | null, label = 'Броски'): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sheet-catalog-action nechronica-roll-tools-trigger';
+  button.textContent = label;
+  button.title = 'Открыть меню бросков Nechronica';
+  button.setAttribute('aria-label', button.title);
+  button.addEventListener('click', () => openSystemRollTools(actorId));
+  return button;
+}
+
+/** Folder shortcuts preselect an actor only when it is unambiguously one NPC. */
+function rollActorForTokens(tokens: NechronicaToken[]): string | null {
+  if (tokens.length !== 1) return null;
+  const sheet = roomState?.sheets?.find((entry) => entry.id === tokens[0]!.sheetId);
+  return sheet?.kind === 'token' ? sheet.id : null;
+}
+
+let activeAttackTrigger: HTMLElement | undefined;
+
+function hideAttackTooltip(): void {
+  if (!nechronicaAttackTooltip.hidden) nechronicaAttackTooltip.hidden = true;
+  if (activeAttackTrigger) activeAttackTrigger.removeAttribute('aria-expanded');
+  activeAttackTrigger = undefined;
+}
+
+function fillAttackTooltip(total: number, attack: NechronicaAttackResult): void {
+  const head = document.createElement('div');
+  head.className = 'nechronica-attack-tooltip-head';
+  const title = document.createElement('strong');
+  title.textContent = 'Атака d10';
+  const outcome = document.createElement('span');
+  outcome.textContent = `Итог ${total} · ${attack.degree}`;
+  head.append(title, outcome);
+  const rows = document.createElement('div');
+  rows.className = 'nechronica-attack-tooltip-rows';
+  for (const row of NECHRONICA_ATTACK_TABLE) {
+    const item = document.createElement('div');
+    item.className = 'nechronica-attack-tooltip-row';
+    item.classList.toggle('is-current', row.key === attack.rowKey);
+    if (row.key === attack.rowKey) item.setAttribute('aria-current', 'true');
+    const range = document.createElement('span');
+    range.className = 'nechronica-attack-tooltip-range';
+    range.textContent = row.range;
+    const copy = document.createElement('span');
+    copy.className = 'nechronica-attack-tooltip-copy';
+    const degree = document.createElement('strong');
+    degree.textContent = row.degree;
+    const detail = document.createElement('span');
+    detail.textContent = row.detail;
+    copy.append(degree, detail);
+    item.append(range, copy);
+    rows.append(item);
+  }
+  nechronicaAttackTooltip.replaceChildren(head, rows);
+}
+
+function positionAttackTooltip(trigger: HTMLElement): void {
+  const anchor = trigger.getBoundingClientRect();
+  const box = nechronicaAttackTooltip.getBoundingClientRect();
+  const gap = 8;
+  const margin = 10;
+  const width = box.width || Math.min(340, Math.max(0, window.innerWidth - margin * 2));
+  const height = box.height || 180;
+  const left = Math.min(Math.max(anchor.left, margin), Math.max(margin, window.innerWidth - width - margin));
+  let top = anchor.bottom + gap;
+  let side: 'top' | 'bottom' = 'bottom';
+  if (top + height > window.innerHeight - margin) {
+    const above = anchor.top - gap - height;
+    if (above >= margin) { top = above; side = 'top'; }
+    else top = Math.max(margin, window.innerHeight - height - margin);
+  }
+  nechronicaAttackTooltip.dataset.side = side;
+  nechronicaAttackTooltip.style.left = `${left}px`;
+  nechronicaAttackTooltip.style.top = `${top}px`;
+}
+
+function showAttackTooltip(trigger: HTMLElement, total: number, attack: NechronicaAttackResult): void {
+  if (activeAttackTrigger && activeAttackTrigger !== trigger) activeAttackTrigger.removeAttribute('aria-expanded');
+  activeAttackTrigger = trigger;
+  fillAttackTooltip(total, attack);
+  nechronicaAttackTooltip.hidden = false;
+  positionAttackTooltip(trigger);
+  trigger.setAttribute('aria-expanded', 'true');
+}
+
+function attachAttackTooltip(trigger: HTMLElement, total: number, attack: NechronicaAttackResult): void {
+  trigger.setAttribute('aria-describedby', 'nechronica-attack-tooltip');
+  trigger.setAttribute('aria-expanded', 'false');
+  const show = () => showAttackTooltip(trigger, total, attack);
+  trigger.addEventListener('pointerenter', show);
+  trigger.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'touch') return;
+    if (document.activeElement !== trigger) hideAttackTooltip();
+  });
+  trigger.addEventListener('focus', show);
+  trigger.addEventListener('blur', () => { if (activeAttackTrigger === trigger) hideAttackTooltip(); });
+  trigger.addEventListener('click', (event) => {
+    event.stopPropagation();
+    show();
+  });
+  trigger.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideAttackTooltip();
+    else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      show();
+    }
+  });
+}
+
 function saveLayerPanelPreference(collapsed: boolean): void {
   if (!identity || identity.role !== 'gm') return;
   try { localStorage.setItem(uiStorageKey(identity.participantId, 'layers'), JSON.stringify({ version: 1, collapsed })); } catch { /* Local UI preferences are optional. */ }
@@ -2944,6 +3083,8 @@ function renderDicePanel() {
   const hostActive = Boolean(activeSystem && systemHost.isActive(currentRoomId ?? 'default', activeSystem));
   if (!hostActive && !sheetRollPanel.hidden) closeSheetRollPanel();
   systemHost.renderRollControls();
+  updateRollToolsShortcuts();
+  hideAttackTooltip();
   diceHistory.replaceChildren();
   if (!roomState.diceRolls.length) {
     const empty = document.createElement('li'); empty.className = 'dice-history-empty'; empty.textContent = 'Пока нет событий.'; diceHistory.append(empty); return;
@@ -3192,14 +3333,17 @@ function renderSheetReferenceEntry(roll: DiceRollEntry): HTMLLIElement {
 
 function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
   const item = document.createElement('li');
+  const attack = roll.nechronicaRoll?.rollType === 'attack'
+    ? roll.nechronicaRoll.attack ?? classifyNechronicaAttack(roll.total)
+    : undefined;
   const critical = roll.critical === 'critical-failure' ? 'critical-failure'
     : roll.critical === 'critical-success' ? 'critical-success'
       : roll.category === 'failure' ? 'failure' : 'success';
-  item.className = `dice-entry dice-entry-nechronica is-${critical}`;
+  item.className = `dice-entry dice-entry-nechronica is-${critical}${attack ? ' is-attack' : ''}`;
 
   const title = document.createElement('div'); title.className = 'dice-entry-top';
   const actor = roll.actorName && roll.actorName !== roll.authorName ? `${roll.authorName} за ${roll.actorName}` : roll.authorName;
-  const heading = document.createElement('span'); heading.textContent = `${actor} · Nechronica`;
+  const heading = document.createElement('span'); heading.textContent = `${actor} · Nechronica${attack ? ' · Атака' : ''}`;
   const time = document.createElement('time'); time.className = 'dice-entry-time'; time.dateTime = roll.createdAt;
   time.textContent = new Date(roll.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   title.append(heading);
@@ -3215,16 +3359,25 @@ function renderNechronicaEntry(roll: DiceRollEntry): HTMLLIElement {
 
   const natural = roll.dice[0] ?? roll.total;
   const bonus = roll.characteristicBonus ?? 0;
-  const bonusApplied = roll.critical === null;
+  const bonusApplied = attack ? natural !== 1 && natural !== 10 : roll.critical === null;
   const detail = document.createElement('div'); detail.className = 'dice-entry-detail';
   detail.textContent = bonusApplied && bonus !== 0
     ? `d10: ${natural} ${bonus > 0 ? '+' : '−'} ${Math.abs(bonus)} = ${roll.total}`
     : `d10: ${natural}`;
   const result = document.createElement('div');
   result.className = 'dice-entry-detail dice-entry-result';
-  result.textContent = roll.critical === 'critical-failure' ? 'Критический провал'
-    : roll.critical === 'critical-success' ? 'Критический успех'
-      : roll.category === 'success' ? 'Успех' : 'Провал';
+  if (attack) {
+    result.classList.add('nechronica-attack-result');
+    result.textContent = `Итог ${roll.total} · ${attack.summary}`;
+    result.tabIndex = 0;
+    result.setAttribute('role', 'button');
+    result.setAttribute('aria-label', `Атака, итог ${roll.total}: ${attack.summary}. Подробная таблица интерпретации.`);
+    attachAttackTooltip(result, roll.total, attack);
+  } else {
+    result.textContent = roll.critical === 'critical-failure' ? 'Критический провал'
+      : roll.critical === 'critical-success' ? 'Критический успех'
+        : roll.category === 'success' ? 'Успех' : 'Провал';
+  }
   item.append(title, detail, result);
   if (!bonusApplied && bonus !== 0) {
     const note = document.createElement('div'); note.className = 'dice-entry-detail dice-entry-nechronica-note';
@@ -3436,7 +3589,11 @@ function appendSheetSection(title: string, sheets: CharacterSheet[], emptyText: 
   const label = document.createElement('h3');
   label.textContent = `${title} · ${sheets.length}`;
   heading.append(label);
-  if (options.create) heading.append(makeCreateSheetButton());
+  const headingActions = document.createElement('div');
+  headingActions.className = 'sheet-catalog-heading-actions';
+  if (options.create) headingActions.append(makeCreateSheetButton());
+  if (isNechronicaRollToolsAvailable()) headingActions.append(makeRollToolsButton());
+  if (headingActions.childElementCount) heading.append(headingActions);
   sheetsList.append(heading);
   if (!sheets.length) {
     const empty = document.createElement('li');
@@ -3487,6 +3644,10 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   open.textContent = 'Открыть';
   open.addEventListener('click', () => openSheet(sheet));
   actions.append(open);
+  if (isNechronicaRollToolsAvailable()
+    && (identity?.role === 'gm' || sheet.assignedPlayerId === identity?.participantId)) {
+    actions.append(makeRollToolsButton(sheet.assignedPlayerId ?? null));
+  }
   if (!sheet.assignedPlayerId && identity?.role === 'gm') {
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -3580,12 +3741,14 @@ function sheetsCatalogStateSignature(): string {
     identity?.participantId ?? '',
     system?.fixed ? '1' : '0',
     system?.id ?? '',
+    system?.version ?? '',
     participants,
     sheets,
   ].join('\u0003');
 }
 
 function renderSheetsCatalog() {
+  updateRollToolsShortcuts();
   if (!roomState || !identity) {
     lastSheetsCatalogSignature = undefined;
     sheetsList.replaceChildren();
@@ -3630,6 +3793,7 @@ function updateSheetsCatalogButton(): void {
 }
 
 function updateTokenUi(): void {
+  updateRollToolsShortcuts();
   const enabled = tokenSystemEnabled();
   const isGm = identity?.role === 'gm';
   const group = document.querySelector<HTMLElement>('[data-topbar-group="tokens"]');
@@ -3781,6 +3945,8 @@ function tokensLibraryStateSignature(): string {
   return [
     currentRoomId ?? '',
     identity?.role ?? '',
+    roomState?.system.id ?? '',
+    roomState?.system.version ?? '',
     tokenSystemEnabled() ? '1' : '0',
     activeTokenFolderId ?? '',
     tokens.map((token) => [
@@ -3799,6 +3965,7 @@ function tokensLibraryStateSignature(): string {
 }
 
 function renderTokensLibrary(): void {
+  updateRollToolsShortcuts();
   if (!roomState || !identity || !tokenSystemEnabled()) {
     lastTokensLibrarySignature = undefined;
     tokensList.replaceChildren();
@@ -3865,6 +4032,9 @@ function renderTokensLibrary(): void {
       void openSheetById(token.sheetId, false, 'overview');
     });
     actions.append(open);
+    if (isGm && isNechronicaRollToolsAvailable() && linkedSheet?.kind === 'token') {
+      actions.append(makeRollToolsButton(linkedSheet.id));
+    }
 
     if (isGm) {
       const visibility = document.createElement('button');
@@ -3948,8 +4118,11 @@ function renderTokensLibrary(): void {
     const title = document.createElement('strong');
     title.textContent = folder.name;
     heading.append(back, title);
-    tokensList.append(heading);
     const folderTokens = tokens.filter((token) => token.folderId === folder.id);
+    if (isGm && isNechronicaRollToolsAvailable()) {
+      heading.append(makeRollToolsButton(rollActorForTokens(folderTokens)));
+    }
+    tokensList.append(heading);
     if (!folderTokens.length) {
       const empty = document.createElement('li');
       empty.className = 'sheet-catalog-empty-row';
@@ -4012,6 +4185,10 @@ function renderTokensLibrary(): void {
           if (!window.confirm(`Удалить папку «${folder.name}»? Токены останутся без папки.`)) return;
           void runCommand('token:folder:delete', { id: folder.id });
         });
+        if (isNechronicaRollToolsAvailable()) {
+          const folderTokens = tokens.filter((entry) => entry.folderId === folder.id);
+          controls.prepend(makeRollToolsButton(rollActorForTokens(folderTokens)));
+        }
         controls.append(rename, remove);
         row.append(controls);
       }
@@ -4319,6 +4496,7 @@ function renderCocPlayerEmptyPanel(): void {
   closeSheetSettingsPanel();
   sheetTokenPlace.hidden = true;
   sheetHeaderActions.replaceChildren();
+  sheetHeaderPrimaryActions.replaceChildren();
   sheetContent.replaceChildren();
   sheetContent.hidden = true;
   sheetEmptyState.hidden = false;
@@ -4579,6 +4757,7 @@ function renderSheetPanel() {
     sheetContent.hidden = false;
     sheetPanel.classList.remove('nechronica-theme', 'bleach-theme', 'is-compact-sheet', 'is-coc-player-sheet', 'is-coc-empty', 'is-token-sheet', 'is-token-viewer', 'is-token-viewer-player');
     sheetHeaderActions.replaceChildren();
+    sheetHeaderPrimaryActions.replaceChildren();
     closeSheetRollPanel();
     systemHost.closeTransientUi();
     saveSheetPanelPreference(wasCompact);
@@ -4607,7 +4786,7 @@ function renderSheetPanel() {
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
   const readOnlyTokenOverview = isReadOnlyTokenOverview(sheetPresentationMode, sheet);
   const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
-  systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview;
+  systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   const renameInHeader = canRenameSheetInHeader(sheet);
   if (!renameInHeader || !sheetNameHeading.querySelector('.sheet-name-input')) {
@@ -4704,6 +4883,7 @@ function renderSheetPanel() {
     sheetContent.replaceChildren();
   }
   sheetHeaderActions.replaceChildren();
+  sheetHeaderPrimaryActions.replaceChildren();
 
   if (editing && !systemHost.ownsProfile) {
     const identitySection = sheetSection('Персонаж', 'sheet-identity-section');
@@ -5754,7 +5934,23 @@ leaveDialog.addEventListener('click', (event) => {
   if (event.target === leaveDialog) leaveDialog.close();
 });
 
-select<HTMLButtonElement>('#dice-tools-toggle').addEventListener('click', () => setFloatingPanelOpen(diceToolsPanel, 'dice-tools', diceToolsPanel.hidden));
+document.addEventListener('pointerdown', (event) => {
+  if (!activeAttackTrigger) return;
+  const target = event.target instanceof Node ? event.target : null;
+  if (target && (activeAttackTrigger.contains(target) || nechronicaAttackTooltip.contains(target))) return;
+  hideAttackTooltip();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') hideAttackTooltip();
+});
+window.addEventListener('resize', hideAttackTooltip);
+window.addEventListener('scroll', hideAttackTooltip, true);
+sheetsRollTools.addEventListener('click', () => openSystemRollTools());
+tokensRollTools.addEventListener('click', () => openSystemRollTools());
+select<HTMLButtonElement>('#dice-tools-toggle').addEventListener('click', () => {
+  if (diceToolsPanel.hidden && isNechronicaRollToolsAvailable()) openSystemRollTools();
+  else setFloatingPanelOpen(diceToolsPanel, 'dice-tools', diceToolsPanel.hidden);
+});
 select<HTMLButtonElement>('#dice-history-toggle').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', diceHistoryPanel.hidden));
 select<HTMLButtonElement>('#dice-tools-close').addEventListener('click', () => setFloatingPanelOpen(diceToolsPanel, 'dice-tools', false));
 select<HTMLButtonElement>('#dice-history-close').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', false));

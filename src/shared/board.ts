@@ -436,6 +436,38 @@ export interface BleachRollDie {
   outcome: 'critical-failure' | 'failure' | 'success' | 'critical-success';
 }
 
+export type NechronicaRollType = 'normal' | 'attack';
+
+export type NechronicaAttackSeverity = 'critical-failure' | 'failure' | 'success' | 'critical-success';
+
+export type NechronicaAttackRowKey =
+  | 'critical-failure'
+  | 'failure'
+  | 'success-target'
+  | 'legs'
+  | 'torso'
+  | 'arms'
+  | 'head'
+  | 'critical-success';
+
+export type NechronicaAttackLocation = 'ally' | 'target' | 'legs' | 'torso' | 'arms' | 'head' | 'attacker';
+
+export interface NechronicaAttackResult {
+  severity: NechronicaAttackSeverity;
+  rowKey: NechronicaAttackRowKey;
+  degree: string;
+  location: NechronicaAttackLocation | null;
+  locationLabel: string;
+  /** Compact history line: degree and, when fixed, the hit location/chooser. */
+  summary: string;
+}
+
+export interface NechronicaRollDetails {
+  rollType: NechronicaRollType;
+  /** Present only for attack rolls. */
+  attack?: NechronicaAttackResult | null;
+}
+
 export interface BleachRollDetails {
   mode: 'components' | 'custom';
   label: string;
@@ -712,6 +744,8 @@ export type DiceRollEntry = {
   bleachRoll?: BleachRollDetails | null;
   /** CoC-7th d100 check details; absent/null for other roll kinds. */
   cocRoll?: CocRollDetails | null;
+  /** Nechronica roll type and attack interpretation; absent/null for other roll kinds. */
+  nechronicaRoll?: NechronicaRollDetails | null;
   /** Command request identifier used for idempotent attack/reaction submission. */
   requestId?: string | null;
   /** Frozen attack snapshot for Bleach-WTM 1.2.0 attack rolls. */

@@ -126,6 +126,10 @@ export class SystemHost {
     this.mounted?.instance.renderRollControls?.();
   }
 
+  selectRollActor(actorId: string | null): void {
+    this.mounted?.instance.selectRollActor?.(actorId);
+  }
+
   /** Closes system-owned transient surfaces such as a sheet roll window. */
   closeTransientUi(): void {
     this.mounted?.instance.closeTransientUi?.();

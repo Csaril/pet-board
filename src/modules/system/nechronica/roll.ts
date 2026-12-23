@@ -1,4 +1,23 @@
 import type { RandomInt } from '../../../shared/dice.js';
+import type {
+  NechronicaAttackResult,
+  NechronicaRollDetails,
+  NechronicaRollType,
+} from '../../../shared/board.js';
+import {
+  classifyNechronicaAttack,
+  nechronicaAttackOutcome,
+  NECHRONICA_ATTACK_TABLE,
+  type NechronicaAttackTableRow,
+} from '../../../shared/nechronica-attack.js';
+
+export type { NechronicaAttackResult, NechronicaRollDetails, NechronicaRollType };
+export {
+  classifyNechronicaAttack,
+  nechronicaAttackOutcome,
+  NECHRONICA_ATTACK_TABLE,
+  type NechronicaAttackTableRow,
+};
 
 /** Nechronica 1.2.0 supports only a single d10 with an arbitrary bonus. */
 export const NECHRONICA_ROLL_SIDES = 10;

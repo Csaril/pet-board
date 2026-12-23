@@ -33,9 +33,12 @@ import {
 import { parseImageCrop } from '../../../src/modules/system/bleach-wtm/schema.js';
 import {
   calculateNechronicaRoll,
+  classifyNechronicaAttack,
+  nechronicaAttackOutcome,
   NECHRONICA_BONUS_LIMIT,
   NECHRONICA_ROLL_SIDES,
 } from '../../../src/modules/system/nechronica/roll.js';
+import type { NechronicaRollDetails, NechronicaRollType } from '../../../src/shared/board.js';
 import type {
   SystemRollContext,
   SystemRoomMigrationContext,
@@ -873,6 +876,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   let original: DiceRollEntry | undefined;
   let bonus: unknown;
   let actor: Identity;
+  let rollType: NechronicaRollType = 'normal';
 
   if (command.type === 'dice:reroll') {
     if (Object.keys(command).some((key) => !['type', 'requestId', 'rollId'].includes(key))
@@ -892,21 +896,35 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       throw new BoardCommandError('Повторный бросок может выполнить его автор или ведущий.');
     }
     bonus = original.characteristicBonus;
+    rollType = original.nechronicaRoll?.rollType === 'attack' ? 'attack' : 'normal';
     // The actor is fixed by the stored event, so a GM reroll cannot silently
     // switch the character and a player cannot claim someone else's result.
     actor = { participantId: original.actorId, name: original.actorName, role: 'player' };
   } else if (command.type === 'dice:nechronica') {
-    if (Object.keys(command).some((key) => !['type', 'requestId', 'bonus', 'actorId'].includes(key))) {
+    if (Object.keys(command).some((key) => !['type', 'requestId', 'bonus', 'actorId', 'rollType'].includes(key))) {
       throw new BoardCommandError('Некорректная команда броска Nechronica.');
     }
+    if (command.rollType !== undefined && command.rollType !== 'normal' && command.rollType !== 'attack') {
+      throw new BoardCommandError('Некорректный тип броска Nechronica.');
+    }
     bonus = command.bonus;
+    rollType = command.rollType === 'attack' ? 'attack' : 'normal';
     if (identity.role === 'gm') {
-      if (typeof command.actorId !== 'string' || !store.isPlayerParticipant(command.actorId)) {
+      if (typeof command.actorId !== 'string' || !command.actorId) {
         throw new BoardCommandError('Выберите игрока, за которого выполняется бросок.');
       }
-      const target = store.getParticipant(command.actorId);
-      if (!target || target.role !== 'player') throw new BoardCommandError('Выбранный игрок больше не подключён.');
-      actor = target;
+      if (store.isPlayerParticipant(command.actorId)) {
+        const target = store.getParticipant(command.actorId);
+        if (!target || target.role !== 'player') throw new BoardCommandError('Выбранный игрок больше не подключён.');
+        actor = target;
+      } else {
+        const npc = store.getSheet(command.actorId);
+        if (!npc || npc.kind !== 'token'
+          || npc.systemId !== activeSystem.id || npc.systemVersion !== activeSystem.version) {
+          throw new BoardCommandError('Выберите игрока или NPC-лист для броска.');
+        }
+        actor = { participantId: npc.id, name: npc.characterName || 'NPC', role: 'player' };
+      }
     } else {
       if (command.actorId !== undefined && command.actorId !== identity.participantId) {
         throw new BoardCommandError('Игрок может совершать бросок только за себя.');
@@ -927,6 +945,18 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   } catch (error) {
     throw new BoardCommandError(error instanceof Error ? error.message : 'Некорректный бросок.');
   }
+
+  let category = result.category;
+  let critical = result.critical;
+  let nechronicaRoll: NechronicaRollDetails | null = null;
+  if (rollType === 'attack') {
+    const attack = classifyNechronicaAttack(result.total);
+    const outcome = nechronicaAttackOutcome(attack);
+    category = outcome.category;
+    critical = outcome.critical;
+    nechronicaRoll = { rollType: 'attack', attack };
+  }
+
   return {
     id: randomUUID(),
     authorId: identity.participantId,
@@ -948,8 +978,8 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     disadvantage: false,
     sides: NECHRONICA_ROLL_SIDES,
     total: result.total,
-    category: result.category,
-    critical: result.critical,
+    category,
+    critical,
     rerollOf: original?.id ?? null,
     abilityId: null,
     abilitySheetId: null,
@@ -960,6 +990,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     abilityDescription: null,
     abilityFontFamily: null,
     reference: null,
+    nechronicaRoll,
   };
 }
 

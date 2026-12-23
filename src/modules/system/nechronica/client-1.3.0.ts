@@ -103,6 +103,8 @@ export function createClientModule(): SystemClientModule {
   let controls: HTMLElement | undefined;
   let actorSelect: HTMLSelectElement | undefined;
   let actorRow: HTMLElement | undefined;
+  let rollTypeSelect: HTMLSelectElement | undefined;
+  let rollButton: HTMLButtonElement | undefined;
   let currentSheet: CharacterSheet | undefined;
   let currentOptions: SystemSheetRenderOptions | undefined;
   let activeTab: Tab = 'Способности';
@@ -114,6 +116,9 @@ export function createClientModule(): SystemClientModule {
   let focusedMemoryId: string | undefined;
   let previousMemoryIds: Set<string> | undefined;
   let headerGalleryButton: HTMLButtonElement | undefined;
+  let headerRollToolsButton: HTMLButtonElement | undefined;
+  let actorSelectionRequest: { actorId: string | null } | undefined;
+  let actorSelectionCleared = false;
 
   const services = () => context!.services;
   const catalogUi = createNechronicaCatalogUi({
@@ -341,6 +346,72 @@ export function createClientModule(): SystemClientModule {
   function removeHeaderGalleryButton(): void {
     headerGalleryButton?.remove();
     headerGalleryButton = undefined;
+  }
+
+  function removeHeaderRollToolsButton(): void {
+    headerRollToolsButton?.remove();
+    headerRollToolsButton = undefined;
+  }
+
+  function createDiceIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.classList.add('nechronica-header-roll-tools-icon');
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('x', '3');
+    rect.setAttribute('y', '3');
+    rect.setAttribute('width', '18');
+    rect.setAttribute('height', '18');
+    rect.setAttribute('rx', '4');
+    svg.append(rect);
+    for (const [cx, cy] of [[8.5, 8.5], [12, 12], [15.5, 15.5]] as const) {
+      const pip = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      pip.setAttribute('cx', String(cx));
+      pip.setAttribute('cy', String(cy));
+      pip.setAttribute('r', '1.25');
+      pip.setAttribute('fill', 'currentColor');
+      pip.setAttribute('stroke', 'none');
+      svg.append(pip);
+    }
+    return svg;
+  }
+
+  function renderHeaderRollTools(sheet: CharacterSheet): void {
+    const host = context?.elements.sheetHeaderPrimaryActions;
+    if (!host) return;
+    const identity = services().getIdentity();
+    const allowed = identity.role === 'gm'
+      || Boolean(sheet.assignedPlayerId && sheet.assignedPlayerId === identity.participantId);
+    if (!allowed) {
+      removeHeaderRollToolsButton();
+      return;
+    }
+    if (!headerRollToolsButton || headerRollToolsButton.parentElement !== host) {
+      headerRollToolsButton?.remove();
+      headerRollToolsButton = el('button', 'nechronica-header-roll-tools');
+      headerRollToolsButton.type = 'button';
+      headerRollToolsButton.append(
+        createDiceIcon(),
+        el('span', 'nechronica-header-roll-tools-label', 'Броски'),
+      );
+      host.append(headerRollToolsButton);
+    }
+    headerRollToolsButton.title = sheet.kind === 'token'
+      ? `Открыть меню бросков за ${sheet.characterName || 'NPC'}`
+      : 'Открыть меню бросков Nechronica';
+    headerRollToolsButton.setAttribute('aria-label', headerRollToolsButton.title);
+    headerRollToolsButton.onclick = () => {
+      services().openRollTools({
+        actorId: sheet.kind === 'token' ? sheet.id : (sheet.assignedPlayerId ?? null),
+      });
+    };
   }
 
   function createGalleryIcon(): SVGSVGElement {
@@ -1226,7 +1297,14 @@ export function createClientModule(): SystemClientModule {
     section.setAttribute('aria-label', 'Броски Nechronica');
     section.append(el('h3', '', 'Броски Nechronica'));
 
-    const type = el('div', 'nechronica-roll-type', '1d10');
+    const type = el('select', 'nechronica-roll-type');
+    for (const [value, label] of [['normal', 'Обычный бросок'], ['attack', 'Атака']] as const) {
+      const option = el('option', '', label);
+      option.value = value;
+      type.append(option);
+    }
+    type.setAttribute('aria-label', 'Тип броска');
+    rollTypeSelect = type;
     section.append(labeled('Тип броска', type));
 
     const bonus = el('input');
@@ -1239,7 +1317,7 @@ export function createClientModule(): SystemClientModule {
     section.append(labeled('Бонус / штраф', bonus));
 
     actorRow = el('label', 'pbta-actor-row');
-    actorRow.append(document.createTextNode('Бросок за игрока'));
+    actorRow.append(document.createTextNode('Бросок за игрока или NPC'));
     const actor = el('select');
     actor.className = 'pbta-actor';
     actorSelect = actor;
@@ -1248,6 +1326,11 @@ export function createClientModule(): SystemClientModule {
 
     const roll = el('button', '', 'Бросить 1d10');
     roll.type = 'button';
+    rollButton = roll;
+    const syncRollLabel = (): void => {
+      roll.textContent = rollTypeSelect?.value === 'attack' ? 'Бросить атаку' : 'Бросить 1d10';
+    };
+    type.addEventListener('change', syncRollLabel);
     roll.addEventListener('click', () => {
       if (!context) return;
       const value = Number(bonus.value);
@@ -1258,10 +1341,15 @@ export function createClientModule(): SystemClientModule {
       const identity = context.services.getIdentity();
       const actorId = identity.role === 'gm' ? actor.value : undefined;
       if (identity.role === 'gm' && !actorId) {
-        context.services.message('Выберите игрока, за которого выполняется бросок.', true);
+        context.services.message('Выберите игрока или NPC, за которого выполняется бросок.', true);
         return;
       }
-      void context.services.command('dice:nechronica', { bonus: value, ...(actorId ? { actorId } : {}) });
+      const rollType = rollTypeSelect?.value === 'attack' ? 'attack' : 'normal';
+      void context.services.command('dice:nechronica', {
+        bonus: value,
+        ...(actorId ? { actorId } : {}),
+        ...(rollType === 'attack' ? { rollType: 'attack' } : {}),
+      });
     });
     section.append(roll);
     return section;
@@ -1270,17 +1358,47 @@ export function createClientModule(): SystemClientModule {
   function refreshActorOptions(): void {
     if (!context || !actorSelect || !actorRow) return;
     const identity = context.services.getIdentity();
+    const state = context.services.getState();
     const previous = actorSelect.value;
-    actorSelect.replaceChildren(...context.services.getState().participants
+    const options: HTMLOptionElement[] = state.participants
       .filter((participant) => participant.role === 'player')
       .map((participant) => {
         const option = el('option', '', participant.name);
         option.value = participant.participantId;
         return option;
-      }));
-    if (context.services.getState().participants.some((participant) => participant.participantId === previous && participant.role === 'player')) {
-      actorSelect.value = previous;
+      });
+    if (identity.role === 'gm') {
+      const activeSystem = state.system;
+      for (const sheet of state.sheets ?? []) {
+        if (sheet.kind !== 'token') continue;
+        if (sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) continue;
+        const option = el('option', '', `${sheet.characterName || 'Без имени'} · NPC`);
+        option.value = sheet.id;
+        options.push(option);
+      }
     }
+    actorSelect.replaceChildren(...options);
+    const ids = new Set(options.map((option) => option.value));
+    let selected = ids.has(previous) ? previous : '';
+    let explicitlyCleared = actorSelectionCleared && !selected;
+    if (actorSelectionRequest) {
+      const request = actorSelectionRequest;
+      actorSelectionRequest = undefined;
+      if (request.actorId === null) {
+        selected = '';
+        actorSelectionCleared = true;
+        explicitlyCleared = true;
+      } else if (ids.has(request.actorId)) {
+        selected = request.actorId;
+        actorSelectionCleared = false;
+        explicitlyCleared = false;
+      }
+    } else if (selected) {
+      actorSelectionCleared = false;
+      explicitlyCleared = false;
+    }
+    if (selected && ids.has(selected)) actorSelect.value = selected;
+    else actorSelect.selectedIndex = explicitlyCleared || !options.length ? -1 : 0;
     const gm = identity.role === 'gm';
     actorRow.hidden = !gm;
     actorSelect.hidden = !gm;
@@ -1302,10 +1420,15 @@ export function createClientModule(): SystemClientModule {
       context?.elements.sheet.style.removeProperty('--nechronica-card-font-scale');
       context?.elements.sheetSettings.replaceChildren();
       removeHeaderGalleryButton();
+      removeHeaderRollToolsButton();
       controls?.remove();
       controls = undefined;
       actorSelect = undefined;
       actorRow = undefined;
+      rollTypeSelect = undefined;
+      rollButton = undefined;
+      actorSelectionRequest = undefined;
+      actorSelectionCleared = false;
       context = undefined;
       currentSheet = undefined;
       currentOptions = undefined;
@@ -1315,6 +1438,14 @@ export function createClientModule(): SystemClientModule {
     },
 
     renderRollControls() {
+      refreshActorOptions();
+      if (rollButton && rollTypeSelect) {
+        rollButton.textContent = rollTypeSelect.value === 'attack' ? 'Бросить атаку' : 'Бросить 1d10';
+      }
+    },
+
+    selectRollActor(actorId) {
+      actorSelectionRequest = { actorId };
       refreshActorOptions();
     },
 
@@ -1352,6 +1483,7 @@ export function createClientModule(): SystemClientModule {
         data = optimisticSheets.display(sheet.id) ?? parseNechronicaSheetData(sheet.systemData);
       } catch (error) {
         removeHeaderGalleryButton();
+        removeHeaderRollToolsButton();
         container.replaceChildren();
         const section = sheetSection('Лист персонажа', 'sheet-schema-error');
         const note = el('p', 'panel-note error-text');
@@ -1366,6 +1498,7 @@ export function createClientModule(): SystemClientModule {
       }
       container.replaceChildren();
       renderHeaderGallery(sheet, data);
+      renderHeaderRollTools(sheet);
       container.append(header(sheet, data, options), renderTabs(tabs));
       const body = el('div', 'nechronica-tab-body');
       if (activeTab === 'Способности') body.append(renderAbilities(data, options));

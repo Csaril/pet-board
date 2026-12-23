@@ -139,6 +139,8 @@ export interface SystemClientServices {
   openSheetGallery(request: SheetGalleryRequest): void;
   /** Opens the existing Personal Notes panel without creating a second store. */
   openPersonalNotes(): void;
+  /** Opens the shared top-bar roll tools, optionally preselecting a roll actor. */
+  openRollTools(options?: { actorId?: string | null }): void;
   applyFont(element: HTMLElement, font: BoardFontFamily | null | undefined): void;
   assetUrl(assetId: string): string;
   /** Absolute room-local deep link to a memory inside a sheet. */
@@ -158,6 +160,8 @@ export interface SystemClientContext {
     sheet: HTMLElement;
     /** Core-owned header actions slot (gallery, system-specific compact actions). */
     sheetHeaderActions: HTMLElement;
+    /** Core-owned header slot between the sheet identity and window controls. */
+    sheetHeaderPrimaryActions: HTMLElement;
     /** The module puts its own roll controls here; the core moves them into the roll panel. */
     rollControlsHome: HTMLElement;
     /** Content slot of the separately opened «Настройки» window. */
@@ -184,6 +188,8 @@ export interface SystemClientModule {
    */
   renderSheetSettings?(sheet: CharacterSheet, options: SystemSettingsRenderOptions): void;
   renderRollControls?(): void;
+  /** Preselects an actor (player participant or NPC sheet id) in the roll controls. */
+  selectRollActor?(actorId: string | null): void;
   /**
    * System-owned card content for one shared-history entry. Returning undefined
    * keeps the core's default rendering for that kind.

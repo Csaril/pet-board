@@ -6,10 +6,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   calculateNechronicaRoll,
+  classifyNechronicaAttack,
+  NECHRONICA_ATTACK_TABLE,
   NECHRONICA_BONUS_LIMIT,
   NECHRONICA_ROLL_SIDES,
   type NechronicaRollResult,
 } from '../src/modules/system/nechronica/roll.js';
+import { executeTokenCommand } from './tokens.js';
 import type { DiceRollEntry } from '../src/shared/board.js';
 import { executeSheetCommand } from './sheets.js';
 import { RoomStore, type Identity } from './store.js';
@@ -595,3 +598,183 @@ test('reroll: the repeated result is broadcast to every client in the room', asy
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+/* ---------- Nechronica attack rolls ---------- */
+
+test('attack classification follows the total: ≤1, 2–5, 6–10 and ≥11', () => {
+  assert.equal(NECHRONICA_ATTACK_TABLE.length, 8);
+  const cases: Array<[number, string, string, string | null]> = [
+    [-3, 'critical-failure', 'critical-failure', 'ally'],
+    [1, 'critical-failure', 'critical-failure', 'ally'],
+    [2, 'failure', 'failure', null],
+    [5, 'failure', 'failure', null],
+    [6, 'success', 'success-target', 'target'],
+    [7, 'success', 'legs', 'legs'],
+    [8, 'success', 'torso', 'torso'],
+    [9, 'success', 'arms', 'arms'],
+    [10, 'success', 'head', 'head'],
+    [11, 'critical-success', 'critical-success', 'attacker'],
+    [17, 'critical-success', 'critical-success', 'attacker'],
+  ];
+  for (const [total, severity, rowKey, location] of cases) {
+    const result = classifyNechronicaAttack(total);
+    assert.equal(result.severity, severity, `severity at ${total}`);
+    assert.equal(result.rowKey, rowKey, `row at ${total}`);
+    assert.equal(result.location, location, `location at ${total}`);
+    assert.ok(result.degree && result.summary, `labels at ${total}`);
+  }
+  assert.throws(() => classifyNechronicaAttack(6.5), /итог атаки/);
+  assert.throws(() => classifyNechronicaAttack(Number.NaN), /итог атаки/);
+});
+
+test('attack rolls use the same d10 and bonus but classify by the final total', () =>
+  withStore('attack-rolls', async (store) => {
+    const player = store.getSession('player-session')!;
+    const naturalTen = await createRoll(
+      store, player,
+      { type: 'dice:nechronica', bonus: 2, rollType: 'attack' },
+      fixed(10),
+    );
+    assert.equal(naturalTen.total, 10);
+    assert.equal(naturalTen.characteristicBonus, 2);
+    assert.equal(naturalTen.category, 'success');
+    assert.equal(naturalTen.critical, null, 'natural 10 is a head hit, not a critical success');
+    assert.equal(naturalTen.nechronicaRoll?.rollType, 'attack');
+    assert.equal(naturalTen.nechronicaRoll?.attack?.rowKey, 'head');
+    assert.equal(naturalTen.nechronicaRoll?.attack?.severity, 'success');
+
+    const naturalOne = await createRoll(
+      store, player,
+      { type: 'dice:nechronica', bonus: 5, rollType: 'attack' },
+      fixed(1),
+    );
+    assert.equal(naturalOne.total, 1);
+    assert.equal(naturalOne.category, 'failure');
+    assert.equal(naturalOne.critical, 'critical-failure');
+    assert.equal(naturalOne.nechronicaRoll?.attack?.rowKey, 'critical-failure');
+
+    const critical = await createRoll(
+      store, player,
+      { type: 'dice:nechronica', bonus: 2, rollType: 'attack' },
+      fixed(9),
+    );
+    assert.equal(critical.total, 11);
+    assert.equal(critical.category, 'success');
+    assert.equal(critical.critical, 'critical-success');
+    assert.equal(critical.nechronicaRoll?.attack?.rowKey, 'critical-success');
+
+    const reducedToFailure = await createRoll(
+      store, player,
+      { type: 'dice:nechronica', bonus: -4, rollType: 'attack' },
+      fixed(5),
+    );
+    assert.equal(reducedToFailure.total, 1);
+    assert.equal(reducedToFailure.category, 'failure');
+    assert.equal(reducedToFailure.critical, 'critical-failure', 'total ≤ 1 is a critical failure');
+
+    const normal = await createRoll(
+      store, player,
+      { type: 'dice:nechronica', bonus: 2, rollType: 'normal' },
+      fixed(10),
+    );
+    assert.equal(normal.critical, 'critical-success');
+    assert.equal(normal.nechronicaRoll, null);
+
+    await assert.rejects(
+      () => createRoll(store, player, { type: 'dice:nechronica', bonus: 0, rollType: 'other' }, fixed(5)),
+      /Некорректный тип броска/,
+    );
+  }));
+
+test('an omitted roll type stays an ordinary roll and the GM cannot use a character sheet as an NPC actor', () =>
+  withStore('attack-actors', async (store) => {
+    const gm = store.getSession('gm-session')!;
+    const player = store.getSession('player-session')!;
+    await executeSheetCommand(store, gm, { type: 'sheet:create', characterName: 'Doll' });
+    const character = store.getSheets().find((sheet) => sheet.kind === 'character')!;
+    await assert.rejects(
+      () => createRoll(store, gm, { type: 'dice:nechronica', bonus: 0, actorId: character.id, rollType: 'attack' }, fixed(8)),
+      /Выберите игрока или NPC-лист/,
+    );
+
+    const ordinary = await createRoll(store, player, { type: 'dice:nechronica', bonus: 0 }, fixed(6));
+    assert.equal(ordinary.total, 6);
+    assert.equal(ordinary.category, 'success');
+    assert.equal(ordinary.critical, null);
+    assert.equal(ordinary.nechronicaRoll, null, 'an omitted type sends the unchanged ordinary payload');
+
+    const gmAttack = await createRoll(
+      store, gm,
+      { type: 'dice:nechronica', bonus: 0, actorId: player.participantId, rollType: 'attack' },
+      fixed(6),
+    );
+    assert.equal(gmAttack.authorId, gm.participantId);
+    assert.equal(gmAttack.actorId, player.participantId);
+    assert.equal(gmAttack.nechronicaRoll?.rollType, 'attack');
+    assert.equal(gmAttack.nechronicaRoll?.attack?.rowKey, 'success-target');
+  }));
+
+test('attack details survive storage and rerolls recalculate them without changing the type', () =>
+  withStore('attack-reroll', async (store) => {
+    const player = store.getSession('player-session')!;
+    const original = await saveRoll(store, player, 2, 10);
+    assert.equal(original.critical, 'critical-success');
+    assert.equal(original.nechronicaRoll, null, 'ordinary rolls do not gain attack details');
+    const attack = await createRoll(store, player, { type: 'dice:nechronica', bonus: 2, rollType: 'attack' }, fixed(9));
+    store.saveDiceRoll(attack);
+    const stored = store.getDiceRolls().find((entry) => entry.id === attack.id)!;
+    assert.deepEqual(stored.nechronicaRoll, attack.nechronicaRoll);
+    assert.equal(stored.nechronicaRoll?.attack?.rowKey, 'critical-success');
+
+    const repeatedTen = await reroll(store, player, attack.id, 10);
+    assert.equal(repeatedTen.rerollOf, attack.id);
+    assert.equal(repeatedTen.characteristicBonus, 2);
+    assert.equal(repeatedTen.total, 10);
+    assert.equal(repeatedTen.critical, null, 'a rerolled natural 10 is head, not a critical success');
+    assert.equal(repeatedTen.nechronicaRoll?.rollType, 'attack');
+    assert.equal(repeatedTen.nechronicaRoll?.attack?.rowKey, 'head');
+
+    const repeatedEight = await reroll(store, player, attack.id, 6);
+    assert.equal(repeatedEight.total, 8);
+    assert.equal(repeatedEight.nechronicaRoll?.attack?.rowKey, 'torso');
+    const storedReroll = store.getDiceRolls().find((entry) => entry.id === repeatedEight.id)!;
+    assert.equal(storedReroll.nechronicaRoll?.rollType, 'attack');
+    assert.equal(storedReroll.nechronicaRoll?.attack?.rowKey, 'torso');
+  }));
+
+test('a GM may attack as an NPC token sheet while players still cannot', () =>
+  withStore('attack-npc', async (store) => {
+    const gm = store.getSession('gm-session')!;
+    const player = store.getSession('player-session')!;
+    store.createAsset({ id: 'npc-art', sha256: 'sha-npc', mimeType: 'image/png', originalName: 'npc.png', size: 8, width: 1, height: 1 });
+    const token = await executeTokenCommand(store, gm, { type: 'token:create', name: 'Rival', assetId: 'npc-art' }) as { sheetId: string };
+    const entry = await createRoll(
+      store, gm,
+      { type: 'dice:nechronica', bonus: 1, actorId: token.sheetId, rollType: 'attack' },
+      fixed(7),
+    );
+    assert.equal(entry.authorId, gm.participantId);
+    assert.equal(entry.actorId, token.sheetId);
+    assert.equal(entry.actorName, 'Rival');
+    assert.equal(entry.total, 8);
+    assert.equal(entry.nechronicaRoll?.attack?.rowKey, 'torso');
+    store.saveDiceRoll(entry);
+
+    const gmReroll = await reroll(store, gm, entry.id, 8);
+    assert.equal(gmReroll.rerollOf, entry.id);
+    assert.equal(gmReroll.actorId, token.sheetId);
+    assert.equal(gmReroll.actorName, 'Rival');
+    assert.equal(gmReroll.total, 9);
+    assert.equal(gmReroll.nechronicaRoll?.rollType, 'attack');
+    assert.equal(gmReroll.nechronicaRoll?.attack?.rowKey, 'arms');
+
+    await assert.rejects(
+      () => createRoll(store, player, { type: 'dice:reroll', rollId: entry.id }, fixed(7)),
+      /автор или ведущий/,
+    );
+    await assert.rejects(
+      () => createRoll(store, player, { type: 'dice:nechronica', bonus: 0, actorId: token.sheetId, rollType: 'attack' }, fixed(7)),
+      /только за себя/,
+    );
+  }));

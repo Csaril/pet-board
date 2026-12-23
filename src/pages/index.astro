@@ -306,13 +306,13 @@ import '../styles/global.css';
       </aside>
 
       <aside id="sheets-panel" class="library-panel sheets-panel" hidden>
-        <div class="panel-heading"><div><p class="eyebrow">Персонажи</p><h2>Листы</h2></div><div class="panel-heading-actions"><button id="sheets-catalog" class="sheet-catalog-action" type="button" hidden>Каталог</button><button id="sheets-close" class="icon-button" type="button" aria-label="Закрыть каталог листов">×</button></div></div>
+        <div class="panel-heading"><div><p class="eyebrow">Персонажи</p><h2>Листы</h2></div><div class="panel-heading-actions"><button id="sheets-roll-tools" class="sheet-catalog-action" type="button" hidden>Броски</button><button id="sheets-catalog" class="sheet-catalog-action" type="button" hidden>Каталог</button><button id="sheets-close" class="icon-button" type="button" aria-label="Закрыть каталог листов">×</button></div></div>
         <p class="panel-note">Один игрок может иметь несколько листов. Назначенный лист редактирует игрок, любой лист — ведущий. Остальные участники могут только просматривать.</p>
         <ul id="sheets-list" class="sheets-list"></ul>
       </aside>
 
       <aside id="tokens-panel" class="library-panel tokens-panel" data-manual-visibility="true" hidden>
-        <div class="panel-heading"><div><p class="eyebrow">Комната</p><h2>Токены</h2></div><button id="tokens-close" class="icon-button" type="button" aria-label="Закрыть библиотеку токенов">×</button></div>
+        <div class="panel-heading"><div><p class="eyebrow">Комната</p><h2>Токены</h2></div><div class="panel-heading-actions"><button id="tokens-roll-tools" class="sheet-catalog-action" type="button" hidden>Броски</button><button id="tokens-close" class="icon-button" type="button" aria-label="Закрыть библиотеку токенов">×</button></div></div>
         <p class="panel-note">Откройте доступный лист токена для просмотра.</p>
         <div class="token-library-folder-actions"><button id="token-folder-create" class="secondary" type="button">Создать папку</button><button id="token-create-from-panel" type="button">Создать токен</button></div>
         <ul id="tokens-list" class="assets-list tokens-list"></ul>
@@ -370,6 +370,7 @@ import '../styles/global.css';
             <p id="sheet-system" class="panel-note"></p>
           </div>
         </div>
+        <div id="sheet-header-primary-actions" class="sheet-header-primary-actions"></div>
         <p class="coc-sheet-brand">Архив тайного общества</p>
         <div class="sheet-panel-actions">
           <div id="sheet-header-actions" class="sheet-header-actions"></div>
@@ -436,6 +437,7 @@ import '../styles/global.css';
       <p id="sheet-gallery-empty" class="panel-note" hidden></p>
       <div class="note-dialog-actions"><button id="sheet-gallery-cancel" class="secondary" type="button">Закрыть</button><button id="sheet-gallery-add" class="secondary" type="button">Добавить изображения</button></div>
     </dialog>
+    <div id="nechronica-attack-tooltip" class="nechronica-attack-tooltip" role="tooltip" hidden></div>
     <dialog id="image-lightbox-dialog" class="image-lightbox-dialog" aria-label="Просмотр изображения">
       <div class="image-lightbox-frame">
         <button id="image-lightbox-close" class="icon-button image-lightbox-close" type="button" aria-label="Закрыть просмотр изображения" title="Закрыть">×</button>
