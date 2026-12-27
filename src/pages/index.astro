@@ -200,6 +200,7 @@ import '../styles/global.css';
               <ol id="initiative-list" class="initiative-list"></ol>
               <p id="initiative-empty" class="initiative-empty">Инициатива ещё не сгенерирована.</p>
               <div id="initiative-gm-actions" class="initiative-actions gm-only" hidden>
+                <button id="initiative-next-turn" class="secondary" type="button" hidden>Следующий ход</button>
                 <button id="initiative-generate" class="secondary" type="button">Сгенерировать инициативу</button>
                 <button id="initiative-clear" class="secondary" type="button">Очистить инициативу</button>
                 <button id="initiative-end-round" class="secondary" type="button">Конец раунда</button>
@@ -334,6 +335,10 @@ import '../styles/global.css';
         <div class="token-image-preview"><img id="token-image-preview" alt="" hidden /><span id="token-image-fallback" aria-hidden="true">◉</span></div>
         <button id="token-image-pick" class="secondary" type="button">Выбрать изображение</button>
       </div>
+      <label id="token-firearm-ready-row" class="token-firearm-ready" hidden>
+        <input id="token-firearm-ready" type="checkbox" />
+        <span><strong>Огнестрел на изготовке</strong><small>+50 к эффективной Ловкости только для инициативы</small></span>
+      </label>
       <div class="note-dialog-actions"><button id="token-dialog-cancel" class="secondary" type="button">Отмена</button><button id="token-dialog-save" type="button">Создать</button></div>
       <p id="token-dialog-message" class="message" role="status" aria-live="polite"></p>
     </dialog>

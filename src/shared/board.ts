@@ -383,12 +383,24 @@ export interface InitiativeEntry {
   kind: InitiativeParticipantKind;
   /** Ordinal shown only when several entries share the same snapshot name. */
   instanceLabel: number | null;
+  /**
+   * CoC-7th breakdown. Older systems and stored entries leave these absent.
+   * `speed` is the resulting effective initiative value: for CoC-7th it is
+   * `dexterity + (firearmReady ? 50 : 0)`.
+   */
+  dexterity?: number;
+  /** Max of the three CoC-7th combat skills; missing values count as zero. */
+  topSkill?: number;
+  /** CoC-7th «Огнестрел на изготовке»: only the initiative bonus, not real DEX. */
+  firearmReady?: boolean;
 }
 
 export interface RoomInitiative {
   /** 0 means the initiative has not been generated (or was cleared). */
   round: number;
   entries: InitiativeEntry[];
+  /** Entry whose turn is active; null when nobody is tracked. */
+  currentEntryId: string | null;
   generatedAt: string | null;
   updatedAt: string | null;
 }
@@ -681,6 +693,140 @@ export interface CocSanityDamageDetails {
   sanityMax: number | null;
 }
 
+export type CocMadnessEffectKey =
+  | 'amnesia'
+  | 'psychosomatic'
+  | 'frenzy'
+  | 'paranoia'
+  | 'significant-person'
+  | 'fainting'
+  | 'panic-flight'
+  | 'hysterics'
+  | 'phobia'
+  | 'mania';
+
+export type CocMadnessPsychosomaticManifestation = 'blindness' | 'deafness' | 'limb-paralysis';
+
+export interface CocMadnessPsychosomaticDetails {
+  manifestation: CocMadnessPsychosomaticManifestation;
+  /** Concrete limb for `limb-paralysis`; null for blindness/deafness. */
+  limb: string | null;
+}
+
+export interface CocMadnessPhobiaDetails {
+  /** Entry number in the 1–100 table (also the rolled d100 value). */
+  number: number;
+  name: string;
+  description: string;
+  method: 'manual' | 'roll';
+}
+
+export interface CocMadnessManiaDetails {
+  /** Entry number in the 1–100 table (also the rolled d100 value). */
+  number: number;
+  name: string;
+  description: string;
+  method: 'manual' | 'roll';
+}
+
+/**
+ * Frozen details of one «Текущее безумие» result. The main d10 and duration d10
+ * are rolled together on the server; clarification fields are filled later in
+ * the same history entry.
+ */
+export interface CocMadnessDetails {
+  sheetId: string;
+  characterName: string;
+  /** Main d10: 1–10. */
+  roll: number;
+  effectKey: CocMadnessEffectKey;
+  effectName: string;
+  description: string;
+  /** Automatic duration d10: 1–10. */
+  durationRoll: number;
+  durationRounds: number;
+  psychosomatic?: CocMadnessPsychosomaticDetails | null;
+  significantPerson?: string | null;
+  phobia?: CocMadnessPhobiaDetails | null;
+  /** Present only for a d100-selected mania (manual or rolled on the server). */
+  mania?: CocMadnessManiaDetails | null;
+  /** Idempotency marker for the clarification command. */
+  resolutionRequestId?: string | null;
+}
+
+export type CocMadnessSummaryEffectKey =
+  | 'amnesia'
+  | 'robbed'
+  | 'beaten'
+  | 'riot'
+  | 'ideals'
+  | 'significant-people'
+  | 'incarceration'
+  | 'panic-flight'
+  | 'phobia'
+  | 'mania';
+
+export type CocMadnessSummaryPlacement = 'hospital' | 'police';
+
+/** Frozen «проверка Удачи» attached to a result 2 summary card. */
+export interface CocMadnessSummaryLuckDetails {
+  check: CocCheckDetails;
+  /** Luck value on the sheet when the check was made. */
+  target: number;
+  rolls: number[];
+  selected: number;
+  degree: CocDegree;
+  success: boolean;
+}
+
+/**
+ * Snapshot of the current-health halving for result 3. `before`, `after` and
+ * `loss` are the values captured for the effect; `applied` flips only after
+ * the explicit confirmation command writes the new current health.
+ */
+export interface CocMadnessSummaryHealthDetails {
+  before: number | null;
+  after: number | null;
+  loss: number | null;
+  applied: boolean;
+}
+
+/**
+ * Frozen details of one «Сводка безумия» result. This is deliberately a
+ * separate field from `CocMadnessDetails` so the two tables never mix.
+ */
+export interface CocMadnessSummaryDetails {
+  sheetId: string;
+  characterName: string;
+  /** Main d10: 1–10. */
+  roll: number;
+  effectKey: CocMadnessSummaryEffectKey;
+  effectName: string;
+  description: string;
+  /** Automatic d10 hours; present only for results 2, 3, 6, 9 and 10. */
+  durationRoll: number | null;
+  durationHours: number | null;
+  /** Result 6 says «1d10 часов или более», so its duration is a minimum. */
+  isMinimumDuration: boolean;
+  /** Result 2: whether the sheet currently has biography-linked valuables. */
+  hasValuableProperty: boolean;
+  luck: CocMadnessSummaryLuckDetails | null;
+  health: CocMadnessSummaryHealthDetails | null;
+  /** Result 5: chosen sheet ideal or a manual Keeper-entered trait. */
+  ideal: string | null;
+  /** Result 6: chosen significant person. */
+  significantPerson: string | null;
+  /** Result 7: hospital or police station. */
+  placement: CocMadnessSummaryPlacement | null;
+  /** Result 8: place where the investigator came to their senses. */
+  flightLocation: string | null;
+  /** Results 9 and 10 reuse the existing phobia/mania table entry shape. */
+  phobia: CocMadnessPhobiaDetails | null;
+  mania: CocMadnessManiaDetails | null;
+  /** Idempotency marker for the clarification/confirmation command. */
+  resolutionRequestId: string | null;
+}
+
 /** Frozen details of one CoC-7th d100 check, stored with its history entry. */
 export interface CocRollDetails {
   /**
@@ -702,6 +848,10 @@ export interface CocRollDetails {
   attack?: CocAttackDetails | null;
   /** Present only for a server-applied sanity damage roll. */
   sanityDamage?: CocSanityDamageDetails | null;
+  /** Present only for a «Текущее безумие» roll. */
+  madness?: CocMadnessDetails | null;
+  /** Present only for a separate «Сводка безумия» roll. */
+  madnessSummary?: CocMadnessSummaryDetails | null;
 }
 
 export type DiceRollEntry = {

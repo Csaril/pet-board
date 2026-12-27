@@ -65,6 +65,10 @@ export interface SystemInitiativeCommandContext {
   result?: unknown;
 }
 
+export interface SystemInitiativeSyncContext {
+  store: RoomStore;
+}
+
 /** Exact target pair plus the sheet schema version registered for that pair. */
 export interface SystemRoomTarget extends ActiveSystemPair {
   schemaVersion: number;
@@ -140,6 +144,11 @@ export interface SystemServerModule {
    * here after resolving the pinned system version.
    */
   executeInitiativeCommand?(context: SystemInitiativeCommandContext): unknown;
+  /**
+   * Reconciles an already generated initiative after a core sheet or token
+   * mutation. Systems without dynamic initiative leave this hook absent.
+   */
+  reconcileInitiative?(context: SystemInitiativeSyncContext): unknown;
   /** True for roll command types this module owns (`dice:pbta`, `dice:reroll`). */
   handlesRollCommand?(type: string): boolean;
   /** Validates, computes and attributes a system roll to the current room. */

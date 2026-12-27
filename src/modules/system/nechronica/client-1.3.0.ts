@@ -101,8 +101,6 @@ function fontSelect(value: string | undefined, fallback: BoardFontFamily, onChan
 export function createClientModule(): SystemClientModule {
   let context: SystemClientContext | undefined;
   let controls: HTMLElement | undefined;
-  let actorSelect: HTMLSelectElement | undefined;
-  let actorRow: HTMLElement | undefined;
   let rollTypeSelect: HTMLSelectElement | undefined;
   let rollButton: HTMLButtonElement | undefined;
   let currentSheet: CharacterSheet | undefined;
@@ -117,8 +115,8 @@ export function createClientModule(): SystemClientModule {
   let previousMemoryIds: Set<string> | undefined;
   let headerGalleryButton: HTMLButtonElement | undefined;
   let headerRollToolsButton: HTMLButtonElement | undefined;
-  let actorSelectionRequest: { actorId: string | null } | undefined;
-  let actorSelectionCleared = false;
+  /** NPC sheet id bound to the current roll-menu opening; null means the GM rolls as themselves. */
+  let rollContextActorId: string | null = null;
 
   const services = () => context!.services;
   const catalogUi = createNechronicaCatalogUi({
@@ -408,9 +406,8 @@ export function createClientModule(): SystemClientModule {
       : 'Открыть меню бросков Nechronica';
     headerRollToolsButton.setAttribute('aria-label', headerRollToolsButton.title);
     headerRollToolsButton.onclick = () => {
-      services().openRollTools({
-        actorId: sheet.kind === 'token' ? sheet.id : (sheet.assignedPlayerId ?? null),
-      });
+      const npcContext = identity.role === 'gm' && sheet.kind === 'token';
+      services().openRollTools(npcContext ? { actorId: sheet.id } : undefined);
     };
   }
 
@@ -1316,14 +1313,6 @@ export function createClientModule(): SystemClientModule {
     bonus.className = 'pbta-bonus';
     section.append(labeled('Бонус / штраф', bonus));
 
-    actorRow = el('label', 'pbta-actor-row');
-    actorRow.append(document.createTextNode('Бросок за игрока или NPC'));
-    const actor = el('select');
-    actor.className = 'pbta-actor';
-    actorSelect = actor;
-    actorRow.append(actor);
-    section.append(actorRow);
-
     const roll = el('button', '', 'Бросить 1d10');
     roll.type = 'button';
     rollButton = roll;
@@ -1339,11 +1328,9 @@ export function createClientModule(): SystemClientModule {
         return;
       }
       const identity = context.services.getIdentity();
-      const actorId = identity.role === 'gm' ? actor.value : undefined;
-      if (identity.role === 'gm' && !actorId) {
-        context.services.message('Выберите игрока или NPC, за которого выполняется бросок.', true);
-        return;
-      }
+      // Players always act as themselves. A GM only carries the NPC context
+      // captured when this menu was opened; otherwise the server uses the GM.
+      const actorId = identity.role === 'gm' ? rollContextActorId : null;
       const rollType = rollTypeSelect?.value === 'attack' ? 'attack' : 'normal';
       void context.services.command('dice:nechronica', {
         bonus: value,
@@ -1355,63 +1342,14 @@ export function createClientModule(): SystemClientModule {
     return section;
   }
 
-  function refreshActorOptions(): void {
-    if (!context || !actorSelect || !actorRow) return;
-    const identity = context.services.getIdentity();
-    const state = context.services.getState();
-    const previous = actorSelect.value;
-    const options: HTMLOptionElement[] = state.participants
-      .filter((participant) => participant.role === 'player')
-      .map((participant) => {
-        const option = el('option', '', participant.name);
-        option.value = participant.participantId;
-        return option;
-      });
-    if (identity.role === 'gm') {
-      const activeSystem = state.system;
-      for (const sheet of state.sheets ?? []) {
-        if (sheet.kind !== 'token') continue;
-        if (sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) continue;
-        const option = el('option', '', `${sheet.characterName || 'Без имени'} · NPC`);
-        option.value = sheet.id;
-        options.push(option);
-      }
-    }
-    actorSelect.replaceChildren(...options);
-    const ids = new Set(options.map((option) => option.value));
-    let selected = ids.has(previous) ? previous : '';
-    let explicitlyCleared = actorSelectionCleared && !selected;
-    if (actorSelectionRequest) {
-      const request = actorSelectionRequest;
-      actorSelectionRequest = undefined;
-      if (request.actorId === null) {
-        selected = '';
-        actorSelectionCleared = true;
-        explicitlyCleared = true;
-      } else if (ids.has(request.actorId)) {
-        selected = request.actorId;
-        actorSelectionCleared = false;
-        explicitlyCleared = false;
-      }
-    } else if (selected) {
-      actorSelectionCleared = false;
-      explicitlyCleared = false;
-    }
-    if (selected && ids.has(selected)) actorSelect.value = selected;
-    else actorSelect.selectedIndex = explicitlyCleared || !options.length ? -1 : 0;
-    const gm = identity.role === 'gm';
-    actorRow.hidden = !gm;
-    actorSelect.hidden = !gm;
-  }
-
   return {
     ownsProfile: true,
 
     mount(nextContext) {
       context = nextContext;
+      rollContextActorId = null;
       controls = buildRollControls();
       nextContext.elements.rollControlsHome.append(controls);
-      refreshActorOptions();
     },
 
     dispose() {
@@ -1423,12 +1361,9 @@ export function createClientModule(): SystemClientModule {
       removeHeaderRollToolsButton();
       controls?.remove();
       controls = undefined;
-      actorSelect = undefined;
-      actorRow = undefined;
       rollTypeSelect = undefined;
       rollButton = undefined;
-      actorSelectionRequest = undefined;
-      actorSelectionCleared = false;
+      rollContextActorId = null;
       context = undefined;
       currentSheet = undefined;
       currentOptions = undefined;
@@ -1438,15 +1373,13 @@ export function createClientModule(): SystemClientModule {
     },
 
     renderRollControls() {
-      refreshActorOptions();
       if (rollButton && rollTypeSelect) {
         rollButton.textContent = rollTypeSelect.value === 'attack' ? 'Бросить атаку' : 'Бросить 1d10';
       }
     },
 
-    selectRollActor(actorId) {
-      actorSelectionRequest = { actorId };
-      refreshActorOptions();
+    setRollActorContext(actorId) {
+      rollContextActorId = typeof actorId === 'string' && actorId ? actorId : null;
     },
 
     renderSheet(sheet, options) {

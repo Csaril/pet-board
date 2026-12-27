@@ -861,8 +861,9 @@ function verifyRoomSheets(context: SystemRoomVerificationContext): string[] {
 
 /**
  * Server-side 1d10 roll and reroll. The client sends only the bonus (and, for
- * a GM, the actor) for a new roll, or the original roll id for a reroll. The
- * die, total, category, critical flag, actor and reroll link are computed here.
+ * a GM opening the menu from a concrete NPC sheet, that NPC sheet id) for a
+ * new roll, or the original roll id for a reroll. The die, total, category,
+ * critical flag, actor and reroll link are computed here.
  *
  * A reroll deliberately does not touch the sheet: paying the Madness cost is a
  * manual player decision in "Узы и безумие".
@@ -910,18 +911,18 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     bonus = command.bonus;
     rollType = command.rollType === 'attack' ? 'attack' : 'normal';
     if (identity.role === 'gm') {
-      if (typeof command.actorId !== 'string' || !command.actorId) {
-        throw new BoardCommandError('Выберите игрока, за которого выполняется бросок.');
-      }
-      if (store.isPlayerParticipant(command.actorId)) {
-        const target = store.getParticipant(command.actorId);
-        if (!target || target.role !== 'player') throw new BoardCommandError('Выбранный игрок больше не подключён.');
-        actor = target;
+      // No actorId means the menu was opened from a general entry point, so
+      // the GM acts as themselves. A concrete NPC sheet id is the only other
+      // valid context; the server validates that sheet and its system pair.
+      if (command.actorId === undefined || command.actorId === null) {
+        actor = identity;
+      } else if (typeof command.actorId !== 'string' || !command.actorId) {
+        throw new BoardCommandError('Выберите NPC-лист для броска.');
       } else {
         const npc = store.getSheet(command.actorId);
         if (!npc || npc.kind !== 'token'
           || npc.systemId !== activeSystem.id || npc.systemVersion !== activeSystem.version) {
-          throw new BoardCommandError('Выберите игрока или NPC-лист для броска.');
+          throw new BoardCommandError('Выберите NPC-лист для броска.');
         }
         actor = { participantId: npc.id, name: npc.characterName || 'NPC', role: 'player' };
       }

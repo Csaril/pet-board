@@ -385,6 +385,10 @@ function overviewNumber(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
+function isOptionalNumber(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isFinite(value));
+}
+
 function isInitiativeEntry(value: unknown): value is InitiativeEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const entry = value as Record<string, unknown>;
@@ -397,7 +401,10 @@ function isInitiativeEntry(value: unknown): value is InitiativeEntry {
     && typeof entry.speed === 'number'
     && Number.isFinite(entry.speed)
     && (entry.kind === 'player' || entry.kind === 'npc')
-    && (entry.instanceLabel === null || (typeof entry.instanceLabel === 'number' && Number.isSafeInteger(entry.instanceLabel)));
+    && (entry.instanceLabel === null || (typeof entry.instanceLabel === 'number' && Number.isSafeInteger(entry.instanceLabel)))
+    && isOptionalNumber(entry.dexterity)
+    && isOptionalNumber(entry.topSkill)
+    && (entry.firearmReady === undefined || typeof entry.firearmReady === 'boolean');
 }
 
 /**
@@ -688,6 +695,7 @@ export class RoomStore {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         round INTEGER NOT NULL DEFAULT 0,
         entries_json TEXT NOT NULL DEFAULT '[]',
+        current_entry_id TEXT,
         generated_at TEXT,
         updated_at TEXT
       );
@@ -945,6 +953,10 @@ export class RoomStore {
     this.migrateFontFamilyConstraints();
     this.db.prepare('INSERT OR IGNORE INTO room (id, name) VALUES (1, ?)').run(roomName);
     this.db.prepare("INSERT OR IGNORE INTO room_initiative (id, round, entries_json) VALUES (1, 0, '[]')").run();
+    const initiativeColumns = this.db.pragma('table_info(room_initiative)') as Array<{ name: string }>;
+    if (!initiativeColumns.some((column) => column.name === 'current_entry_id')) {
+      this.db.exec('ALTER TABLE room_initiative ADD COLUMN current_entry_id TEXT');
+    }
     this.migrateRoomSystem();
     this.createRoomSystemTriggers();
     ensureNechronicaCatalogSchema(this.db);
@@ -1323,6 +1335,15 @@ export class RoomStore {
   updateDiceRollReaction(id: string, reaction: BleachReactionSnapshot): boolean {
     const result = this.db.prepare('UPDATE dice_rolls SET reaction_data_json = ? WHERE id = ?')
       .run(JSON.stringify(reaction), id);
+    return result.changes > 0;
+  }
+  /**
+   * Updates the frozen CoC details of one existing history entry in place.
+   * Used by «Текущее безумие» clarifications so linked rolls stay one entry.
+   */
+  updateDiceRollCocDetails(id: string, details: CocRollDetails): boolean {
+    const result = this.db.prepare("UPDATE dice_rolls SET roll_data_json = ? WHERE id = ? AND kind = 'coc'")
+      .run(JSON.stringify(details), id);
     return result.changes > 0;
   }
 
@@ -2019,8 +2040,8 @@ export class RoomStore {
       .map((row) => row.sheet_id);
   }
   getInitiative(): RoomInitiative {
-    const row = this.db.prepare('SELECT round, entries_json, generated_at, updated_at FROM room_initiative WHERE id = 1')
-      .get() as { round: number; entries_json: string; generated_at: string | null; updated_at: string | null } | undefined;
+    const row = this.db.prepare('SELECT round, entries_json, current_entry_id, generated_at, updated_at FROM room_initiative WHERE id = 1')
+      .get() as { round: number; entries_json: string; current_entry_id: string | null; generated_at: string | null; updated_at: string | null } | undefined;
     let entries: InitiativeEntry[] = [];
     if (row) {
       try {
@@ -2030,9 +2051,12 @@ export class RoomStore {
         entries = [];
       }
     }
+    const rawCurrent = row && typeof row.current_entry_id === 'string' ? row.current_entry_id : null;
+    const currentEntryId = rawCurrent !== null && entries.some((entry) => entry.id === rawCurrent) ? rawCurrent : null;
     return {
       round: row && Number.isSafeInteger(row.round) && row.round > 0 ? row.round : 0,
       entries,
+      currentEntryId,
       generatedAt: row?.generated_at ?? null,
       updatedAt: row?.updated_at ?? null,
     };
@@ -2040,14 +2064,34 @@ export class RoomStore {
   /** Replaces the list and starts a new round-1 encounter. */
   setInitiative(entries: readonly InitiativeEntry[]): RoomInitiative {
     const now = new Date().toISOString();
-    this.db.prepare('UPDATE room_initiative SET round = 1, entries_json = ?, generated_at = ?, updated_at = ? WHERE id = 1')
-      .run(JSON.stringify(entries), now, now);
+    this.db.prepare('UPDATE room_initiative SET round = 1, entries_json = ?, current_entry_id = ?, generated_at = ?, updated_at = ? WHERE id = 1')
+      .run(JSON.stringify(entries), entries[0]?.id ?? null, now, now);
     return this.getInitiative();
   }
   clearInitiative(): RoomInitiative {
     const now = new Date().toISOString();
-    this.db.prepare("UPDATE room_initiative SET round = 0, entries_json = '[]', generated_at = NULL, updated_at = ? WHERE id = 1")
+    this.db.prepare("UPDATE room_initiative SET round = 0, entries_json = '[]', current_entry_id = NULL, generated_at = NULL, updated_at = ? WHERE id = 1")
       .run(now);
+    return this.getInitiative();
+  }
+  /**
+   * Replaces the participant list while keeping the current round and turn.
+   * When the current participant disappeared, the entry at the same slot (or
+   * the first one) becomes active. Never used to create a new encounter.
+   */
+  updateInitiativeEntries(entries: readonly InitiativeEntry[]): RoomInitiative {
+    const current = this.getInitiative();
+    if (current.round <= 0) return current;
+    let currentEntryId = current.currentEntryId;
+    if (currentEntryId === null || !entries.some((entry) => entry.id === currentEntryId)) {
+      const oldIndex = current.currentEntryId === null
+        ? -1
+        : current.entries.findIndex((entry) => entry.id === current.currentEntryId);
+      const fallbackIndex = oldIndex >= 0 ? Math.min(oldIndex, entries.length - 1) : 0;
+      currentEntryId = entries[fallbackIndex]?.id ?? null;
+    }
+    this.db.prepare('UPDATE room_initiative SET entries_json = ?, current_entry_id = ?, updated_at = ? WHERE id = 1')
+      .run(JSON.stringify(entries), currentEntryId, new Date().toISOString());
     return this.getInitiative();
   }
   /** Stores a GM reorder without touching any Speed snapshot or sheet. */
@@ -2062,6 +2106,46 @@ export class RoomStore {
     this.db.prepare('UPDATE room_initiative SET entries_json = ?, updated_at = ? WHERE id = 1')
       .run(JSON.stringify(entries), new Date().toISOString());
     return this.getInitiative();
+  }
+  /** GM marks one existing participant as the active turn. */
+  setCurrentInitiativeEntry(entryId: string): RoomInitiative {
+    const current = this.getInitiative();
+    if (current.round <= 0 || current.entries.length === 0) throw new Error('Инициатива не сгенерирована.');
+    if (!current.entries.some((entry) => entry.id === entryId)) throw new Error('Участник инициативы не найден.');
+    this.db.prepare('UPDATE room_initiative SET current_entry_id = ?, updated_at = ? WHERE id = 1')
+      .run(entryId, new Date().toISOString());
+    return this.getInitiative();
+  }
+  /**
+   * Moves the active turn to the next participant. Passing the last entry
+   * starts the next round. A repeated request id is acknowledged once.
+   */
+  advanceInitiativeTurn(
+    requestId?: string,
+  ): { initiative: RoomInitiative; applied: boolean; wrapped: boolean } {
+    return this.db.transaction(() => {
+      const current = this.getInitiative();
+      if (requestId && this.db.prepare('SELECT 1 FROM room_initiative_requests WHERE request_id = ?').get(requestId)) {
+        return { initiative: current, applied: false, wrapped: false };
+      }
+      if (current.round <= 0 || current.entries.length === 0) {
+        throw new Error('Инициатива не сгенерирована.');
+      }
+      let index = current.entries.findIndex((entry) => entry.id === current.currentEntryId);
+      let round = current.round;
+      let wrapped = false;
+      if (index < 0) index = 0;
+      else if (index >= current.entries.length - 1) {
+        index = 0;
+        round += 1;
+        wrapped = true;
+      } else index += 1;
+      const nextId = current.entries[index]!.id;
+      this.db.prepare('UPDATE room_initiative SET round = ?, current_entry_id = ?, updated_at = ? WHERE id = 1')
+        .run(round, nextId, new Date().toISOString());
+      if (requestId) this.db.prepare('INSERT OR IGNORE INTO room_initiative_requests (request_id) VALUES (?)').run(requestId);
+      return { initiative: this.getInitiative(), applied: true, wrapped };
+    })();
   }
   /**
    * Advances the round and lets the owning system restore resources in the same
@@ -2081,7 +2165,8 @@ export class RoomStore {
       }
       const sheetIds = this.getPlacedSheetIds();
       const restoredCount = restore(sheetIds);
-      this.db.prepare('UPDATE room_initiative SET round = round + 1, updated_at = ? WHERE id = 1').run(new Date().toISOString());
+      this.db.prepare('UPDATE room_initiative SET round = round + 1, current_entry_id = ?, updated_at = ? WHERE id = 1')
+        .run(current.entries[0]?.id ?? null, new Date().toISOString());
       if (requestId) this.db.prepare('INSERT OR IGNORE INTO room_initiative_requests (request_id) VALUES (?)').run(requestId);
       return { initiative: this.getInitiative(), restoredSheetIds: sheetIds, restoredCount, applied: true };
     })();
@@ -2091,7 +2176,15 @@ export class RoomStore {
     const initiative = this.getInitiative();
     if (identity.role === 'gm') return initiative;
     const visibleSheetIds = new Set((sheets ?? this.getSheetsFor(identity)).map((sheet) => sheet.id));
-    return { ...initiative, entries: initiative.entries.filter((entry) => visibleSheetIds.has(entry.sheetId)) };
+    const entries = initiative.entries.filter((entry) => visibleSheetIds.has(entry.sheetId));
+    const currentEntryId = initiative.currentEntryId && entries.some((entry) => entry.id === initiative.currentEntryId)
+      ? initiative.currentEntryId
+      : null;
+    return { ...initiative, entries, currentEntryId };
+  }
+  /** Filtered initiative for one recipient, used by incremental broadcasts. */
+  getInitiativeForViewer(identity: Identity, sheets?: readonly CharacterSheet[]): RoomInitiative {
+    return this.initiativeForViewer(identity, sheets);
   }
   createBoardToken(token: BoardTokenInput): void {
     const orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_tokens WHERE layer_id = ?').get(token.layerId) as { next: number }).next;

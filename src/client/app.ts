@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import type { BoardAsset, BoardAssetUsage, BoardBackground, BleachTokenStatus, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, ImageCrop, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
+import type { BoardAsset, BoardAssetUsage, BoardBackground, BleachTokenStatus, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardStateMessage, BoardSticker, BoardToken, CharacterSheet, CropRect, DiceRollEntry, ImageCrop, NechronicaToken, NoteListItem, NoteRecord, PersonalNoteListItem, RoomInitiative, RoomParticipant, SheetCharacteristicKey } from '../shared/board.js';
 import { BOARD_SHAPE_COLORS, BOARD_SHAPE_STROKE_WIDTHS } from '../shared/board.js';
 import { cameraForBounds, isValidCamera, screenToWorld, zoomKeepingScreenPoint } from '../shared/camera.js';
 import { BOARD_FONT_OPTIONS, canvasFontFamily, cssFontFamily, isBoardFontFamily } from '../shared/fonts.js';
@@ -16,7 +16,7 @@ import type { SheetAssetPickerRequest, SheetFocusTarget, SheetGalleryPickerReque
 import { applyImageCropStyle, makeSheetPortrait, renderBleachRollCard, sheetAssetCrop, sheetInitial, sheetSection } from './sheet-dom.js';
 import { groupItemsByVisibleLayer } from './render-collections.js';
 import { createFrameBatcher } from './frame-batcher.js';
-import { BoardRevision, mergeBoardSnapshot, applySheetUpdate } from './room-sync.js';
+import { BoardRevision, mergeBoardSnapshot, applySheetUpdate, applyInitiativeUpdate } from './room-sync.js';
 import { rejectAllPending } from './pending-commands.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
 import { classifyNechronicaAttack, NECHRONICA_ATTACK_TABLE } from '../shared/nechronica-attack.js';
@@ -95,6 +95,7 @@ const initiativeMessage = select<HTMLElement>('#initiative-message');
 const initiativeGenerate = select<HTMLButtonElement>('#initiative-generate');
 const initiativeClear = select<HTMLButtonElement>('#initiative-clear');
 const initiativeEndRound = select<HTMLButtonElement>('#initiative-end-round');
+const initiativeNextTurn = select<HTMLButtonElement>('#initiative-next-turn');
 const diceHistory = select<HTMLUListElement>('#dice-history');
 const diceNewCount = select<HTMLElement>('#dice-new-count');
 const layersPanel = select<HTMLElement>('#layers-panel');
@@ -734,6 +735,10 @@ function connect() {
       // Any later HTTP snapshot is older than this frame and must be dropped.
       boardRevision.bump();
       const outcome = applySheetUpdate(roomState, updated);
+      if (message.initiative && typeof message.initiative === 'object') {
+        applyInitiativeUpdate(roomState, message.initiative as RoomInitiative);
+        renderInitiativePanel();
+      }
       // A player's token overview is a sheet snapshot of its own; refresh it so
       // the open NPC panel reflects the update without a full room reload.
       if (openSheetOverride?.id === updated.id) openSheetOverride = updated;
@@ -749,6 +754,7 @@ function connect() {
           selectedTokenAssetId = linkedSheet.portraitAssetId ?? linkedSheet.tokenAssetId ?? undefined;
           updateTokenDialogPreview();
         }
+        syncTokenDialogFirearmReady();
       }
       if (cocPlayerSidebarOpen && isCocPlayer()) syncCocPlayerSheetPanel();
       else if (openSheetId === updated.id) renderSheetPanel();
@@ -2549,8 +2555,10 @@ function openSystemRollTools(actorId?: string | null): void {
   if (!isNechronicaRollToolsAvailable()) return;
   closeSheetRollPanel();
   systemRollControlsHome.hidden = false;
-  if (actorId !== undefined) systemHost.selectRollActor(actorId);
-  else systemHost.renderRollControls();
+  // The context belongs to this opening only. General entry points pass no
+  // actor, so a previous NPC opening can never leak into the next roll menu.
+  systemHost.setRollActorContext(typeof actorId === 'string' && actorId ? actorId : null);
+  systemHost.renderRollControls();
   setFloatingPanelOpen(diceToolsPanel, 'dice-tools', true);
 }
 
@@ -2563,13 +2571,6 @@ function makeRollToolsButton(actorId?: string | null, label = 'Броски'): H
   button.setAttribute('aria-label', button.title);
   button.addEventListener('click', () => openSystemRollTools(actorId));
   return button;
-}
-
-/** Folder shortcuts preselect an actor only when it is unambiguously one NPC. */
-function rollActorForTokens(tokens: NechronicaToken[]): string | null {
-  if (tokens.length !== 1) return null;
-  const sheet = roomState?.sheets?.find((entry) => entry.id === tokens[0]!.sheetId);
-  return sheet?.kind === 'token' ? sheet.id : null;
 }
 
 let activeAttackTrigger: HTMLElement | undefined;
@@ -2827,6 +2828,7 @@ function updateBoard(state: RoomMessage) {
       selectedTokenAssetId = linkedSheet.portraitAssetId ?? linkedSheet.tokenAssetId ?? undefined;
       updateTokenDialogPreview();
     }
+    syncTokenDialogFirearmReady();
   }
   if (openOwnSheetAfterCreate && identity) {
     const active = state.system;
@@ -2845,7 +2847,10 @@ function updateBoard(state: RoomMessage) {
 }
 
 function initiativeAvailable(): boolean {
-  return Boolean(identity && roomState?.system.fixed && roomState.system.id === 'bleach-wtm' && roomState.system.version);
+  return Boolean(identity
+    && roomState?.system.fixed
+    && (roomState.system.id === 'bleach-wtm' || roomState.system.id === 'coc-7th')
+    && roomState.system.version);
 }
 
 function showInitiativeMessage(message: string, error = false): void {
@@ -2875,9 +2880,22 @@ async function runInitiativeCommand(type: string, data: Record<string, unknown> 
       showInitiativeMessage('Инициатива очищена.');
     } else if (type === 'initiative:end-round') {
       const outcome = result as { round?: number; applied?: boolean; restored?: number } | undefined;
+      const coc = roomState?.system.id === 'coc-7th';
       showInitiativeMessage(outcome?.applied === false
         ? 'Этот раунд уже был завершён.'
-        : `Раунд ${outcome?.round ?? ''}. Реяцу восстановлена: ${outcome?.restored ?? 0}.`);
+        : coc
+          ? `Раунд ${outcome?.round ?? ''} завершён.`
+          : `Раунд ${outcome?.round ?? ''}. Реяцу восстановлена: ${outcome?.restored ?? 0}.`);
+    } else if (type === 'initiative:next-turn') {
+      const outcome = result as { round?: number; applied?: boolean; wrapped?: boolean; currentName?: string | null } | undefined;
+      if (outcome?.applied === false) {
+        showInitiativeMessage('Ход уже был передан.');
+      } else {
+        const active = outcome?.currentName ? `Ход перешёл: ${outcome.currentName}.` : 'Ход передан.';
+        showInitiativeMessage(outcome?.wrapped ? `${active} Начат раунд ${outcome.round ?? ''}.` : active);
+      }
+    } else if (type === 'initiative:set-current') {
+      showInitiativeMessage('Текущий ход изменён.');
     }
   } catch (error) {
     showInitiativeMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true);
@@ -2899,7 +2917,9 @@ function renderInitiativePanel(): void {
   const initiative = roomState?.initiative;
   const entries = initiative?.entries ?? [];
   const round = initiative?.round ?? 0;
+  const currentEntryId = initiative?.currentEntryId ?? null;
   const gm = identity?.role === 'gm';
+  const coc = roomState?.system.id === 'coc-7th';
   const available = initiativeAvailable();
   initiativeToggle.hidden = !available;
   if (!available) {
@@ -2910,7 +2930,12 @@ function renderInitiativePanel(): void {
   initiativeRound.textContent = round > 0 ? String(round) : 'Не начат';
   initiativeRound.classList.toggle('is-empty', round <= 0);
   initiativeEmpty.hidden = entries.length > 0;
+  initiativeEmpty.textContent = round > 0
+    ? 'В инициативе нет участников.'
+    : 'Инициатива ещё не сгенерирована.';
   initiativeGmActions.hidden = !gm;
+  initiativeNextTurn.hidden = !coc;
+  const isCocEntry = (entry: RoomInitiative['entries'][number]): boolean => coc && typeof entry.dexterity === 'number';
 
   const order = entries.map((entry) => entry.id);
   initiativeList.replaceChildren();
@@ -2918,8 +2943,11 @@ function renderInitiativePanel(): void {
     const row = document.createElement('li');
     row.className = 'initiative-entry';
     row.dataset.entryId = entry.id;
+    const isCurrent = entry.id === currentEntryId;
     row.classList.toggle('is-player', entry.kind === 'player');
     row.classList.toggle('is-npc', entry.kind === 'npc');
+    row.classList.toggle('is-current', isCurrent);
+    if (isCurrent) row.setAttribute('aria-current', 'step');
 
     const position = document.createElement('span');
     position.className = 'initiative-position';
@@ -2936,11 +2964,29 @@ function renderInitiativePanel(): void {
     kind.className = 'initiative-kind';
     kind.textContent = entry.kind === 'player' ? 'Игрок' : 'NPC';
     copy.append(name, kind);
+    if (isCocEntry(entry)) {
+      const dex = entry.dexterity ?? 0;
+      const topSkill = entry.topSkill ?? 0;
+      const breakdown = document.createElement('span');
+      breakdown.className = `initiative-breakdown${entry.firearmReady === true ? ' has-bonus' : ''}`;
+      breakdown.textContent = entry.firearmReady === true
+        ? `Ловкость ${dex} + 50 = ${entry.speed} · Лучший навык ${topSkill}`
+        : `Ловкость ${dex} = ${entry.speed} · Лучший навык ${topSkill}`;
+      copy.append(breakdown);
+    }
+    if (isCurrent) {
+      const currentBadge = document.createElement('span');
+      currentBadge.className = 'initiative-current-badge';
+      currentBadge.textContent = 'Текущий ход';
+      copy.append(currentBadge);
+    }
 
     const speed = document.createElement('span');
     speed.className = 'initiative-speed';
     speed.textContent = String(entry.speed);
-    speed.title = 'Скорость на момент генерации';
+    speed.title = isCocEntry(entry)
+      ? `Эффективная Ловкость${entry.firearmReady === true ? ': Ловкость + 50' : ''}`
+      : 'Скорость на момент генерации';
 
     row.append(position, portrait, copy, speed);
 
@@ -2995,6 +3041,24 @@ function renderInitiativePanel(): void {
       down.addEventListener('click', () => moveInitiativeEntry(order, index, index + 1));
       move.append(up, down);
       row.append(move);
+
+      if (coc) {
+        row.classList.add('is-turn-selectable');
+        row.tabIndex = 0;
+        row.title = isCurrent ? 'Текущий ход' : 'Назначить текущий ход';
+        const selectTurn = (): void => {
+          if (entry.id !== currentEntryId) void runInitiativeCommand('initiative:set-current', { entryId: entry.id });
+        };
+        row.addEventListener('click', (event) => {
+          if ((event.target as Element | null)?.closest('button')) return;
+          selectTurn();
+        });
+        row.addEventListener('keydown', (event) => {
+          if (event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          selectTurn();
+        });
+      }
     }
 
     initiativeList.append(row);
@@ -3003,6 +3067,7 @@ function renderInitiativePanel(): void {
   initiativeGenerate.disabled = initiativeBusy;
   initiativeClear.disabled = initiativeBusy || entries.length === 0;
   initiativeEndRound.disabled = initiativeBusy || entries.length === 0 || round <= 0;
+  initiativeNextTurn.disabled = initiativeBusy || entries.length === 0 || round <= 0;
 }
 
 function updateDiceBadge() {
@@ -3499,17 +3564,24 @@ function renderCocEntry(roll: DiceRollEntry): HTMLLIElement {
   const details = roll.cocRoll;
   const sanityCheck = details?.check?.kind === 'sanity';
   const sanityDamage = Boolean(details?.sanityDamage);
+  const madness = Boolean(details?.madness);
+  const madnessSummary = Boolean(details?.madnessSummary);
   const item = document.createElement('li');
   item.className = [
     'dice-entry',
     'dice-entry-coc',
-    details && !sanityDamage ? `is-${details.degree}` : '',
+    details && !sanityDamage && !madness && !madnessSummary ? `is-${details.degree}` : '',
     sanityCheck ? 'is-sanity-check' : '',
     sanityDamage ? 'is-sanity-damage' : '',
+    madness ? 'is-madness' : '',
+    madnessSummary ? 'is-madness-summary' : '',
   ].filter(Boolean).join(' ');
   const title = document.createElement('div'); title.className = 'dice-entry-top';
   const actor = roll.actorName && roll.actorName !== roll.authorName ? `${roll.authorName} за ${roll.actorName}` : roll.authorName;
-  const rollLabel = sanityDamage ? 'Урон по разуму' : sanityCheck ? 'Проверка рассудка' : 'Проверка d100';
+  const rollLabel = madness
+    ? 'Текущее безумие'
+    : madnessSummary ? 'Сводка безумия'
+      : sanityDamage ? 'Урон по разуму' : sanityCheck ? 'Проверка рассудка' : 'Проверка d100';
   const heading = document.createElement('span'); heading.textContent = `${actor} · ${rollLabel}`;
   const time = document.createElement('time'); time.className = 'dice-entry-time'; time.dateTime = roll.createdAt;
   time.textContent = new Date(roll.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -3525,7 +3597,11 @@ function renderCocEntry(roll: DiceRollEntry): HTMLLIElement {
   else if (details) {
     const detail = document.createElement('div');
     detail.className = 'dice-entry-detail';
-    detail.textContent = `Сложность ${details.difficulty} · Выбрано ${details.selected} · ${details.degree}`;
+    detail.textContent = details.madness
+      ? `d10 ${details.madness.roll} · ${details.madness.effectName} · ${details.madness.durationRounds} раундов`
+      : details.madnessSummary
+        ? `d10 ${details.madnessSummary.roll} · ${details.madnessSummary.effectName}${details.madnessSummary.durationHours !== null ? ` · ${details.madnessSummary.durationHours} ч.` : ''}`
+        : `Сложность ${details.difficulty} · Выбрано ${details.selected} · ${details.degree}`;
     item.append(detail);
   }
   return item;
@@ -3646,7 +3722,9 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   actions.append(open);
   if (isNechronicaRollToolsAvailable()
     && (identity?.role === 'gm' || sheet.assignedPlayerId === identity?.participantId)) {
-    actions.append(makeRollToolsButton(sheet.assignedPlayerId ?? null));
+    // Character sheets are not NPC context, so the menu opens for the GM
+    // (or the player rolls as themselves); no assigned player is preselected.
+    actions.append(makeRollToolsButton());
   }
   if (!sheet.assignedPlayerId && identity?.role === 'gm') {
     const remove = document.createElement('button');
@@ -3826,6 +3904,41 @@ function updateTokenDialogPreview(): void {
   }
 }
 
+function tokenDialogSheet(): CharacterSheet | undefined {
+  if (tokenDialogMode !== 'edit' || !editingTokenId) return undefined;
+  const token = roomState?.tokens?.find((entry) => entry.id === editingTokenId);
+  if (!token) return undefined;
+  return roomState?.sheets.find((entry) => entry.id === token.sheetId);
+}
+
+function tokenDialogGallerySheet(): CharacterSheet | undefined {
+  const sheet = tokenDialogSheet();
+  return sheetUsesGallery(sheet) ? sheet : undefined;
+}
+
+function tokenDialogCocSheet(): CharacterSheet | undefined {
+  const sheet = tokenDialogSheet();
+  return sheet?.systemId === 'coc-7th' && sheet.kind === 'token' ? sheet : undefined;
+}
+
+function tokenDialogFirearmReady(sheet: CharacterSheet): boolean {
+  const data = sheet.systemData;
+  return Boolean(data && typeof data === 'object' && (data as { firearmReady?: unknown }).firearmReady === true);
+}
+
+function syncTokenDialogFirearmReady(): void {
+  const row = select<HTMLElement>('#token-firearm-ready-row');
+  const checkbox = select<HTMLInputElement>('#token-firearm-ready');
+  const sheet = tokenDialogCocSheet();
+  row.hidden = sheet === undefined;
+  checkbox.disabled = sheet === undefined;
+  if (!sheet) {
+    checkbox.checked = false;
+    return;
+  }
+  checkbox.checked = tokenDialogFirearmReady(sheet);
+}
+
 function openTokenDialog(mode: 'create' | 'edit', token?: NechronicaToken): void {
   if (identity?.role !== 'gm' || !tokenSystemEnabled()) return;
   tokenDialogMode = mode;
@@ -3842,29 +3955,32 @@ function openTokenDialog(mode: 'create' | 'edit', token?: NechronicaToken): void
   select<HTMLButtonElement>('#token-image-pick').textContent = galleryDriven ? 'Выбрать из галереи листа' : 'Выбрать изображение';
   select<HTMLInputElement>('#token-name').value = token?.name ?? '';
   select<HTMLElement>('#token-dialog-message').textContent = '';
+  syncTokenDialogFirearmReady();
   updateTokenDialogPreview();
   if (!tokenDialog.open) tokenDialog.showModal();
   select<HTMLInputElement>('#token-name').focus();
-}
-
-function tokenDialogGallerySheet(): CharacterSheet | undefined {
-  if (tokenDialogMode !== 'edit' || !editingTokenId) return undefined;
-  const token = roomState?.tokens?.find((entry) => entry.id === editingTokenId);
-  if (!token) return undefined;
-  const sheet = roomState?.sheets.find((entry) => entry.id === token.sheetId);
-  return sheetUsesGallery(sheet) ? sheet : undefined;
 }
 
 async function saveTokenDialog(): Promise<void> {
   const name = select<HTMLInputElement>('#token-name').value.trim();
   const message = select<HTMLElement>('#token-dialog-message');
   const gallerySheet = tokenDialogGallerySheet();
+  const cocSheet = tokenDialogCocSheet();
+  const firearmReady = select<HTMLInputElement>('#token-firearm-ready').checked;
   if (!name) { message.textContent = 'Введите название токена.'; return; }
   if (!selectedTokenAssetId) { message.textContent = 'Выберите изображение токена.'; return; }
   if (tokenDialogMode === 'edit' && editingTokenId) {
     const changes = gallerySheet ? { name } : { name, assetId: selectedTokenAssetId };
     const ok = await runCommand('token:update', { id: editingTokenId, changes });
     if (!ok) return;
+    if (cocSheet && firearmReady !== tokenDialogFirearmReady(cocSheet)) {
+      const saved = await runCommand('sheet:coc:field', {
+        sheetId: cocSheet.id,
+        field: 'firearmReady',
+        value: firearmReady,
+      });
+      if (!saved) return;
+    }
     tokenDialog.close();
     showCanvasMessage('Токен обновлён.');
     return;
@@ -4120,7 +4236,9 @@ function renderTokensLibrary(): void {
     heading.append(back, title);
     const folderTokens = tokens.filter((token) => token.folderId === folder.id);
     if (isGm && isNechronicaRollToolsAvailable()) {
-      heading.append(makeRollToolsButton(rollActorForTokens(folderTokens)));
+      // A folder, even with one token, is not tied to that NPC sheet:
+      // opening rolls here keeps the GM as the author.
+      heading.append(makeRollToolsButton());
     }
     tokensList.append(heading);
     if (!folderTokens.length) {
@@ -4186,8 +4304,7 @@ function renderTokensLibrary(): void {
           void runCommand('token:folder:delete', { id: folder.id });
         });
         if (isNechronicaRollToolsAvailable()) {
-          const folderTokens = tokens.filter((entry) => entry.folderId === folder.id);
-          controls.prepend(makeRollToolsButton(rollActorForTokens(folderTokens)));
+          controls.prepend(makeRollToolsButton());
         }
         controls.append(rename, remove);
         row.append(controls);
@@ -6022,6 +6139,7 @@ select<HTMLButtonElement>('#initiative-reset').addEventListener('click', () => r
 select<HTMLButtonElement>('#initiative-generate').addEventListener('click', () => { void runInitiativeCommand('initiative:generate'); });
 select<HTMLButtonElement>('#initiative-clear').addEventListener('click', () => { void runInitiativeCommand('initiative:clear'); });
 select<HTMLButtonElement>('#initiative-end-round').addEventListener('click', () => { void runInitiativeCommand('initiative:end-round'); });
+select<HTMLButtonElement>('#initiative-next-turn').addEventListener('click', () => { void runInitiativeCommand('initiative:next-turn'); });
 select<HTMLButtonElement>('#sheets-toggle').addEventListener('click', () => {
   toggleSidePanel(sheetsPanel);
   if (!sheetsPanel.hidden) renderSheetsCatalog();

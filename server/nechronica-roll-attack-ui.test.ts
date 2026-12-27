@@ -23,8 +23,8 @@ test('Nechronica roll menu adds an attack type while keeping the ordinary payloa
   contains(client, "context.services.command('dice:nechronica'", 'используется существующая системная команда');
   contains(client, "section.append(labeled('Бонус / штраф', bonus));", 'бонус и формула остаются прежними');
   contains(contract, 'openRollTools(options?: { actorId?: string | null }): void;', 'сервис открытия меню в контракте');
-  contains(contract, 'selectRollActor?(actorId: string | null): void;', 'выбор актора в контракте');
-  contains(host, 'selectRollActor(actorId: string | null): void', 'проброс выбора актора через SystemHost');
+  contains(contract, 'setRollActorContext?(actorId: string | null): void;', 'контекст открытия меню в контракте');
+  contains(host, 'setRollActorContext(actorId: string | null): void', 'проброс контекста через SystemHost');
 });
 
 test('Nechronica opens the existing top-bar roll panel from sheets, mini-sheets and NPC views', () => {
@@ -33,30 +33,39 @@ test('Nechronica opens the existing top-bar roll panel from sheets, mini-sheets 
   contains(app, "setFloatingPanelOpen(diceToolsPanel, 'dice-tools', true);", 'открывается существующая панель #dice-tools-panel');
   contains(app, 'openRollTools: (options) => openSystemRollTools(options?.actorId),', 'сервис модуля открывает общее меню');
   contains(app, 'if (isNechronicaRollToolsAvailable()) headingActions.append(makeRollToolsButton());', 'кнопка в заголовках секций листов');
-  contains(app, "actions.append(makeRollToolsButton(sheet.assignedPlayerId ?? null));", 'кнопка в карточке листа с предвыбором игрока');
+  contains(app, "systemHost.setRollActorContext(typeof actorId === 'string' && actorId ? actorId : null);", 'каждое открытие меню задаёт свой контекст');
+  contains(app, "actions.append(makeRollToolsButton());", 'карточка листа не выбирает игрока вручную');
   contains(app, "actions.append(makeRollToolsButton(linkedSheet.id));", 'кнопка в карточке NPC-токена');
-  contains(app, 'heading.append(makeRollToolsButton(rollActorForTokens(folderTokens)));', 'папка токенов выбирает единственного NPC');
-  contains(app, "return sheet?.kind === 'token' ? sheet.id : null;", 'папка выбирает только NPC-лист, а не лист персонажа игрока');
+  contains(app, 'heading.append(makeRollToolsButton());', 'папка без конкретного NPC открывает меню от ведущего');
+  assert.doesNotMatch(app, /rollActorForTokens/, 'контекст NPC не выводится из содержимого папки');
   contains(client, "headerRollToolsButton = el('button', 'nechronica-header-roll-tools');", 'кнопка модуля в заголовке листа и мини-листа');
-  contains(client, "actorId: sheet.kind === 'token' ? sheet.id : (sheet.assignedPlayerId ?? null),", 'заголовок NPC передаёт id NPC-листа');
+  contains(client, "const npcContext = identity.role === 'gm' && sheet.kind === 'token';", 'контекст NPC берётся только из листа NPC у ведущего');
+  contains(client, 'services().openRollTools(npcContext ? { actorId: sheet.id } : undefined);', 'общие листы открывают меню без актора NPC');
   contains(client, "const allowed = identity.role === 'gm'\n      || Boolean(sheet.assignedPlayerId && sheet.assignedPlayerId === identity.participantId);", 'игрок видит кнопку только на своём листе');
   contains(app, "if (isGm && isNechronicaRollToolsAvailable() && linkedSheet?.kind === 'token')", 'NPC-кнопки доступны только ведущему');
   contains(app, "systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';", 'ведущий сохраняет меню бросков в обзоре NPC');
 });
 
-test('the GM can target an NPC token sheet and players remain limited to themselves', () => {
-  contains(client, "if (sheet.kind !== 'token') continue;", 'NPC-листы попадают в выбор актора ведущего');
-  contains(client, "const option = el('option', '', `${sheet.characterName || 'Без имени'} · NPC`);", 'подпись NPC в списке акторов');
-  contains(client, 'let actorSelectionCleared = false;', 'явное отсутствие актора сохраняется между обновлениями');
-  contains(client, 'explicitlyCleared = actorSelectionCleared && !selected;', 'пустой предвыбор не подменяется первым игроком');
+test('the roll menu has no manual actor picker and the server derives the author from context and role', () => {
+  assert.doesNotMatch(client, /pbta-actor|actorSelect|actorRow|refreshActorOptions|Бросок за игрока/);
+  assert.doesNotMatch(app, /selectRollActor|actorSelection/);
+  assert.doesNotMatch(contract, /selectRollActor/);
+  assert.doesNotMatch(host, /selectRollActor/);
+  contains(client, 'let rollContextActorId: string | null = null;', 'контекст текущего открытия меню');
+  contains(client, "const actorId = identity.role === 'gm' ? rollContextActorId : null;", 'игрок всегда бросает от себя, ведущий — из контекста');
+  contains(client, '...(actorId ? { actorId } : {}),', 'актор передаётся только при наличии NPC-контекста');
+  contains(client, 'setRollActorContext(actorId) {', 'модуль принимает контекст от ядра');
+  contains(client, "rollContextActorId = typeof actorId === 'string' && actorId ? actorId : null;", 'пустое открытие сбрасывает NPC-контекст');
   contains(client, "const allowed = identity.role === 'gm'", 'проверка роли при отрисовке заголовка');
   contains(app, "roomState.system.version === '1.3.0';", 'новые точки входа доступны только Nechronica 1.3.0');
-  contains(app, 'else systemHost.renderRollControls();', 'предвыбор актора не перерисовывается дважды');
+  contains(app, 'systemHost.renderRollControls();', 'контекст применяется до открытия панели');
   contains(app, 'system?.version ?? \'\',', 'подпись каталога листов учитывает версию системы');
-  contains(server, "if (store.isPlayerParticipant(command.actorId)) {", 'ведущий может выбрать игрока');
-  contains(server, "const npc = store.getSheet(command.actorId);", 'ведущий может выбрать NPC-лист');
+  contains(server, 'if (command.actorId === undefined || command.actorId === null) {', 'общее меню ведущего не требует актора');
+  contains(server, 'actor = identity;', 'по умолчанию автор броска — сам ведущий');
+  contains(server, "const npc = store.getSheet(command.actorId);", 'конкретный NPC проверяется по id листа');
   contains(server, "if (!npc || npc.kind !== 'token'", 'разрешены только NPC-листы kind=token');
   contains(server, "actor = { participantId: npc.id, name: npc.characterName || 'NPC', role: 'player' };", 'NPC становится актором броска');
+  contains(server, "throw new BoardCommandError('Выберите NPC-лист для броска.');", 'посторонний actorId отклоняется сервером');
   contains(server, "throw new BoardCommandError('Игрок может совершать бросок только за себя.');", 'игрок не может бросать за NPC или другого');
   contains(server, "if (command.rollType !== undefined && command.rollType !== 'normal' && command.rollType !== 'attack')", 'сервер проверяет тип броска');
 });

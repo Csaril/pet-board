@@ -6,6 +6,7 @@ import { BoardCommandError } from './errors.js';
 import { activeSystemMetadata } from './sheets.js';
 import type { Identity, RoomStore } from './store.js';
 import { loadSystemServer } from './system-registry.js';
+import { reconcileSystemInitiative } from './initiative-sync.js';
 import type { SystemTokenImageChanges } from './system-contract.js';
 import { objectValue, owns, text } from './validation.js';
 
@@ -171,7 +172,7 @@ function duplicatePosition(source: BoardToken, placements: BoardToken[]): { x: n
  * player's assigned sheet. Board placements are stored separately, so moving or
  * resizing never copies token content.
  */
-export async function executeTokenCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
+async function executeTokenCommandInner(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
   const command = objectValue(raw, 'Команда') as Command;
   requireTokenSystem(store);
   switch (command.type) {
@@ -469,4 +470,11 @@ export async function executeTokenCommand(store: RoomStore, identity: Identity, 
     default:
       throw new BoardCommandError('Неизвестная команда токена.');
   }
+}
+
+/** Public entry point: refreshes an existing system initiative after a token change. */
+export async function executeTokenCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
+  const result = await executeTokenCommandInner(store, identity, raw);
+  await reconcileSystemInitiative(store);
+  return result;
 }

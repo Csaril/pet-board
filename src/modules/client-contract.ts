@@ -139,7 +139,7 @@ export interface SystemClientServices {
   openSheetGallery(request: SheetGalleryRequest): void;
   /** Opens the existing Personal Notes panel without creating a second store. */
   openPersonalNotes(): void;
-  /** Opens the shared top-bar roll tools, optionally preselecting a roll actor. */
+  /** Opens the shared top-bar roll tools; an actorId carries the NPC sheet context of this opening. */
   openRollTools(options?: { actorId?: string | null }): void;
   applyFont(element: HTMLElement, font: BoardFontFamily | null | undefined): void;
   assetUrl(assetId: string): string;
@@ -188,8 +188,12 @@ export interface SystemClientModule {
    */
   renderSheetSettings?(sheet: CharacterSheet, options: SystemSettingsRenderOptions): void;
   renderRollControls?(): void;
-  /** Preselects an actor (player participant or NPC sheet id) in the roll controls. */
-  selectRollActor?(actorId: string | null): void;
+  /**
+   * Binds the actor context for the menu opening that is in progress: an NPC
+   * sheet id for a GM, or null when the menu is opened from a general entry
+   * point or by a player. The module never keeps manual actor selection.
+   */
+  setRollActorContext?(actorId: string | null): void;
   /**
    * System-owned card content for one shared-history entry. Returning undefined
    * keeps the core's default rendering for that kind.

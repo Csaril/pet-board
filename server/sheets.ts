@@ -5,6 +5,7 @@ import { findSystemMetadata, type SystemMetadata } from '../src/modules/manifest
 import { BoardCommandError, SYSTEM_MISMATCH } from './board.js';
 import type { RoomStore, Identity } from './store.js';
 import { loadSystemServer } from './system-registry.js';
+import { reconcileSystemInitiative } from './initiative-sync.js';
 import type { SystemServerModule, SystemSheetCommandContext } from './system-contract.js';
 import { objectValue, owns, text } from './validation.js';
 
@@ -76,7 +77,7 @@ function requireAdvanced(module: SystemServerModule, active: SystemMetadata): Sy
  * The implementation is loaded lazily by the exact room pair. Common fields
  * (name, portrait, font, assignment, deletion) stay in the core.
  */
-export async function executeSheetCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
+async function executeSheetCommandInner(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
   const command = objectValue(raw, 'Команда') as Command;
   const active = activeSystemMetadata(store);
   switch (command.type) {
@@ -166,4 +167,15 @@ export async function executeSheetCommand(store: RoomStore, identity: Identity, 
       throw new BoardCommandError('Неизвестная команда листа персонажа.');
     }
   }
+}
+
+/**
+ * Public entry point: every successful sheet mutation is followed by the
+ * pinned system's optional initiative reconciliation. No-op for systems that
+ * freeze initiative or have none.
+ */
+export async function executeSheetCommand(store: RoomStore, identity: Identity, raw: unknown): Promise<unknown> {
+  const result = await executeSheetCommandInner(store, identity, raw);
+  await reconcileSystemInitiative(store);
+  return result;
 }

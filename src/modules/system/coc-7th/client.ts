@@ -2,6 +2,10 @@ import type {
   CharacterSheet,
   CocAttackDetails,
   CocCheckKind,
+  CocMadnessDetails,
+  CocMadnessPsychosomaticManifestation,
+  CocMadnessSummaryDetails,
+  CocMadnessSummaryPlacement,
   CocRollDetails,
   CocSanityDamageDetails,
   DiceRollEntry,
@@ -69,6 +73,14 @@ import {
   cocSanityDamageFormula,
 } from './damage.js';
 import { isCocMarkOnlyUpdate } from './ui-state.js';
+import {
+  COC_MADNESS_MANIAS_COUNT,
+  COC_MADNESS_PHOBIAS_COUNT,
+  cocMania,
+  cocPhobia,
+  filterCocManias,
+  filterCocPhobias,
+} from './madness.js';
 import { sheetFocusHash } from '../../../shared/sheet-links.js';
 import {
   COC_CHECK_DIFFICULTY_MAX,
@@ -169,6 +181,10 @@ export function createClientModule(): SystemClientModule {
   let lastRenderedData: Coc7thSheetData | undefined;
   const markCheckboxes = new Map<string, HTMLInputElement>();
   let sanityDamageLayerEl: HTMLElement | undefined;
+  let madnessDialogLayerEl: HTMLElement | undefined;
+  let madnessSummaryDialogLayerEl: HTMLElement | undefined;
+  let madnessPending = false;
+  let madnessSummaryPending = false;
 
   const removeRoot = (): void => {
     sheetRoot?.remove();
@@ -771,9 +787,1173 @@ export function createClientModule(): SystemClientModule {
     return card;
   }
 
+  function cocRoundsWord(count: number): string {
+    const mod10 = count % 10;
+    const mod100 = count % 100;
+    if (mod10 === 1 && mod100 !== 11) return 'раунд';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'раунда';
+    return 'раундов';
+  }
+
+  function madnessManifestationLabel(manifestation: CocMadnessPsychosomaticManifestation, limb: string | null): string {
+    if (manifestation === 'blindness') return 'Временная слепота';
+    if (manifestation === 'deafness') return 'Временная глухота';
+    return limb ? `Паралич конечности: ${limb}` : 'Паралич конечности';
+  }
+
+  function madnessNeedsClarification(madness: CocMadnessDetails): boolean {
+    if (madness.effectKey === 'psychosomatic') return !madness.psychosomatic;
+    if (madness.effectKey === 'significant-person') return !madness.significantPerson;
+    if (madness.effectKey === 'phobia') return !madness.phobia;
+    if (madness.effectKey === 'mania') return !madness.mania;
+    return false;
+  }
+
+  function madnessActionLabel(effectKey: CocMadnessDetails['effectKey']): string {
+    if (effectKey === 'psychosomatic') return 'Указать проявление';
+    if (effectKey === 'significant-person') return 'Указать значимого человека';
+    if (effectKey === 'phobia') return 'Выбрать фобию';
+    if (effectKey === 'mania') return 'Выбрать манию';
+    return 'Уточнить';
+  }
+
+  function madnessSummaryNeedsClarification(summary: CocMadnessSummaryDetails): boolean {
+    if (summary.resolutionRequestId) return false;
+    if (summary.effectKey === 'robbed') return summary.hasValuableProperty && !summary.luck;
+    if (summary.effectKey === 'beaten') {
+      return Boolean(summary.health && !summary.health.applied
+        && summary.health.before !== null && summary.health.after !== null);
+    }
+    if (summary.effectKey === 'ideals') return !summary.ideal;
+    if (summary.effectKey === 'significant-people') return !summary.significantPerson;
+    if (summary.effectKey === 'incarceration') return !summary.placement;
+    if (summary.effectKey === 'panic-flight') return !summary.flightLocation;
+    if (summary.effectKey === 'phobia') return !summary.phobia;
+    if (summary.effectKey === 'mania') return !summary.mania;
+    return false;
+  }
+
+  function madnessSummaryActionLabel(summary: CocMadnessSummaryDetails): string {
+    if (summary.effectKey === 'robbed') return 'Провести проверку Удачи';
+    if (summary.effectKey === 'beaten') return 'Подтвердить снижение ОЗ';
+    if (summary.effectKey === 'ideals') return 'Указать черту';
+    if (summary.effectKey === 'significant-people') return 'Указать значимого человека';
+    if (summary.effectKey === 'incarceration') return 'Указать место заключения';
+    if (summary.effectKey === 'panic-flight') return 'Указать место';
+    if (summary.effectKey === 'phobia') return 'Выбрать фобию';
+    if (summary.effectKey === 'mania') return 'Выбрать манию';
+    return 'Уточнить';
+  }
+
+  function summaryPlacementLabel(placement: CocMadnessSummaryPlacement): string {
+    return placement === 'hospital' ? 'Психиатрическая больница' : 'Полицейский участок';
+  }
+
+  function summaryDetailBlock(label: string, value: string): HTMLElement {
+    const block = el('div', 'coc-madness-detail');
+    block.append(
+      el('span', 'coc-madness-detail-label', label),
+      el('strong', 'coc-madness-detail-value', value),
+    );
+    return block;
+  }
+
+  function summaryHealthGrid(health: CocMadnessSummaryDetails['health']): HTMLElement | null {
+    if (!health || health.before === null || health.after === null || health.loss === null) return null;
+    const grid = el('div', 'coc-madness-summary-grid');
+    grid.append(
+      summaryDetailBlock('ОЗ до безумия', String(health.before)),
+      summaryDetailBlock('Новые ОЗ', String(health.after)),
+      summaryDetailBlock('Потеря ОЗ', String(health.loss)),
+    );
+    return grid;
+  }
+
+  function canResolveMadness(roll: DiceRollEntry): boolean {
+    if (!context) return false;
+    const identity = context.services.getIdentity();
+    return identity.role === 'gm' || roll.characterOwnerId === identity.participantId;
+  }
+
+  function closeMadnessDialog(): void {
+    madnessDialogLayerEl?.remove();
+    madnessDialogLayerEl = undefined;
+  }
+
+  function closeMadnessSummaryDialog(): void {
+    madnessSummaryDialogLayerEl?.remove();
+    madnessSummaryDialogLayerEl = undefined;
+  }
+
+  function cocHoursWord(count: number): string {
+    const mod10 = count % 10;
+    const mod100 = count % 100;
+    if (mod10 === 1 && mod100 !== 11) return 'час';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'часа';
+    return 'часов';
+  }
+
+  interface EntryPickerConfig {
+    roll: DiceRollEntry;
+    kind: 'phobia' | 'mania';
+    title: string;
+    ariaLabel: string;
+    targetText: string;
+    commandType: 'dice:coc:madness-resolve' | 'dice:coc:madness-summary-resolve';
+    close: () => void;
+    isActive: (layer: HTMLElement) => boolean;
+    activate: (layer: HTMLElement) => void;
+  }
+
+  /**
+   * Shared manual/d100 picker for both «Текущее безумие» and «Сводка
+   * безумия». It reuses the same 100-entry phobia/mania tables and search; only
+   * the command that persists the chosen row differs.
+   */
+  function openEntryPickerDialog(config: EntryPickerConfig): void {
+    if (!context) return;
+    config.close();
+    const isMania = config.kind === 'mania';
+    const entryKind = isMania ? 'mania' : 'phobia';
+    const entryNoun = isMania ? 'манию' : 'фобию';
+    const lookup = (number: number) => (isMania ? cocMania(number) : cocPhobia(number));
+    const filter = (query: string) => (isMania ? filterCocManias(query) : filterCocPhobias(query));
+    const totalCount = isMania ? COC_MADNESS_MANIAS_COUNT : COC_MADNESS_PHOBIAS_COUNT;
+
+    const layer = el('div', 'coc7th-card-layer');
+    const panel = el('div', 'coc7th-card coc7th-floating-card coc-madness-dialog');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', config.ariaLabel);
+    panel.dataset.effect = config.kind;
+
+    const header = el('div', 'coc7th-card-head');
+    header.append(el('h3', 'coc7th-card-title', config.title));
+    const closeButton = el('button', 'coc7th-card-close', '×');
+    closeButton.type = 'button';
+    closeButton.title = 'Закрыть окно';
+    closeButton.setAttribute('aria-label', 'Закрыть окно');
+    closeButton.addEventListener('click', config.close);
+    header.append(closeButton);
+    panel.append(header);
+    panel.append(el('p', 'coc-madness-target', config.targetText));
+
+    const errorNode = el('p', 'coc-madness-error');
+    errorNode.setAttribute('role', 'alert');
+    const footer = el('div', 'coc-madness-actions');
+    let busy = false;
+    const setControlsDisabled = (disabled: boolean): void => {
+      for (const node of panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {
+        node.disabled = disabled;
+      }
+    };
+    const submit = async (payload: Record<string, unknown>): Promise<void> => {
+      if (!context || busy || !config.isActive(layer)) return;
+      errorNode.textContent = '';
+      busy = true;
+      setControlsDisabled(true);
+      let ok = false;
+      try {
+        const result = await context.services.commandResult(config.commandType, {
+          rollId: config.roll.id,
+          ...payload,
+        });
+        ok = Boolean(result && typeof result === 'object');
+      } catch {
+        ok = false;
+      }
+      if (!context || !config.isActive(layer)) return;
+      if (ok) {
+        config.close();
+        return;
+      }
+      busy = false;
+      setControlsDisabled(false);
+      if (!errorNode.textContent) errorNode.textContent = 'Не удалось сохранить уточнение.';
+    };
+    const cancelButton = (): HTMLButtonElement => {
+      const button = el('button', 'secondary coc-madness-cancel', 'Отмена');
+      button.type = 'button';
+      button.addEventListener('click', config.close);
+      return button;
+    };
+
+    panel.append(el(
+      'p',
+      'coc-madness-note',
+      `Выберите ${entryNoun} вручную или бросьте d100 — значение 1–100 однозначно определяет запись таблицы.`,
+    ));
+    const searchField = el('label', 'coc-madness-field');
+    searchField.append(el('span', '', 'Поиск по названию или описанию'));
+    const searchInput = el('input', 'coc7th-input coc-madness-phobia-search');
+    searchInput.type = 'search';
+    searchInput.placeholder = isMania ? 'Например, клептомания или поджог' : 'Например, вода или пауки';
+    searchInput.setAttribute('aria-label', isMania ? 'Поиск мании' : 'Поиск фобии');
+    searchField.append(searchInput);
+    const countNode = el('p', 'coc-madness-phobia-count');
+    const list = el('div', 'coc-madness-phobia-list');
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', isMania ? 'Список маний' : 'Список фобий');
+    const preview = el('p', 'coc-madness-phobia-preview', isMania ? 'Мания не выбрана.' : 'Фобия не выбрана.');
+    let selectedNumber: number | null = null;
+    const updatePreview = (): void => {
+      if (selectedNumber === null) {
+        preview.textContent = isMania ? 'Мания не выбрана.' : 'Фобия не выбрана.';
+        return;
+      }
+      const entry = lookup(selectedNumber);
+      preview.textContent = `Выбрано: №${entry.number} ${entry.name} — ${entry.description}`;
+    };
+    const renderEntryList = (): void => {
+      const entries = filter(searchInput.value);
+      countNode.textContent = `Показано: ${entries.length} из ${totalCount}`;
+      list.replaceChildren();
+      if (!entries.length) {
+        list.append(el('p', 'coc-madness-empty', 'Ничего не найдено.'));
+        return;
+      }
+      for (const entry of entries) {
+        const button = el('button', 'coc-madness-phobia-item');
+        button.type = 'button';
+        button.dataset.number = String(entry.number);
+        button.setAttribute('role', 'option');
+        const active = selectedNumber === entry.number;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-selected', String(active));
+        const itemHead = el('span', 'coc-madness-phobia-item-head');
+        itemHead.append(
+          el('span', 'coc-madness-phobia-number', `№${entry.number}`),
+          el('strong', 'coc-madness-phobia-name', entry.name),
+        );
+        button.append(itemHead, el('span', 'coc-madness-phobia-desc', entry.description));
+        button.addEventListener('click', () => {
+          selectedNumber = entry.number;
+          for (const item of list.querySelectorAll<HTMLButtonElement>('.coc-madness-phobia-item')) {
+            const isSelected = Number(item.dataset.number) === selectedNumber;
+            item.classList.toggle('is-active', isSelected);
+            item.setAttribute('aria-selected', String(isSelected));
+          }
+          errorNode.textContent = '';
+          updatePreview();
+        });
+        list.append(button);
+      }
+    };
+    searchInput.addEventListener('input', () => {
+      errorNode.textContent = '';
+      renderEntryList();
+    });
+    renderEntryList();
+    panel.append(searchField, countNode, list, preview);
+    const rollButton = el('button', 'secondary coc-madness-roll-phobia', 'Бросить d100');
+    rollButton.type = 'button';
+    rollButton.title = isMania
+      ? 'Автоматически определить манию по таблице 1–100'
+      : 'Автоматически определить фобию по таблице 1–100';
+    rollButton.addEventListener('click', () => void submit({ [entryKind]: { method: 'roll' } }));
+    const confirmButton = el('button', 'coc-madness-confirm', isMania ? 'Добавить манию' : 'Добавить фобию');
+    confirmButton.type = 'button';
+    confirmButton.addEventListener('click', () => {
+      if (selectedNumber === null) {
+        errorNode.textContent = `Выберите ${entryNoun} из списка или бросьте d100.`;
+        return;
+      }
+      void submit({ [entryKind]: { method: 'manual', number: selectedNumber } });
+    });
+    footer.append(cancelButton(), rollButton, confirmButton);
+    panel.append(errorNode, footer);
+    panel.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        config.close();
+      }
+    });
+    layer.append(panel);
+    context.elements.floatingLayer.append(layer);
+    config.activate(layer);
+    makeFloatingCardDraggable(panel, header, { keepInViewport: true });
+  }
+
+  /**
+   * Compact clarification window for the current-madness results that need a
+   * choice. It never edits the sheet locally: confirmation sends one resolve
+   * command to the server, which updates the same history entry and broadcasts
+   * the authoritative room state.
+   */
+  function openMadnessDialog(roll: DiceRollEntry, madness: CocMadnessDetails): void {
+    if (!context || !madnessNeedsClarification(madness)) return;
+    closeMadnessSummaryDialog();
+    if (madness.effectKey === 'phobia' || madness.effectKey === 'mania') {
+      const isMania = madness.effectKey === 'mania';
+      const character = madness.characterName || roll.abilityCharacterName || 'Персонаж';
+      openEntryPickerDialog({
+        roll,
+        kind: isMania ? 'mania' : 'phobia',
+        title: isMania ? 'Выбор мании' : `Текущее безумие · ${madness.effectName}`,
+        ariaLabel: isMania ? 'Текущее безумие: выбор мании' : 'Текущее безумие: выбор фобии',
+        targetText: `${character} · d10 эффекта: ${madness.roll} · длительность: ${madness.durationRounds} ${cocRoundsWord(madness.durationRounds)}`,
+        commandType: 'dice:coc:madness-resolve',
+        close: closeMadnessDialog,
+        isActive: (candidate) => madnessDialogLayerEl === candidate,
+        activate: (candidate) => { madnessDialogLayerEl = candidate; },
+      });
+      return;
+    }
+    closeMadnessDialog();
+    const layer = el('div', 'coc7th-card-layer');
+    const panel = el('div', 'coc7th-card coc7th-floating-card coc-madness-dialog');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Текущее безумие: уточнение');
+    panel.dataset.effect = madness.effectKey;
+
+    const header = el('div', 'coc7th-card-head');
+    header.append(el('h3', 'coc7th-card-title', `Текущее безумие · ${madness.effectName}`));
+    const closeButton = el('button', 'coc7th-card-close', '×');
+    closeButton.type = 'button';
+    closeButton.title = 'Закрыть окно';
+    closeButton.setAttribute('aria-label', 'Закрыть окно');
+    closeButton.addEventListener('click', closeMadnessDialog);
+    header.append(closeButton);
+    panel.append(header);
+
+    const target = el('p', 'coc-madness-target');
+    const character = madness.characterName || roll.abilityCharacterName || 'Персонаж';
+    target.textContent = `${character} · d10 эффекта: ${madness.roll} · длительность: ${madness.durationRounds} ${cocRoundsWord(madness.durationRounds)}`;
+    panel.append(target);
+
+    const errorNode = el('p', 'coc-madness-error');
+    errorNode.setAttribute('role', 'alert');
+    const footer = el('div', 'coc-madness-actions');
+    let busy = false;
+
+    const setControlsDisabled = (disabled: boolean): void => {
+      for (const node of panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {
+        node.disabled = disabled;
+      }
+    };
+    const submit = async (payload: Record<string, unknown>): Promise<void> => {
+      if (!context || busy || madnessDialogLayerEl !== layer) return;
+      errorNode.textContent = '';
+      busy = true;
+      setControlsDisabled(true);
+      let ok = false;
+      try {
+        const result = await context.services.commandResult('dice:coc:madness-resolve', {
+          rollId: roll.id,
+          ...payload,
+        });
+        ok = Boolean(result && typeof result === 'object');
+      } catch {
+        ok = false;
+      }
+      if (!context || madnessDialogLayerEl !== layer) return;
+      if (ok) {
+        closeMadnessDialog();
+        return;
+      }
+      busy = false;
+      setControlsDisabled(false);
+      if (!errorNode.textContent) errorNode.textContent = 'Не удалось сохранить уточнение.';
+    };
+    const cancelButton = (): HTMLButtonElement => {
+      const button = el('button', 'secondary coc-madness-cancel', 'Отмена');
+      button.type = 'button';
+      button.addEventListener('click', closeMadnessDialog);
+      return button;
+    };
+
+    if (madness.effectKey === 'psychosomatic') {
+      panel.append(el('p', 'coc-madness-note', 'Выберите проявление. Продолжительность не изменится.'));
+      let selected: CocMadnessPsychosomaticManifestation | undefined;
+      const choices = el('div', 'coc-madness-choices');
+      choices.setAttribute('role', 'group');
+      choices.setAttribute('aria-label', 'Проявление психосоматического расстройства');
+      const limbField = el('label', 'coc-madness-field');
+      limbField.hidden = true;
+      limbField.append(el('span', '', 'Конкретная конечность'));
+      const limbInput = el('input', 'coc7th-input coc-madness-limb-input');
+      limbInput.type = 'text';
+      limbInput.maxLength = 60;
+      limbInput.placeholder = 'Например, правая рука';
+      limbInput.setAttribute('aria-label', 'Конкретная конечность');
+      limbInput.addEventListener('input', () => { errorNode.textContent = ''; });
+      limbField.append(limbInput);
+
+      const options: ReadonlyArray<{ id: CocMadnessPsychosomaticManifestation; label: string }> = [
+        { id: 'blindness', label: 'Временная слепота' },
+        { id: 'deafness', label: 'Временная глухота' },
+        { id: 'limb-paralysis', label: 'Паралич конечности' },
+      ];
+      const choiceButtons: HTMLButtonElement[] = [];
+      for (const option of options) {
+        const button = el('button', 'coc-madness-choice', option.label);
+        button.type = 'button';
+        button.dataset.manifestation = option.id;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => {
+          selected = option.id;
+          for (const candidate of choiceButtons) {
+            const active = candidate === button;
+            candidate.classList.toggle('is-active', active);
+            candidate.setAttribute('aria-pressed', String(active));
+          }
+          limbField.hidden = option.id !== 'limb-paralysis';
+          errorNode.textContent = '';
+          if (option.id === 'limb-paralysis') limbInput.focus();
+        });
+        choiceButtons.push(button);
+        choices.append(button);
+      }
+      panel.append(choices, limbField);
+      const confirmButton = el('button', 'coc-madness-confirm', 'Подтвердить');
+      confirmButton.type = 'button';
+      confirmButton.addEventListener('click', () => {
+        if (!selected) {
+          errorNode.textContent = 'Выберите проявление.';
+          return;
+        }
+        if (selected === 'limb-paralysis') {
+          const limb = limbInput.value.trim();
+          if (!limb) {
+            errorNode.textContent = 'Укажите конкретную конечность.';
+            limbInput.focus();
+            return;
+          }
+          if (limb.length > 60) {
+            errorNode.textContent = 'Название конечности должно быть не длиннее 60 символов.';
+            return;
+          }
+          void submit({ psychosomatic: { manifestation: selected, limb } });
+          return;
+        }
+        void submit({ psychosomatic: { manifestation: selected } });
+      });
+      footer.append(cancelButton(), confirmButton);
+    } else if (madness.effectKey === 'significant-person') {
+      panel.append(el('p', 'coc-madness-note', 'Укажите, кого персонаж принимает за значимого для себя человека.'));
+      const field = el('label', 'coc-madness-field');
+      field.append(el('span', '', 'Значимый человек'));
+      const personInput = el('input', 'coc7th-input coc-madness-person-input');
+      personInput.type = 'text';
+      personInput.maxLength = 120;
+      personInput.placeholder = 'Имя или описание человека';
+      personInput.setAttribute('aria-label', 'Значимый человек');
+      personInput.addEventListener('input', () => { errorNode.textContent = ''; });
+      field.append(personInput);
+      panel.append(
+        field,
+        el('p', 'coc-madness-note', 'В листе нет раздела «Значимые люди» — имя сохранится только в этом результате истории.'),
+      );
+      const confirmButton = el('button', 'coc-madness-confirm', 'Подтвердить');
+      confirmButton.type = 'button';
+      const confirm = (): void => {
+        const person = personInput.value.trim();
+        if (!person) {
+          errorNode.textContent = 'Укажите значимого человека.';
+          personInput.focus();
+          return;
+        }
+        if (person.length > 120) {
+          errorNode.textContent = 'Имя значимого человека должно быть не длиннее 120 символов.';
+          return;
+        }
+        void submit({ significantPerson: person });
+      };
+      confirmButton.addEventListener('click', confirm);
+      personInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          confirm();
+        }
+      });
+      footer.append(cancelButton(), confirmButton);
+    } else {
+      return;
+    }
+
+    panel.append(errorNode, footer);
+    panel.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMadnessDialog();
+      }
+    });
+    layer.append(panel);
+    context.elements.floatingLayer.append(layer);
+    madnessDialogLayerEl = layer;
+    makeFloatingCardDraggable(panel, header, { keepInViewport: true });
+  }
+
+  function renderMadnessCard(madness: CocMadnessDetails, roll: DiceRollEntry): HTMLElement {
+    const card = el('div', 'coc-roll-card coc-madness-card');
+    const head = el('div', 'coc-roll-card-head');
+    const badges = el('span', 'coc-roll-badges');
+    badges.append(
+      el('span', 'coc-roll-badge coc-madness-badge', 'Текущее безумие'),
+      el('span', 'coc-roll-die-badge', 'd10'),
+    );
+    head.append(badges);
+    card.append(head);
+
+    const headline = el('div', 'coc-madness-headline');
+    headline.append(
+      el('strong', 'coc-madness-roll', String(madness.roll)),
+      el('strong', 'coc-madness-effect', madness.effectName),
+    );
+    card.append(headline);
+    card.append(el('p', 'coc-madness-description', madness.description));
+
+    const meta = el('dl', 'coc-roll-meta');
+    const metaRow = (label: string, value: string): void => {
+      const row = el('div');
+      row.append(el('dt', '', label), el('dd', '', value));
+      meta.append(row);
+    };
+    metaRow('Персонаж', madness.characterName || roll.abilityCharacterName || '—');
+    metaRow('Бросок эффекта', `d10 = ${madness.roll}`);
+    metaRow('Бросок длительности', `d10 = ${madness.durationRoll}`);
+    metaRow('Продолжительность', `${madness.durationRounds} ${cocRoundsWord(madness.durationRounds)}`);
+    card.append(meta);
+
+    if (madness.effectKey === 'psychosomatic') {
+      if (madness.psychosomatic) {
+        const block = el('div', 'coc-madness-detail');
+        block.append(el('span', 'coc-madness-detail-label', 'Проявление'));
+        block.append(el('strong', 'coc-madness-detail-value', madnessManifestationLabel(
+          madness.psychosomatic.manifestation,
+          madness.psychosomatic.limb,
+        )));
+        card.append(block);
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Проявление не указано.'));
+      }
+    } else if (madness.effectKey === 'significant-person') {
+      if (madness.significantPerson) {
+        const block = el('div', 'coc-madness-detail');
+        block.append(el('span', 'coc-madness-detail-label', 'Значимый человек'));
+        block.append(el('strong', 'coc-madness-detail-value', madness.significantPerson));
+        card.append(block);
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Значимый человек не указан.'));
+      }
+    } else if (madness.effectKey === 'phobia') {
+      if (madness.phobia) {
+        const block = el('div', 'coc-madness-phobia');
+        const headRow = el('div', 'coc-madness-phobia-head');
+        headRow.append(
+          el('span', 'coc-madness-detail-label', 'Приобретённая фобия'),
+          el('strong', 'coc-madness-phobia-name', madness.phobia.name),
+          el('span', 'coc-madness-phobia-number', `№${madness.phobia.number}`),
+        );
+        block.append(headRow);
+        block.append(el(
+          'div',
+          'coc-madness-phobia-meta',
+          madness.phobia.method === 'roll'
+            ? `Бросок d100: ${madness.phobia.number}`
+            : 'Выбрано вручную из таблицы',
+        ));
+        block.append(el('p', 'coc-madness-phobia-description', madness.phobia.description));
+        block.append(el(
+          'p',
+          'coc-madness-phobia-duration',
+          `Проявляется в течение ${madness.durationRounds} ${cocRoundsWord(madness.durationRounds)}.`,
+        ));
+        card.append(block);
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Фобия не выбрана.'));
+      }
+    } else if (madness.effectKey === 'mania') {
+      if (madness.mania) {
+        const block = el('div', 'coc-madness-mania');
+        const headRow = el('div', 'coc-madness-phobia-head');
+        headRow.append(
+          el('span', 'coc-madness-detail-label', 'Мания'),
+          el('strong', 'coc-madness-phobia-name', madness.mania.name),
+          el('span', 'coc-madness-phobia-number', `№${madness.mania.number}`),
+        );
+        block.append(headRow);
+        block.append(el(
+          'div',
+          'coc-madness-phobia-meta',
+          madness.mania.method === 'roll'
+            ? `Бросок d100: ${madness.mania.number}`
+            : 'Выбрано вручную из таблицы',
+        ));
+        block.append(el('p', 'coc-madness-phobia-description', madness.mania.description));
+        block.append(el(
+          'p',
+          'coc-madness-phobia-duration',
+          `Длится ${madness.durationRounds} ${cocRoundsWord(madness.durationRounds)}.`,
+        ));
+        card.append(block);
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Мания не выбрана.'));
+      }
+    }
+
+    if (madnessNeedsClarification(madness) && canResolveMadness(roll)) {
+      const actions = el('div', 'coc-roll-actions');
+      const button = el('button', 'coc-madness-action', madnessActionLabel(madness.effectKey));
+      button.type = 'button';
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openMadnessDialog(roll, madness);
+      });
+      actions.append(button);
+      card.append(actions);
+    }
+    return card;
+  }
+
+  /**
+   * Clarification window for «Сводка безумия». Results 9 and 10 jump straight
+   * to the shared manual/d100 phobia/mania picker; the rest ask only for the
+   * detail or confirmation required by their rule row.
+   */
+  function openMadnessSummaryDialog(roll: DiceRollEntry, summary: CocMadnessSummaryDetails): void {
+    if (!context || !madnessSummaryNeedsClarification(summary)) return;
+    closeMadnessDialog();
+    if (summary.effectKey === 'phobia' || summary.effectKey === 'mania') {
+      const isMania = summary.effectKey === 'mania';
+      const character = summary.characterName || roll.abilityCharacterName || 'Персонаж';
+      const duration = summary.durationHours === null
+        ? ''
+        : ` · длительность: ${summary.durationHours} ${cocHoursWord(summary.durationHours)}`;
+      openEntryPickerDialog({
+        roll,
+        kind: isMania ? 'mania' : 'phobia',
+        title: isMania ? 'Выбор мании' : 'Выбор фобии',
+        ariaLabel: isMania ? 'Сводка безумия: выбор мании' : 'Сводка безумия: выбор фобии',
+        targetText: `${character} · d10: ${summary.roll}${duration}`,
+        commandType: 'dice:coc:madness-summary-resolve',
+        close: closeMadnessSummaryDialog,
+        isActive: (candidate) => madnessSummaryDialogLayerEl === candidate,
+        activate: (candidate) => { madnessSummaryDialogLayerEl = candidate; },
+      });
+      return;
+    }
+
+    closeMadnessSummaryDialog();
+    const layer = el('div', 'coc7th-card-layer');
+    const panel = el('div', 'coc7th-card coc7th-floating-card coc-madness-dialog');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', `Сводка безумия: ${summary.effectName}`);
+    panel.dataset.effect = summary.effectKey;
+
+    const header = el('div', 'coc7th-card-head');
+    header.append(el('h3', 'coc7th-card-title', `Сводка безумия · ${summary.effectName}`));
+    const closeButton = el('button', 'coc7th-card-close', '×');
+    closeButton.type = 'button';
+    closeButton.title = 'Закрыть окно';
+    closeButton.setAttribute('aria-label', 'Закрыть окно');
+    closeButton.addEventListener('click', closeMadnessSummaryDialog);
+    header.append(closeButton);
+    panel.append(header);
+
+    const character = summary.characterName || roll.abilityCharacterName || 'Персонаж';
+    const targetParts = [character, `d10: ${summary.roll}`];
+    if (summary.durationHours !== null) {
+      targetParts.push(summary.isMinimumDuration
+        ? `минимум ${summary.durationHours} ${cocHoursWord(summary.durationHours)}`
+        : `длительность: ${summary.durationHours} ${cocHoursWord(summary.durationHours)}`);
+    }
+    panel.append(el('p', 'coc-madness-target', targetParts.join(' · ')));
+
+    const errorNode = el('p', 'coc-madness-error');
+    errorNode.setAttribute('role', 'alert');
+    const footer = el('div', 'coc-madness-actions');
+    let busy = false;
+    const setControlsDisabled = (disabled: boolean): void => {
+      for (const node of panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {
+        node.disabled = disabled;
+      }
+    };
+    const submit = async (payload: Record<string, unknown>): Promise<void> => {
+      if (!context || busy || madnessSummaryDialogLayerEl !== layer) return;
+      errorNode.textContent = '';
+      busy = true;
+      setControlsDisabled(true);
+      let ok = false;
+      try {
+        const result = await context.services.commandResult('dice:coc:madness-summary-resolve', {
+          rollId: roll.id,
+          ...payload,
+        });
+        ok = Boolean(result && typeof result === 'object');
+      } catch {
+        ok = false;
+      }
+      if (!context || madnessSummaryDialogLayerEl !== layer) return;
+      if (ok) {
+        closeMadnessSummaryDialog();
+        return;
+      }
+      busy = false;
+      setControlsDisabled(false);
+      if (!errorNode.textContent) errorNode.textContent = 'Не удалось сохранить уточнение.';
+    };
+    const cancelButton = (): HTMLButtonElement => {
+      const button = el('button', 'secondary coc-madness-cancel', 'Отмена');
+      button.type = 'button';
+      button.addEventListener('click', closeMadnessSummaryDialog);
+      return button;
+    };
+
+    if (summary.effectKey === 'robbed') {
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'Проверка Удачи существующим броском навыка определит, не украдено ли ценное имущество из биографии сыщика. Нужно заполненное значение Удачи в листе.',
+      ));
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'Остальные ценности считаются похищенными автоматически. Предметы и имущество в листе не удаляются без подтверждения Хранителя.',
+      ));
+      const confirmButton = el('button', 'coc-madness-confirm', 'Провести проверку Удачи');
+      confirmButton.type = 'button';
+      confirmButton.addEventListener('click', () => void submit({ luckCheck: true }));
+      footer.append(cancelButton(), confirmButton);
+    } else if (summary.effectKey === 'beaten') {
+      const grid = summaryHealthGrid(summary.health);
+      if (grid) panel.append(grid);
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'Серьёзных ран нет; причина травм определяется Хранителем. Текущие ОЗ в листе изменятся только после подтверждения и только один раз.',
+      ));
+      const confirmButton = el('button', 'coc-madness-confirm', 'Подтвердить изменение ОЗ');
+      confirmButton.type = 'button';
+      confirmButton.addEventListener('click', () => void submit({ applyHealth: true }));
+      footer.append(cancelButton(), confirmButton);
+    } else if (summary.effectKey === 'ideals') {
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'В текущем листе нет раздела «Идеалы и принципы» — Хранитель может указать подходящую черту вручную.',
+      ));
+      const field = el('label', 'coc-madness-field');
+      field.append(el('span', '', 'Черта из «Идеалов и принципов»'));
+      const traitInput = el('input', 'coc7th-input coc-madness-ideal-input');
+      traitInput.type = 'text';
+      traitInput.maxLength = 240;
+      traitInput.placeholder = 'Например, религиозные убеждения';
+      traitInput.setAttribute('aria-label', 'Черта из идеалов и принципов');
+      traitInput.addEventListener('input', () => { errorNode.textContent = ''; });
+      field.append(traitInput);
+      panel.append(field);
+      const confirmButton = el('button', 'coc-madness-confirm', 'Сохранить черту');
+      confirmButton.type = 'button';
+      const confirm = (): void => {
+        const ideal = traitInput.value.trim();
+        if (!ideal) {
+          errorNode.textContent = 'Укажите черту из «Идеалов и принципов».';
+          traitInput.focus();
+          return;
+        }
+        if (ideal.length > 240) {
+          errorNode.textContent = 'Черта должна быть не длиннее 240 символов.';
+          return;
+        }
+        void submit({ ideal });
+      };
+      confirmButton.addEventListener('click', confirm);
+      traitInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          confirm();
+        }
+      });
+      footer.append(cancelButton(), confirmButton);
+    } else if (summary.effectKey === 'significant-people') {
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'В текущем листе нет раздела «Значимые люди» — укажите самого значимого человека вручную.',
+      ));
+      const personField = el('label', 'coc-madness-field');
+      personField.append(el('span', '', 'Значимый человек'));
+      const personInput = el('input', 'coc7th-input coc-madness-person-input');
+      personInput.type = 'text';
+      personInput.maxLength = 120;
+      personInput.placeholder = 'Имя или описание человека';
+      personInput.setAttribute('aria-label', 'Значимый человек');
+      personInput.addEventListener('input', () => { errorNode.textContent = ''; });
+      personField.append(personInput);
+      const minDuration = summary.durationRoll ?? 1;
+      const durationField = el('label', 'coc-madness-field');
+      durationField.append(el('span', '', `Продолжительность, ч (минимум ${minDuration})`));
+      const durationInput = el('input', 'coc7th-input coc-madness-duration-input');
+      durationInput.type = 'number';
+      durationInput.min = String(minDuration);
+      durationInput.max = '9999';
+      durationInput.step = '1';
+      durationInput.placeholder = `Минимум ${minDuration}`;
+      durationInput.setAttribute('aria-label', 'Продолжительность в часах');
+      durationInput.addEventListener('input', () => { errorNode.textContent = ''; });
+      durationField.append(durationInput);
+      panel.append(personField, durationField);
+      const confirmButton = el('button', 'coc-madness-confirm', 'Сохранить');
+      confirmButton.type = 'button';
+      const confirm = (): void => {
+        const person = personInput.value.trim();
+        if (!person) {
+          errorNode.textContent = 'Укажите значимого человека.';
+          personInput.focus();
+          return;
+        }
+        if (person.length > 120) {
+          errorNode.textContent = 'Имя значимого человека должно быть не длиннее 120 символов.';
+          return;
+        }
+        const rawDuration = durationInput.value.trim();
+        let durationHours: number | undefined;
+        if (rawDuration) {
+          const parsed = Number(rawDuration);
+          if (!Number.isInteger(parsed) || parsed < minDuration || parsed > 9999) {
+            errorNode.textContent = `Продолжительность должна быть целым числом от ${minDuration} до 9999 часов.`;
+            durationInput.focus();
+            return;
+          }
+          durationHours = parsed;
+        }
+        void submit(durationHours === undefined ? { significantPerson: person } : { significantPerson: person, durationHours });
+      };
+      confirmButton.addEventListener('click', confirm);
+      personInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          confirm();
+        }
+      });
+      durationInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          confirm();
+        }
+      });
+      footer.append(cancelButton(), confirmButton);
+    } else if (summary.effectKey === 'incarceration') {
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'Выберите, где сыщик пришёл в себя. Дополнительная продолжительность правилом не предусмотрена.',
+      ));
+      let selected: CocMadnessSummaryPlacement | undefined;
+      const choices = el('div', 'coc-madness-choices is-two');
+      choices.setAttribute('role', 'group');
+      choices.setAttribute('aria-label', 'Место заключения');
+      const options: ReadonlyArray<{ id: CocMadnessSummaryPlacement; label: string }> = [
+        { id: 'hospital', label: 'Психиатрическая больница' },
+        { id: 'police', label: 'Полицейский участок' },
+      ];
+      const choiceButtons: HTMLButtonElement[] = [];
+      for (const option of options) {
+        const button = el('button', 'coc-madness-choice', option.label);
+        button.type = 'button';
+        button.dataset.placement = option.id;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => {
+          selected = option.id;
+          for (const candidate of choiceButtons) {
+            const active = candidate === button;
+            candidate.classList.toggle('is-active', active);
+            candidate.setAttribute('aria-pressed', String(active));
+          }
+          errorNode.textContent = '';
+        });
+        choiceButtons.push(button);
+        choices.append(button);
+      }
+      panel.append(choices);
+      const confirmButton = el('button', 'coc-madness-confirm', 'Сохранить место');
+      confirmButton.type = 'button';
+      confirmButton.addEventListener('click', () => {
+        if (!selected) {
+          errorNode.textContent = 'Выберите место заключения.';
+          return;
+        }
+        void submit({ placement: selected });
+      });
+      footer.append(cancelButton(), confirmButton);
+    } else if (summary.effectKey === 'panic-flight') {
+      panel.append(el(
+        'p',
+        'coc-madness-note',
+        'Укажите место, где сыщик пришёл в себя. Дополнительные броски продолжительности не выполняются.',
+      ));
+      const field = el('label', 'coc-madness-field');
+      field.append(el('span', '', 'Место, где сыщик пришёл в себя'));
+      const placeInput = el('input', 'coc7th-input coc-madness-location-input');
+      placeInput.type = 'text';
+      placeInput.maxLength = 120;
+      placeInput.placeholder = 'Например, лес или поезд дальнего следования';
+      placeInput.setAttribute('aria-label', 'Место, где сыщик пришёл в себя');
+      placeInput.addEventListener('input', () => { errorNode.textContent = ''; });
+      field.append(placeInput);
+      panel.append(field);
+      const confirmButton = el('button', 'coc-madness-confirm', 'Сохранить место');
+      confirmButton.type = 'button';
+      const confirm = (): void => {
+        const place = placeInput.value.trim();
+        if (!place) {
+          errorNode.textContent = 'Укажите место, где сыщик пришёл в себя.';
+          placeInput.focus();
+          return;
+        }
+        if (place.length > 120) {
+          errorNode.textContent = 'Название места должно быть не длиннее 120 символов.';
+          return;
+        }
+        void submit({ flightLocation: place });
+      };
+      confirmButton.addEventListener('click', confirm);
+      placeInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          confirm();
+        }
+      });
+      footer.append(cancelButton(), confirmButton);
+    } else {
+      return;
+    }
+
+    panel.append(errorNode, footer);
+    panel.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMadnessSummaryDialog();
+      }
+    });
+    layer.append(panel);
+    context.elements.floatingLayer.append(layer);
+    madnessSummaryDialogLayerEl = layer;
+    makeFloatingCardDraggable(panel, header, { keepInViewport: true });
+  }
+
+  function renderMadnessSummaryCard(summary: CocMadnessSummaryDetails, roll: DiceRollEntry): HTMLElement {
+    const card = el('div', 'coc-roll-card coc-madness-card coc-madness-summary-card');
+    card.dataset.effect = summary.effectKey;
+    const head = el('div', 'coc-roll-card-head');
+    const badges = el('span', 'coc-roll-badges');
+    badges.append(
+      el('span', 'coc-roll-badge coc-madness-badge', 'Сводка безумия'),
+      el('span', 'coc-roll-die-badge', 'd10'),
+    );
+    head.append(badges);
+    card.append(head);
+
+    const headline = el('div', 'coc-madness-headline');
+    headline.append(
+      el('strong', 'coc-madness-roll', String(summary.roll)),
+      el('strong', 'coc-madness-effect', summary.effectName),
+    );
+    card.append(headline);
+    card.append(el('p', 'coc-madness-description', summary.description));
+
+    const meta = el('dl', 'coc-roll-meta');
+    const metaRow = (label: string, value: string): void => {
+      const row = el('div');
+      row.append(el('dt', '', label), el('dd', '', value));
+      meta.append(row);
+    };
+    metaRow('Персонаж', summary.characterName || roll.abilityCharacterName || '—');
+    metaRow('Бросок эффекта', `d10 = ${summary.roll}`);
+    if (summary.durationRoll !== null) metaRow('Бросок длительности', `d10 = ${summary.durationRoll}`);
+    if (summary.durationHours !== null) {
+      if (summary.isMinimumDuration && summary.durationRoll !== null) {
+        metaRow('Минимальная продолжительность', `${summary.durationRoll} ${cocHoursWord(summary.durationRoll)}`);
+        if (summary.durationHours !== summary.durationRoll) {
+          metaRow('Продолжительность по решению Хранителя', `${summary.durationHours} ${cocHoursWord(summary.durationHours)}`);
+        }
+      } else {
+        metaRow('Продолжительность', `${summary.durationHours} ${cocHoursWord(summary.durationHours)}`);
+      }
+    }
+    card.append(meta);
+
+    if (summary.effectKey === 'robbed') {
+      card.append(summaryDetailBlock('Итог', 'Ограблен, но невредим'));
+      if (summary.luck) {
+        const luckBlock = el('div', 'coc-madness-detail coc-madness-luck');
+        luckBlock.append(el('span', 'coc-madness-detail-label', `Проверка Удачи · ${summary.luck.check.name}`));
+        luckBlock.append(el(
+          'strong',
+          'coc-madness-detail-value',
+          `Удача ${summary.luck.target} · d100 = ${summary.luck.selected} · ${COC_DEGREE_LABELS[summary.luck.degree]}`,
+        ));
+        luckBlock.append(el(
+          'p',
+          'coc-madness-note',
+          summary.luck.success
+            ? 'Успех: ценное имущество из биографии сыщика не украдено.'
+            : 'Провал: ценное имущество из биографии сыщика украдено.',
+        ));
+        card.append(luckBlock);
+      } else if (summary.hasValuableProperty) {
+        card.append(el('div', 'coc-madness-pending', 'Проверка Удачи ещё не проводилась.'));
+      } else {
+        card.append(summaryDetailBlock('Ценное имущество из биографии', 'В листе не отмечено — проверка Удачи не требуется.'));
+      }
+      card.append(el(
+        'p',
+        'coc-madness-note',
+        'Все остальные ценности считаются похищенными автоматически. Предметы и имущество в листе автоматически не удаляются — последствия подтверждает Хранитель.',
+      ));
+    } else if (summary.effectKey === 'beaten') {
+      const grid = summaryHealthGrid(summary.health);
+      if (grid) card.append(grid);
+      if (summary.health?.applied) {
+        card.append(summaryDetailBlock('Применение', 'ОЗ уменьшены в листе персонажа.'));
+      } else if (summary.health && summary.health.before !== null) {
+        card.append(el('div', 'coc-madness-pending', 'Изменение ОЗ ожидает подтверждения.'));
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Текущие ОЗ не были заполнены при броске — изменение ОЗ не рассчитано.'));
+      }
+      card.append(el('p', 'coc-madness-note', 'Серьёзных ран нет; причина травм определяется Хранителем.'));
+    } else if (summary.effectKey === 'riot') {
+      card.append(el(
+        'p',
+        'coc-madness-note',
+        'Масштаб повреждений, пострадавших и погибших определяет Хранитель. Здоровье персонажей и NPC, а также состояние объектов автоматически не изменяются.',
+      ));
+    } else if (summary.effectKey === 'ideals') {
+      if (summary.ideal) card.append(summaryDetailBlock('Черта из «Идеалов и принципов»', summary.ideal));
+      else card.append(el('div', 'coc-madness-pending', 'Черта не указана.'));
+    } else if (summary.effectKey === 'significant-people') {
+      if (summary.significantPerson) card.append(summaryDetailBlock('Значимый человек', summary.significantPerson));
+      else card.append(el('div', 'coc-madness-pending', 'Значимый человек не указан.'));
+      if (summary.isMinimumDuration && summary.durationRoll !== null) {
+        if (summary.durationHours !== null && summary.durationHours > summary.durationRoll) {
+          card.append(summaryDetailBlock(
+            'Продолжительность по решению Хранителя',
+            `${summary.durationHours} ${cocHoursWord(summary.durationHours)} (минимум ${summary.durationRoll} ${cocHoursWord(summary.durationRoll)})`,
+          ));
+        } else {
+          card.append(summaryDetailBlock(
+            'Минимальная продолжительность',
+            `${summary.durationRoll} ${cocHoursWord(summary.durationRoll)}`,
+          ));
+        }
+      }
+    } else if (summary.effectKey === 'incarceration') {
+      if (summary.placement) card.append(summaryDetailBlock('Место заключения', summaryPlacementLabel(summary.placement)));
+      else card.append(el('div', 'coc-madness-pending', 'Место заключения не указано.'));
+    } else if (summary.effectKey === 'panic-flight') {
+      if (summary.flightLocation) card.append(summaryDetailBlock('Место, где сыщик пришёл в себя', summary.flightLocation));
+      else card.append(el('div', 'coc-madness-pending', 'Место не указано.'));
+    } else if (summary.effectKey === 'phobia') {
+      if (summary.phobia) {
+        const block = el('div', 'coc-madness-phobia');
+        const headRow = el('div', 'coc-madness-phobia-head');
+        headRow.append(
+          el('span', 'coc-madness-detail-label', 'Приобретённая фобия'),
+          el('strong', 'coc-madness-phobia-name', summary.phobia.name),
+          el('span', 'coc-madness-phobia-number', `№${summary.phobia.number}`),
+        );
+        block.append(headRow);
+        block.append(el(
+          'div',
+          'coc-madness-phobia-meta',
+          summary.phobia.method === 'roll'
+            ? `Бросок d100: ${summary.phobia.number}`
+            : 'Выбрано вручную из таблицы',
+        ));
+        block.append(el('p', 'coc-madness-phobia-description', summary.phobia.description));
+        if (summary.durationHours !== null) {
+          block.append(el(
+            'p',
+            'coc-madness-phobia-duration',
+            `Сыщик приходит в себя через ${summary.durationHours} ${cocHoursWord(summary.durationHours)}.`,
+          ));
+        }
+        card.append(block);
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Фобия не выбрана.'));
+      }
+    } else if (summary.effectKey === 'mania') {
+      if (summary.mania) {
+        const block = el('div', 'coc-madness-mania');
+        const headRow = el('div', 'coc-madness-phobia-head');
+        headRow.append(
+          el('span', 'coc-madness-detail-label', 'Мания'),
+          el('strong', 'coc-madness-phobia-name', summary.mania.name),
+          el('span', 'coc-madness-phobia-number', `№${summary.mania.number}`),
+        );
+        block.append(headRow);
+        block.append(el(
+          'div',
+          'coc-madness-phobia-meta',
+          summary.mania.method === 'roll'
+            ? `Бросок d100: ${summary.mania.number}`
+            : 'Выбрано вручную из таблицы',
+        ));
+        block.append(el('p', 'coc-madness-phobia-description', summary.mania.description));
+        if (summary.durationHours !== null) {
+          block.append(el(
+            'p',
+            'coc-madness-phobia-duration',
+            `Длительность: ${summary.durationHours} ${cocHoursWord(summary.durationHours)}.`,
+          ));
+        }
+        card.append(block);
+      } else {
+        card.append(el('div', 'coc-madness-pending', 'Мания не выбрана.'));
+      }
+    }
+
+    if (madnessSummaryNeedsClarification(summary) && canResolveMadness(roll)) {
+      const actions = el('div', 'coc-roll-actions');
+      const button = el('button', 'coc-madness-action', madnessSummaryActionLabel(summary));
+      button.type = 'button';
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openMadnessSummaryDialog(roll, summary);
+      });
+      actions.append(button);
+      card.append(actions);
+    }
+    return card;
+  }
+
+  async function startCurrentMadness(): Promise<void> {
+    if (!context || !currentSheet || madnessPending) return;
+    if (lastSheetOptions && (!lastSheetOptions.canRoll || lastSheetOptions.editing)) return;
+    madnessPending = true;
+    try {
+      const result = await context.services.commandResult('dice:coc:madness', { sheetId: currentSheet.id });
+      if (!context || !result || typeof result !== 'object') return;
+      const entry = result as DiceRollEntry;
+      const madness = entry.cocRoll?.madness;
+      if (!madness) return;
+      if (madnessNeedsClarification(madness)) openMadnessDialog(entry, madness);
+    } finally {
+      madnessPending = false;
+    }
+  }
+
+  async function startMadnessSummary(): Promise<void> {
+    if (!context || !currentSheet || madnessSummaryPending) return;
+    if (lastSheetOptions && (!lastSheetOptions.canRoll || lastSheetOptions.editing)) return;
+    madnessSummaryPending = true;
+    try {
+      const result = await context.services.commandResult('dice:coc:madness-summary', { sheetId: currentSheet.id });
+      if (!context || !result || typeof result !== 'object') return;
+      const entry = result as DiceRollEntry;
+      const summary = entry.cocRoll?.madnessSummary;
+      if (!summary) return;
+      if (madnessSummaryNeedsClarification(summary)) openMadnessSummaryDialog(entry, summary);
+    } finally {
+      madnessSummaryPending = false;
+    }
+  }
+
   function renderRollCard(roll: DiceRollEntry): HTMLElement | undefined {
     const details = roll.cocRoll;
     if (roll.kind !== 'coc' || !details) return undefined;
+    if (details.madness) return renderMadnessCard(details.madness, roll);
+    if (details.madnessSummary) return renderMadnessSummaryCard(details.madnessSummary, roll);
     if (details.sanityDamage) return renderSanityDamageCard(details.sanityDamage, roll);
     if (details.attack) return renderAttackCard(details.attack, details, roll);
     const sanityCheck = details.check?.kind === 'sanity';
@@ -1046,13 +2226,27 @@ export function createClientModule(): SystemClientModule {
     const madness = el('div', 'coc7th-subsection coc7th-madness');
     madness.append(el('span', 'coc7th-subsection-title', 'Безумие'));
     const madnessActions = el('div', 'coc7th-madness-actions');
-    for (const label of ['Текущее', 'Сводка']) {
-      const button = el('button', 'coc7th-madness-button', label);
-      button.type = 'button';
-      button.disabled = true;
-      button.title = 'Будет доступно позже';
-      madnessActions.append(button);
-    }
+    const currentButton = el('button', 'coc7th-madness-button coc7th-madness-current', 'Текущее');
+    currentButton.type = 'button';
+    currentButton.disabled = !canRoll;
+    currentButton.title = canRoll
+      ? 'Бросок d10 для определения текущего безумия'
+      : 'Бросок недоступен';
+    currentButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void startCurrentMadness();
+    });
+    const summaryButton = el('button', 'coc7th-madness-button coc7th-madness-summary', 'Сводка');
+    summaryButton.type = 'button';
+    summaryButton.disabled = !canRoll;
+    summaryButton.title = canRoll
+      ? 'Бросок d10 по отдельной таблице «Сводка безумия»'
+      : 'Бросок недоступен';
+    summaryButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void startMadnessSummary();
+    });
+    madnessActions.append(currentButton, summaryButton);
     madness.append(madnessActions);
     section.append(madness);
 
@@ -1643,17 +2837,32 @@ export function createClientModule(): SystemClientModule {
     return bar;
   }
 
-  function quickAccessPanel(data: Coc7thSheetData, editing: boolean): HTMLElement {
+  function quickAccessPanel(data: Coc7thSheetData, editing: boolean, canEdit: boolean): HTMLElement {
     const section = el('section', 'coc7th-quick-access');
     const head = el('div', 'coc7th-quick-access-head');
     head.append(el('h4', 'coc7th-section-title', 'Быстрый доступ'));
+
+    const meta = el('div', 'coc7th-quick-access-meta');
+    const firearmReady = el('label', 'coc7th-firearm-ready');
+    const firearmCheckbox = el('input', 'coc7th-firearm-ready-input');
+    firearmCheckbox.type = 'checkbox';
+    firearmCheckbox.checked = data.firearmReady === true;
+    firearmCheckbox.disabled = !canEdit;
+    firearmCheckbox.addEventListener('change', () => {
+      void commit('firearmReady', firearmCheckbox.checked);
+    });
+    firearmReady.append(
+      firearmCheckbox,
+      el('span', 'coc7th-firearm-ready-label', 'Огнестрел на изготовке'),
+    );
 
     const speed = cocSpeed(data);
     const speedNode = el('div', 'coc7th-speed');
     speedNode.title = 'Рассчитывается по Ловкости, Силе, Телосложению и возрасту.';
     speedNode.append(el('span', 'coc7th-speed-label', 'Скорость'));
     speedNode.append(el('strong', `coc7th-speed-value${speed === null ? ' is-empty' : ''}`, speed === null ? '—' : String(speed.total)));
-    head.append(speedNode);
+    meta.append(firearmReady, speedNode);
+    head.append(meta);
     section.append(head);
 
     const list = el('div', 'coc7th-quick-list');
@@ -2195,7 +3404,7 @@ export function createClientModule(): SystemClientModule {
     const editing = options.editing && options.canEdit;
     const canRoll = options.canRoll && !options.editing;
     const section = el('section', 'coc7th-combat');
-    section.append(quickAccessPanel(data, editing));
+    section.append(quickAccessPanel(data, editing, options.canEdit));
     section.append(combatSwitch(combatView));
     section.append(combatView === 'weapons'
       ? buildWeapons(data, editing, canRoll, options.canEdit)
@@ -2945,6 +4154,8 @@ export function createClientModule(): SystemClientModule {
       markCheckboxes.clear();
       clearCombatCardLayer();
       closeSanityDamageDialog();
+      closeMadnessDialog();
+      closeMadnessSummaryDialog();
       context = undefined;
     },
 
@@ -2955,6 +4166,8 @@ export function createClientModule(): SystemClientModule {
       combatCardPosition = undefined;
       clearCombatCardLayer();
       closeSanityDamageDialog();
+      closeMadnessDialog();
+      closeMadnessSummaryDialog();
     },
 
     openSheetCard(sheetId, collection, id) {

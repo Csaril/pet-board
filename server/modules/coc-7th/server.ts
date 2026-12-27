@@ -3,14 +3,26 @@ import type {
   CocAttackDetails,
   CocCheckDetails,
   CocDamageRollDetails,
+  CocMadnessDetails,
+  CocMadnessManiaDetails,
+  CocMadnessPhobiaDetails,
+  CocMadnessPsychosomaticDetails,
+  CocMadnessSummaryDetails,
+  CocMadnessSummaryHealthDetails,
+  CocMadnessSummaryLuckDetails,
+  CocMadnessSummaryPlacement,
   CocRollDetails,
   CocSanityDamageDetails,
   DiceRollEntry,
+  InitiativeEntry,
+  RoomInitiative,
   SheetCharacteristicKey,
   SheetReferenceSnapshot,
 } from '../../../src/shared/board.js';
 import { BoardCommandError, SYSTEM_MISMATCH } from '../../board.js';
 import type {
+  SystemInitiativeCommandContext,
+  SystemInitiativeSyncContext,
   SystemRoomMigrationContext,
   SystemRoomMigrationReport,
   SystemRoomVerificationContext,
@@ -98,6 +110,15 @@ import {
   rollCocDamageGroups,
 } from '../../../src/modules/system/coc-7th/damage.js';
 import { cocApplyDamageBonusMode, cocDamageBonus, cocSanityMax } from '../../../src/modules/system/coc-7th/derived.js';
+import {
+  COC_MADNESS_MANIAS_COUNT,
+  COC_MADNESS_PHOBIAS_COUNT,
+  COC_MADNESS_SIDES,
+  cocMadnessEffect,
+  cocMania,
+  cocPhobia,
+} from '../../../src/modules/system/coc-7th/madness.js';
+import { COC_MADNESS_SUMMARY_SIDES, cocMadnessSummaryEffect } from '../../../src/modules/system/coc-7th/summary.js';
 
 const SYSTEM_ID = 'coc-7th';
 const SYSTEM_VERSION = '1.0.0';
@@ -106,10 +127,16 @@ const REFERENCE_COMMAND = 'sheet:coc:reference';
 const ATTACK_COMMAND = 'dice:coc:attack';
 const SANITY_DAMAGE_COMMAND = 'dice:coc:sanity-damage';
 const SANITY_DAMAGE_ALIASES = new Set([SANITY_DAMAGE_COMMAND, 'dice:coc:sanity']);
+const MADNESS_COMMAND = 'dice:coc:madness';
+const MADNESS_RESOLVE_COMMAND = 'dice:coc:madness-resolve';
+const MADNESS_SUMMARY_COMMAND = 'dice:coc:madness-summary';
+const MADNESS_SUMMARY_RESOLVE_COMMAND = 'dice:coc:madness-summary-resolve';
 const MAX_VALUE = 9999;
 const UNARMED_SKILL_KEY = 'fighting_brawl';
 const UNARMED_DAMAGE = '1d3';
 const UNARMED_NAME = 'Безоружен';
+const INITIATIVE_TOP_SKILL_KEYS = ['fighting_brawl', 'firearms_handgun', 'firearms_rifle_shotgun'] as const;
+const FIREARM_READY_BONUS = 50;
 
 const WEAPON_FIELD_KEYS = new Set([
   'name', 'kind', 'skillKind', 'skillKey', 'damage', 'summary', 'description',
@@ -691,6 +718,11 @@ function setField(
       const incomingPow = numericValue(rawValue);
       if (incomingPow !== null) next.baseSanity = incomingPow;
     }
+  }
+
+  if (field === 'firearmReady') {
+    next.firearmReady = booleanValue(rawValue);
+    return next;
   }
 
   if (setCustomSkillField(next, field, rawValue)) return next;
@@ -1424,6 +1456,617 @@ function createSanityDamageRoll(context: SystemRollContext): DiceRollEntry {
   return entry;
 }
 
+/* ------------------------------ current madness ------------------------------ */
+
+const MADNESS_ALLOWED_KEYS = new Set(['type', 'requestId', 'sheetId']);
+const MADNESS_RESOLVE_ALLOWED_KEYS = new Set(['type', 'requestId', 'rollId', 'psychosomatic', 'significantPerson', 'phobia', 'mania']);
+const MADNESS_LIMB_MAX = 60;
+const MADNESS_PERSON_MAX = 120;
+
+function rollMadnessDie(randomInt: SystemRollContext['randomInt'], sides: number, label: string): number {
+  // The shared generator uses an exclusive upper bound (like crypto.randomInt),
+  // so `sides` includes the last face only through `sides + 1`.
+  const value = randomInt(1, sides + 1);
+  if (!Number.isInteger(value) || value < 1 || value > sides) {
+    throw new BoardCommandError(`Некорректный результат броска ${label}.`);
+  }
+  return value;
+}
+
+function isMadnessResolved(madness: CocMadnessDetails): boolean {
+  return Boolean(
+    madness.psychosomatic
+    || madness.phobia
+    || madness.mania
+    || (madness.significantPerson !== null && madness.significantPerson !== undefined),
+  );
+}
+
+function parseMadnessPsychosomatic(value: unknown): CocMadnessPsychosomaticDetails {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new BoardCommandError('Некорректное проявление психосоматического расстройства.');
+  }
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).some((key) => key !== 'manifestation' && key !== 'limb')) {
+    throw new BoardCommandError('Некорректное проявление психосоматического расстройства.');
+  }
+  const manifestation = raw.manifestation;
+  if (manifestation !== 'blindness' && manifestation !== 'deafness' && manifestation !== 'limb-paralysis') {
+    throw new BoardCommandError('Выберите проявление: слепота, глухота или паралич конечности.');
+  }
+  if (manifestation === 'limb-paralysis') {
+    if (typeof raw.limb !== 'string' || !raw.limb.trim() || raw.limb.trim().length > MADNESS_LIMB_MAX) {
+      throw new BoardCommandError(`Укажите конкретную конечность (до ${MADNESS_LIMB_MAX} символов).`);
+    }
+    return { manifestation, limb: raw.limb.trim() };
+  }
+  if (raw.limb !== undefined) {
+    throw new BoardCommandError('Конечность указывается только при параличе.');
+  }
+  return { manifestation, limb: null };
+}
+
+function parseMadnessPhobia(
+  value: unknown,
+  randomInt: SystemRollContext['randomInt'],
+): CocMadnessPhobiaDetails {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new BoardCommandError('Некорректный выбор фобии.');
+  }
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).some((key) => key !== 'method' && key !== 'number')) {
+    throw new BoardCommandError('Некорректный выбор фобии.');
+  }
+  if (raw.method === 'manual') {
+    if (typeof raw.number !== 'number' || !Number.isInteger(raw.number)
+      || raw.number < 1 || raw.number > COC_MADNESS_PHOBIAS_COUNT) {
+      throw new BoardCommandError(`Номер фобии должен быть целым числом от 1 до ${COC_MADNESS_PHOBIAS_COUNT}.`);
+    }
+    const phobia = cocPhobia(raw.number);
+    return { number: phobia.number, name: phobia.name, description: phobia.description, method: 'manual' };
+  }
+  if (raw.method === 'roll') {
+    if (raw.number !== undefined) {
+      throw new BoardCommandError('При броске d100 значение фобии определяет сервер.');
+    }
+    const rolled = rollMadnessDie(randomInt, COC_MADNESS_PHOBIAS_COUNT, 'd100');
+    const phobia = cocPhobia(rolled);
+    return { number: phobia.number, name: phobia.name, description: phobia.description, method: 'roll' };
+  }
+  throw new BoardCommandError('Способ выбора фобии должен быть manual или roll.');
+}
+
+function parseMadnessMania(
+  value: unknown,
+  randomInt: SystemRollContext['randomInt'],
+): CocMadnessManiaDetails {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new BoardCommandError('Некорректный выбор мании.');
+  }
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).some((key) => key !== 'method' && key !== 'number')) {
+    throw new BoardCommandError('Некорректный выбор мании.');
+  }
+  if (raw.method === 'manual') {
+    if (typeof raw.number !== 'number' || !Number.isInteger(raw.number)
+      || raw.number < 1 || raw.number > COC_MADNESS_MANIAS_COUNT) {
+      throw new BoardCommandError(`Номер мании должен быть целым числом от 1 до ${COC_MADNESS_MANIAS_COUNT}.`);
+    }
+    const mania = cocMania(raw.number);
+    return { number: mania.number, name: mania.name, description: mania.description, method: 'manual' };
+  }
+  if (raw.method === 'roll') {
+    if (raw.number !== undefined) {
+      throw new BoardCommandError('При броске d100 значение мании определяет сервер.');
+    }
+    const rolled = rollMadnessDie(randomInt, COC_MADNESS_MANIAS_COUNT, 'd100');
+    const mania = cocMania(rolled);
+    return { number: mania.number, name: mania.name, description: mania.description, method: 'roll' };
+  }
+  throw new BoardCommandError('Способ выбора мании должен быть manual или roll.');
+}
+
+/**
+ * Server-authoritative «Текущее безумие».
+ *
+ * The client sends only the owner sheet. Both d10 rolls (effect and duration)
+ * happen here with the shared generator, and the entry freezes the exact table
+ * row and duration in the CoC dice pipeline. It never edits sanity, skills or
+ * characteristics. A repeated `requestId` returns the existing history entry.
+ */
+function createMadnessRoll(context: SystemRollContext): DiceRollEntry {
+  const { store, identity, command, activeSystem, randomInt } = context;
+  if (Object.keys(command).some((key) => !MADNESS_ALLOWED_KEYS.has(key))) {
+    throw new BoardCommandError('Некорректная команда текущего безумия CoC-7th.');
+  }
+  const requestId = readRollRequestId(command.requestId);
+  if (requestId) {
+    const existing = store.findDiceRollByRequestId(requestId);
+    if (existing) return existing;
+  }
+  if (typeof command.sheetId !== 'string' || !command.sheetId || command.sheetId.length > 64) {
+    throw new BoardCommandError('Не указан лист для текущего безумия.');
+  }
+  const sheet = store.getSheet(command.sheetId);
+  if (!sheet || sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) {
+    throw new BoardCommandError('Лист для текущего безумия не найден в этой системе.');
+  }
+  if (!sheet.assignedPlayerId) {
+    throw new BoardCommandError('Лист не назначен игроку — текущее безумие недоступно.');
+  }
+  if (identity.role !== 'gm' && sheet.assignedPlayerId !== identity.participantId) {
+    throw new BoardCommandError('Текущее безумие по чужому листу доступно только ведущему.');
+  }
+
+  const roll = rollMadnessDie(randomInt, COC_MADNESS_SIDES, 'd10');
+  const durationRoll = rollMadnessDie(randomInt, COC_MADNESS_SIDES, 'd10 длительности');
+  const effect = cocMadnessEffect(roll);
+  const madness: CocMadnessDetails = {
+    sheetId: sheet.id,
+    characterName: sheet.characterName,
+    roll,
+    effectKey: effect.key,
+    effectName: effect.name,
+    description: effect.description,
+    durationRoll,
+    durationRounds: durationRoll,
+    psychosomatic: null,
+    significantPerson: null,
+    phobia: null,
+    mania: null,
+    resolutionRequestId: null,
+  };
+  const details: CocRollDetails = {
+    difficulty: COC_MADNESS_SIDES,
+    modifier: 0,
+    rolls: [roll, durationRoll],
+    selected: roll,
+    degree: 'success',
+    madness,
+  };
+  const entry: DiceRollEntry = {
+    id: randomUUID(),
+    authorId: identity.participantId,
+    authorName: identity.name,
+    actorId: identity.participantId,
+    actorName: identity.name,
+    createdAt: new Date().toISOString(),
+    kind: 'coc',
+    systemId: activeSystem.id,
+    systemVersion: activeSystem.version,
+    dice: [roll, durationRoll],
+    keptDice: [roll, durationRoll],
+    discardedDie: null,
+    characteristicName: 'Текущее безумие',
+    characterId: sheet.id,
+    characterOwnerId: sheet.assignedPlayerId,
+    characteristicBonus: null,
+    situationalModifier: 0,
+    disadvantage: false,
+    sides: COC_MADNESS_SIDES,
+    total: roll,
+    category: null,
+    critical: null,
+    rerollOf: null,
+    abilityId: null,
+    abilitySheetId: null,
+    abilityCharacterName: sheet.characterName,
+    abilityName: null,
+    abilityAssetId: null,
+    abilitySummary: null,
+    abilityDescription: null,
+    abilityFontFamily: null,
+    reference: null,
+    cocRoll: details,
+    requestId: requestId ?? null,
+  };
+  // Persist here as well as in the WS dispatcher so direct module calls and
+  // repeated submissions share the same requestId guard.
+  store.saveDiceRoll(entry);
+  return entry;
+}
+
+/**
+ * Adds the chosen detail (manifestation, significant person, phobia or mania)
+ * to the same history entry. Duration, sheet sanity, characteristics and skills
+ * stay untouched. A repeated `requestId` returns the already updated entry.
+ */
+function resolveMadnessRoll(context: SystemRollContext): DiceRollEntry {
+  const { store, identity, command, activeSystem, randomInt } = context;
+  if (Object.keys(command).some((key) => !MADNESS_RESOLVE_ALLOWED_KEYS.has(key))) {
+    throw new BoardCommandError('Некорректная команда уточнения текущего безумия CoC-7th.');
+  }
+  const requestId = readRollRequestId(command.requestId);
+  if (typeof command.rollId !== 'string' || !command.rollId || command.rollId.length > 96) {
+    throw new BoardCommandError('Не указан результат текущего безумия.');
+  }
+  const entry = store.getDiceRoll(command.rollId);
+  if (!entry || entry.kind !== 'coc'
+    || entry.systemId !== activeSystem.id || entry.systemVersion !== activeSystem.version
+    || !entry.cocRoll?.madness) {
+    throw new BoardCommandError('Результат текущего безумия не найден.');
+  }
+  if (identity.role !== 'gm' && entry.characterOwnerId !== identity.participantId) {
+    throw new BoardCommandError('Уточнение текущего безумия по чужому листу доступно только ведущему.');
+  }
+  const madness = entry.cocRoll.madness;
+  if (isMadnessResolved(madness)) {
+    if (requestId && madness.resolutionRequestId === requestId) return entry;
+    throw new BoardCommandError('Уточнение для этого результата уже применено.');
+  }
+  const provided = ['psychosomatic', 'significantPerson', 'phobia', 'mania']
+    .filter((key) => command[key] !== undefined);
+  if (provided.length !== 1) {
+    throw new BoardCommandError('Укажите ровно одно уточнение текущего безумия.');
+  }
+  const expected = madness.effectKey === 'psychosomatic'
+    ? 'psychosomatic'
+    : madness.effectKey === 'significant-person'
+      ? 'significantPerson'
+      : madness.effectKey === 'phobia'
+        ? 'phobia'
+        : madness.effectKey === 'mania'
+          ? 'mania'
+          : null;
+  if (!expected) {
+    throw new BoardCommandError('Для этого эффекта уточнение не предусмотрено.');
+  }
+  if (provided[0] !== expected) {
+    throw new BoardCommandError('Это уточнение не подходит к выбранному эффекту.');
+  }
+
+  const next: CocMadnessDetails = { ...madness, resolutionRequestId: requestId };
+  if (expected === 'psychosomatic') {
+    next.psychosomatic = parseMadnessPsychosomatic(command.psychosomatic);
+  } else if (expected === 'significantPerson') {
+    if (typeof command.significantPerson !== 'string') {
+      throw new BoardCommandError('Некорректный значимый человек.');
+    }
+    const person = command.significantPerson.trim();
+    if (!person || person.length > MADNESS_PERSON_MAX) {
+      throw new BoardCommandError(`Укажите значимого человека (до ${MADNESS_PERSON_MAX} символов).`);
+    }
+    next.significantPerson = person;
+  } else if (expected === 'phobia') {
+    next.phobia = parseMadnessPhobia(command.phobia, randomInt);
+  } else {
+    next.mania = parseMadnessMania(command.mania, randomInt);
+  }
+
+  const details: CocRollDetails = { ...entry.cocRoll, madness: next };
+  if (!store.updateDiceRollCocDetails(entry.id, details)) {
+    throw new BoardCommandError('Не удалось сохранить уточнение текущего безумия.');
+  }
+  return { ...entry, cocRoll: details };
+}
+
+/* ------------------------------ madness summary ------------------------------ */
+
+const MADNESS_SUMMARY_ALLOWED_KEYS = new Set(['type', 'requestId', 'sheetId']);
+const MADNESS_SUMMARY_RESOLVE_ALLOWED_KEYS = new Set([
+  'type', 'requestId', 'rollId',
+  'luckCheck', 'applyHealth', 'ideal', 'significantPerson', 'durationHours',
+  'placement', 'flightLocation', 'phobia', 'mania',
+]);
+const MADNESS_SUMMARY_IDEAL_MAX = 240;
+const MADNESS_SUMMARY_LOCATION_MAX = 120;
+
+function hasSummaryValuableProperty(data: Coc7thSheetData): boolean {
+  return data.importantItems.some((item) =>
+    item.name.trim().length > 0
+    || item.summary.trim().length > 0
+    || item.description.trim().length > 0)
+    || data.assets.trim().length > 0
+    || data.property.trim().length > 0;
+}
+
+function summaryText(value: unknown, label: string, max: number): string {
+  if (typeof value !== 'string') {
+    throw new BoardCommandError(`Некорректное значение: ${label}.`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) {
+    throw new BoardCommandError(`Укажите ${label} (до ${max} символов).`);
+  }
+  return trimmed;
+}
+
+function summaryPlacement(value: unknown): CocMadnessSummaryPlacement {
+  if (value === 'hospital' || value === 'police') return value;
+  throw new BoardCommandError('Укажите место заключения: психиатрическая больница или полицейский участок.');
+}
+
+/**
+ * True after the effect-specific clarification/confirmation has been stored.
+ * This is independent of `requestId`, so even a direct call without one can
+ * never apply the same result twice.
+ */
+function isMadnessSummaryResolved(summary: CocMadnessSummaryDetails): boolean {
+  if (summary.resolutionRequestId) return true;
+  switch (summary.effectKey) {
+    case 'robbed': return summary.luck !== null;
+    case 'beaten': return summary.health?.applied === true;
+    case 'ideals': return summary.ideal !== null;
+    case 'significant-people': return summary.significantPerson !== null;
+    case 'incarceration': return summary.placement !== null;
+    case 'panic-flight': return summary.flightLocation !== null;
+    case 'phobia': return summary.phobia !== null;
+    case 'mania': return summary.mania !== null;
+    default: return false;
+  }
+}
+
+/**
+ * Server-authoritative «Сводка безумия».
+ *
+ * Uses its own 10-row table and only rolls 1d10 hours for results 2, 3, 6, 9
+ * and 10. Results 9 and 10 reuse the existing phobia/mania tables during the
+ * clarification command. The entry lives in the same CoC dice history.
+ */
+function createMadnessSummaryRoll(context: SystemRollContext): DiceRollEntry {
+  const { store, identity, command, activeSystem, randomInt } = context;
+  if (Object.keys(command).some((key) => !MADNESS_SUMMARY_ALLOWED_KEYS.has(key))) {
+    throw new BoardCommandError('Некорректная команда сводки безумия CoC-7th.');
+  }
+  const requestId = readRollRequestId(command.requestId);
+  if (requestId) {
+    const existing = store.findDiceRollByRequestId(requestId);
+    if (existing) return existing;
+  }
+  if (typeof command.sheetId !== 'string' || !command.sheetId || command.sheetId.length > 64) {
+    throw new BoardCommandError('Не указан лист для сводки безумия.');
+  }
+  const sheet = store.getSheet(command.sheetId);
+  if (!sheet || sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) {
+    throw new BoardCommandError('Лист для сводки безумия не найден в этой системе.');
+  }
+  if (!sheet.assignedPlayerId) {
+    throw new BoardCommandError('Лист не назначен игроку — сводка безумия недоступна.');
+  }
+  if (identity.role !== 'gm' && sheet.assignedPlayerId !== identity.participantId) {
+    throw new BoardCommandError('Сводка безумия по чужому листу доступна только ведущему.');
+  }
+
+  const data = readSheetData(sheet.systemData);
+  const roll = rollMadnessDie(randomInt, COC_MADNESS_SUMMARY_SIDES, 'd10 сводки безумия');
+  const effect = cocMadnessSummaryEffect(roll);
+  const durationRoll = effect.durationHoursRoll
+    ? rollMadnessDie(randomInt, COC_MADNESS_SUMMARY_SIDES, 'd10 длительности сводки безумия')
+    : null;
+
+  let health: CocMadnessSummaryHealthDetails | null = null;
+  if (effect.key === 'beaten') {
+    const before = data.health.current;
+    const after = before === null ? null : Math.floor(before / 2);
+    health = {
+      before,
+      after,
+      loss: before === null || after === null ? null : before - after,
+      applied: false,
+    };
+  }
+
+  const summary: CocMadnessSummaryDetails = {
+    sheetId: sheet.id,
+    characterName: sheet.characterName,
+    roll,
+    effectKey: effect.key,
+    effectName: effect.name,
+    description: effect.description,
+    durationRoll,
+    durationHours: effect.durationHoursRoll ? durationRoll : null,
+    isMinimumDuration: effect.minimumDuration,
+    hasValuableProperty: effect.key === 'robbed' ? hasSummaryValuableProperty(data) : false,
+    luck: null,
+    health,
+    ideal: null,
+    significantPerson: null,
+    placement: null,
+    flightLocation: null,
+    phobia: null,
+    mania: null,
+    resolutionRequestId: null,
+  };
+  const dice = durationRoll === null ? [roll] : [roll, durationRoll];
+  const details: CocRollDetails = {
+    difficulty: COC_MADNESS_SUMMARY_SIDES,
+    modifier: 0,
+    rolls: dice,
+    selected: roll,
+    degree: 'success',
+    madnessSummary: summary,
+  };
+  const entry: DiceRollEntry = {
+    id: randomUUID(),
+    authorId: identity.participantId,
+    authorName: identity.name,
+    actorId: identity.participantId,
+    actorName: identity.name,
+    createdAt: new Date().toISOString(),
+    kind: 'coc',
+    systemId: activeSystem.id,
+    systemVersion: activeSystem.version,
+    dice,
+    keptDice: [...dice],
+    discardedDie: null,
+    characteristicName: 'Сводка безумия',
+    characterId: sheet.id,
+    characterOwnerId: sheet.assignedPlayerId,
+    characteristicBonus: null,
+    situationalModifier: 0,
+    disadvantage: false,
+    sides: COC_MADNESS_SUMMARY_SIDES,
+    total: roll,
+    category: null,
+    critical: null,
+    rerollOf: null,
+    abilityId: null,
+    abilitySheetId: null,
+    abilityCharacterName: sheet.characterName,
+    abilityName: null,
+    abilityAssetId: null,
+    abilitySummary: null,
+    abilityDescription: null,
+    abilityFontFamily: null,
+    reference: null,
+    cocRoll: details,
+    requestId: requestId ?? null,
+  };
+  store.saveDiceRoll(entry);
+  return entry;
+}
+
+/**
+ * Adds the chosen detail/confirmation to the same summary card. Health is
+ * written only by the explicit result-3 confirmation and only once; every
+ * other result keeps the sheet untouched.
+ */
+function resolveMadnessSummaryRoll(context: SystemRollContext): DiceRollEntry {
+  const { store, identity, command, activeSystem, randomInt } = context;
+  if (Object.keys(command).some((key) => !MADNESS_SUMMARY_RESOLVE_ALLOWED_KEYS.has(key))) {
+    throw new BoardCommandError('Некорректная команда уточнения сводки безумия CoC-7th.');
+  }
+  const requestId = readRollRequestId(command.requestId);
+  if (typeof command.rollId !== 'string' || !command.rollId || command.rollId.length > 96) {
+    throw new BoardCommandError('Не указан результат сводки безумия.');
+  }
+  const entry = store.getDiceRoll(command.rollId);
+  if (!entry || entry.kind !== 'coc'
+    || entry.systemId !== activeSystem.id || entry.systemVersion !== activeSystem.version
+    || !entry.cocRoll?.madnessSummary) {
+    throw new BoardCommandError('Результат сводки безумия не найден.');
+  }
+  if (identity.role !== 'gm' && entry.characterOwnerId !== identity.participantId) {
+    throw new BoardCommandError('Уточнение сводки безумия по чужому листу доступно только ведущему.');
+  }
+  const summary = entry.cocRoll.madnessSummary;
+  if (isMadnessSummaryResolved(summary)) {
+    if (requestId && summary.resolutionRequestId === requestId) return entry;
+    throw new BoardCommandError('Уточнение для этого результата уже применено.');
+  }
+
+  const mutationKeys = [
+    'luckCheck', 'applyHealth', 'ideal', 'significantPerson', 'durationHours',
+    'placement', 'flightLocation', 'phobia', 'mania',
+  ] as const;
+  const provided = mutationKeys.filter((key) => command[key] !== undefined);
+  const expected = summary.effectKey;
+  const only = (key: (typeof mutationKeys)[number]): boolean =>
+    provided.length === 1 && provided[0] === key;
+
+  if (expected === 'robbed') {
+    if (!only('luckCheck') || command.luckCheck !== true) {
+      throw new BoardCommandError('Для результата «Ограблен» доступна только проверка Удачи.');
+    }
+    if (!summary.hasValuableProperty) {
+      throw new BoardCommandError('В листе не отмечено ценное имущество из биографии — проверка Удачи не требуется.');
+    }
+  } else if (expected === 'beaten') {
+    if (!only('applyHealth') || command.applyHealth !== true) {
+      throw new BoardCommandError('Для результата «Избит» доступно только подтверждение уменьшения ОЗ.');
+    }
+  } else if (expected === 'ideals') {
+    if (!only('ideal')) {
+      throw new BoardCommandError('Для результата «Идеалы и принципы» укажите одну черту.');
+    }
+  } else if (expected === 'significant-people') {
+    const valid = provided.includes('significantPerson')
+      && provided.every((key) => key === 'significantPerson' || key === 'durationHours');
+    if (!valid) {
+      throw new BoardCommandError('Для результата «Значимые люди» укажите человека и при необходимости длительность.');
+    }
+  } else if (expected === 'incarceration') {
+    if (!only('placement')) {
+      throw new BoardCommandError('Для результата «Заключение» выберите место заключения.');
+    }
+  } else if (expected === 'panic-flight') {
+    if (!only('flightLocation')) {
+      throw new BoardCommandError('Для результата «Паническое бегство» укажите место.');
+    }
+  } else if (expected === 'phobia') {
+    if (!only('phobia')) {
+      throw new BoardCommandError('Для результата «Фобия» укажите новую фобию.');
+    }
+  } else if (expected === 'mania') {
+    if (!only('mania')) {
+      throw new BoardCommandError('Для результата «Мания» укажите новую манию.');
+    }
+  } else {
+    throw new BoardCommandError('Для этого эффекта уточнение не предусмотрено.');
+  }
+
+  const next: CocMadnessSummaryDetails = { ...summary, resolutionRequestId: requestId };
+
+  if (expected === 'robbed') {
+    const sheet = store.getSheet(summary.sheetId);
+    if (!sheet || sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) {
+      throw new BoardCommandError('Лист для проверки Удачи не найден в этой системе.');
+    }
+    const data = readSheetData(sheet.systemData);
+    const resolved = resolveCocCheck(data, { kind: 'luck', key: 'luck' });
+    if (!resolved) {
+      throw new BoardCommandError('Значение Удачи не заполнено — проверка невозможна.');
+    }
+    const rolled = rollCocCheck(resolved.value, 0, randomInt, {
+      minimumDifficulty: COC_CHECK_DIFFICULTY_MIN,
+      maximumDifficulty: COC_CHECK_DIFFICULTY_MAX,
+    });
+    const luck: CocMadnessSummaryLuckDetails = {
+      check: { kind: resolved.kind, key: resolved.key, name: resolved.name },
+      target: resolved.value,
+      rolls: rolled.rolls,
+      selected: rolled.selected,
+      degree: rolled.degree,
+      success: rolled.degree !== 'failure' && rolled.degree !== 'critical-failure',
+    };
+    next.luck = luck;
+  } else if (expected === 'beaten') {
+    const sheet = store.getSheet(summary.sheetId);
+    if (!sheet || sheet.systemId !== activeSystem.id || sheet.systemVersion !== activeSystem.version) {
+      throw new BoardCommandError('Лист для уменьшения ОЗ не найден в этой системе.');
+    }
+    const snapshot = summary.health;
+    if (!snapshot || snapshot.before === null || snapshot.after === null) {
+      throw new BoardCommandError('Текущие ОЗ не были заполнены при броске — уменьшение нельзя применить.');
+    }
+    const data = readSheetData(sheet.systemData);
+    const nextData: Coc7thSheetData = {
+      ...data,
+      health: { ...data.health, current: snapshot.after },
+    };
+    store.updateSheetSystemData(sheet.id, nextData);
+    next.health = { ...snapshot, applied: true };
+  } else if (expected === 'ideals') {
+    next.ideal = summaryText(command.ideal, 'черту из идеалов и принципов', MADNESS_SUMMARY_IDEAL_MAX);
+  } else if (expected === 'significant-people') {
+    next.significantPerson = summaryText(command.significantPerson, 'значимого человека', MADNESS_PERSON_MAX);
+    if (command.durationHours !== undefined) {
+      if (typeof command.durationHours !== 'number' || !Number.isSafeInteger(command.durationHours)) {
+        throw new BoardCommandError('Продолжительность должна быть целым числом часов.');
+      }
+      const minimum = summary.durationRoll ?? 1;
+      if (command.durationHours < minimum || command.durationHours > MAX_VALUE) {
+        throw new BoardCommandError(`Продолжительность должна быть не меньше ${minimum} ч. и не больше ${MAX_VALUE} ч.`);
+      }
+      next.durationHours = command.durationHours;
+    }
+  } else if (expected === 'incarceration') {
+    next.placement = summaryPlacement(command.placement);
+  } else if (expected === 'panic-flight') {
+    next.flightLocation = summaryText(command.flightLocation, 'место, где сыщик пришёл в себя', MADNESS_SUMMARY_LOCATION_MAX);
+  } else if (expected === 'phobia') {
+    next.phobia = parseMadnessPhobia(command.phobia, randomInt);
+  } else if (expected === 'mania') {
+    next.mania = parseMadnessMania(command.mania, randomInt);
+  }
+
+  const details: CocRollDetails = { ...entry.cocRoll, madnessSummary: next };
+  if (!store.updateDiceRollCocDetails(entry.id, details)) {
+    throw new BoardCommandError('Не удалось сохранить уточнение сводки безумия.');
+  }
+  return { ...entry, cocRoll: details };
+}
+
 function createRoll(context: SystemRollContext): DiceRollEntry {
   const { identity, command, activeSystem, randomInt } = context;
   if (activeSystem.id !== SYSTEM_ID || activeSystem.version !== SYSTEM_VERSION) {
@@ -1434,6 +2077,18 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   }
   if (typeof command.type === 'string' && SANITY_DAMAGE_ALIASES.has(command.type)) {
     return createSanityDamageRoll(context);
+  }
+  if (command.type === MADNESS_COMMAND) {
+    return createMadnessRoll(context);
+  }
+  if (command.type === MADNESS_RESOLVE_COMMAND) {
+    return resolveMadnessRoll(context);
+  }
+  if (command.type === MADNESS_SUMMARY_COMMAND) {
+    return createMadnessSummaryRoll(context);
+  }
+  if (command.type === MADNESS_SUMMARY_RESOLVE_COMMAND) {
+    return resolveMadnessSummaryRoll(context);
   }
   if (command.type !== 'dice:coc') {
     throw new BoardCommandError('Неизвестная команда броска CoC-7th.');
@@ -1509,6 +2164,280 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
   };
 }
 
+
+/* ------------------------------ initiative ------------------------------ */
+
+function assertInitiativeKeys(
+  command: Record<string, unknown>,
+  allowed: readonly string[],
+  label: string,
+): void {
+  const allowedSet = new Set(['type', 'requestId', ...allowed]);
+  if (Object.keys(command).some((key) => !allowedSet.has(key))) {
+    throw new BoardCommandError(`${label} содержит недопустимые поля.`);
+  }
+}
+
+interface CocInitiativeStats {
+  dexterity: number;
+  topSkill: number;
+  firearmReady: boolean;
+  speed: number;
+}
+
+/** Computes the initiative values without writing anything back to the sheet. */
+function cocInitiativeStats(data: Coc7thSheetData): CocInitiativeStats {
+  const dexterity = data.characteristics.dex ?? 0;
+  const topSkill = Math.max(
+    0,
+    ...INITIATIVE_TOP_SKILL_KEYS.map((key) => data.skills[key] ?? 0),
+  );
+  const firearmReady = data.firearmReady === true;
+  return {
+    dexterity,
+    topSkill,
+    firearmReady,
+    speed: dexterity + (firearmReady ? FIREARM_READY_BONUS : 0),
+  };
+}
+
+function assignInitiativeLabels(entries: InitiativeEntry[]): void {
+  const counts = new Map<string, number>();
+  for (const entry of entries) counts.set(entry.name, (counts.get(entry.name) ?? 0) + 1);
+  const ordinals = new Map<string, number>();
+  for (const entry of entries) {
+    if ((counts.get(entry.name) ?? 0) < 2) continue;
+    const next = (ordinals.get(entry.name) ?? 0) + 1;
+    ordinals.set(entry.name, next);
+    entry.instanceLabel = next;
+  }
+}
+
+function sortCocInitiativeEntries(entries: InitiativeEntry[]): InitiativeEntry[] {
+  return entries.sort((left, right) => {
+    if (left.speed !== right.speed) return right.speed - left.speed;
+    const leftSkill = left.topSkill ?? 0;
+    const rightSkill = right.topSkill ?? 0;
+    if (leftSkill !== rightSkill) return rightSkill - leftSkill;
+    if (left.kind !== right.kind) return left.kind === 'player' ? -1 : 1;
+    return 0;
+  });
+}
+
+/**
+ * Composition: every active player character sheet assigned to a player of the
+ * room (even without a placement) plus every NPC token placement on the active
+ * scene. Each NPC placement is a separate participant; unplaced NPC tokens are
+ * excluded. A player character placement is never treated as an NPC duplicate.
+ */
+function buildCocInitiativeEntries(store: SystemInitiativeCommandContext['store']): InitiativeEntry[] {
+  const entries: InitiativeEntry[] = [];
+  const seenPlayerSheets = new Set<string>();
+  for (const sheet of store.getSheets()) {
+    if (sheet.systemId !== SYSTEM_ID || sheet.systemVersion !== SYSTEM_VERSION) continue;
+    if (sheet.kind !== 'character' || sheet.assignedPlayerId === null) continue;
+    const player = store.getParticipant(sheet.assignedPlayerId);
+    if (!player || player.role !== 'player') continue;
+    if (seenPlayerSheets.has(sheet.id)) continue;
+    seenPlayerSheets.add(sheet.id);
+    let data: Coc7thSheetData;
+    try {
+      data = readSheetData(sheet.systemData);
+    } catch {
+      continue;
+    }
+    const stats = cocInitiativeStats(data);
+    entries.push({
+      id: `player:${sheet.id}`,
+      placementId: `sheet:${sheet.id}`,
+      tokenId: null,
+      sheetId: sheet.id,
+      name: sheet.characterName || sheet.assignedPlayerName || player.name || 'Без имени',
+      assetId: sheet.tokenAssetId ?? sheet.portraitAssetId ?? null,
+      speed: stats.speed,
+      kind: 'player',
+      instanceLabel: null,
+      dexterity: stats.dexterity,
+      topSkill: stats.topSkill,
+      firearmReady: stats.firearmReady,
+    });
+  }
+
+  for (const token of store.getBoardTokens(store.activeScene)) {
+    if (!token.sheetId) continue;
+    const sheet = store.getSheet(token.sheetId);
+    if (!sheet || sheet.kind !== 'token') continue;
+    if (sheet.systemId !== SYSTEM_ID || sheet.systemVersion !== SYSTEM_VERSION) continue;
+    let data: Coc7thSheetData;
+    try {
+      data = readSheetData(sheet.systemData);
+    } catch {
+      continue;
+    }
+    const stats = cocInitiativeStats(data);
+    entries.push({
+      id: `placement:${token.id}`,
+      placementId: token.id,
+      tokenId: token.tokenId,
+      sheetId: sheet.id,
+      name: token.name || sheet.characterName || 'Без имени',
+      assetId: token.assetId ?? sheet.tokenAssetId ?? sheet.portraitAssetId ?? null,
+      speed: stats.speed,
+      kind: 'npc',
+      instanceLabel: null,
+      dexterity: stats.dexterity,
+      topSkill: stats.topSkill,
+      firearmReady: stats.firearmReady,
+    });
+  }
+
+  attachInitiativeLabels(entries);
+  return sortCocInitiativeEntries(entries);
+}
+
+function attachInitiativeLabels(entries: InitiativeEntry[]): void {
+  for (const entry of entries) entry.instanceLabel = null;
+  assignInitiativeLabels(entries);
+}
+
+function sameInitiativeOrderingValues(left: InitiativeEntry, right: InitiativeEntry): boolean {
+  return left.speed === right.speed
+    && (left.topSkill ?? 0) === (right.topSkill ?? 0)
+    && (left.dexterity ?? 0) === (right.dexterity ?? 0)
+    && (left.firearmReady === true) === (right.firearmReady === true)
+    && left.kind === right.kind;
+}
+
+/**
+ * Refreshes an already generated CoC-7th initiative after sheet or token
+ * changes. A changed ordering input (or participant set) resorts the list; an
+ * unrelated edit (notes, name, image) keeps a GM's manual order while updating
+ * the displayed fields. Deterministic participant ids keep the current turn.
+ */
+function reconcileCocInitiative(store: SystemInitiativeCommandContext['store']): RoomInitiative {
+  const current = store.getInitiative();
+  if (current.round <= 0) return current;
+  const fresh = buildCocInitiativeEntries(store);
+  if (fresh.length === 0) return store.clearInitiative();
+  const previousById = new Map(current.entries.map((entry) => [entry.id, entry]));
+  const freshIds = new Set(fresh.map((entry) => entry.id));
+  const sameParticipantSet = current.entries.length === fresh.length
+    && current.entries.every((entry) => freshIds.has(entry.id));
+  const orderingChanged = !sameParticipantSet || fresh.some((entry) => {
+    const previous = previousById.get(entry.id);
+    return !previous || !sameInitiativeOrderingValues(previous, entry);
+  });
+  if (orderingChanged) return store.updateInitiativeEntries(fresh);
+  const freshById = new Map(fresh.map((entry) => [entry.id, entry]));
+  return store.updateInitiativeEntries(current.entries.map((entry) => freshById.get(entry.id)!));
+}
+
+function currentInitiativeEntry(initiative: RoomInitiative): InitiativeEntry | undefined {
+  return initiative.entries.find((entry) => entry.id === initiative.currentEntryId);
+}
+
+function executeInitiativeCommand(context: SystemInitiativeCommandContext): unknown {
+  const { store, identity, command } = context;
+  if (identity.role !== 'gm') {
+    throw new BoardCommandError('Управлять инициативой может только ведущий.', { statusCode: 403 });
+  }
+  switch (command.type) {
+    case 'initiative:generate': {
+      assertInitiativeKeys(command, [], 'Команда генерации инициативы');
+      const initiative = store.setInitiative(buildCocInitiativeEntries(store));
+      context.result = initiative;
+      return initiative;
+    }
+    case 'initiative:clear': {
+      assertInitiativeKeys(command, [], 'Команда очистки инициативы');
+      const initiative = store.clearInitiative();
+      context.result = initiative;
+      return initiative;
+    }
+    case 'initiative:reorder': {
+      assertInitiativeKeys(command, ['order'], 'Команда порядка инициативы');
+      const order = command.order;
+      if (!Array.isArray(order) || order.length > 500 || order.some((id) => typeof id !== 'string' || !id || id.length > 80)) {
+        throw new BoardCommandError('Некорректный порядок инициативы.');
+      }
+      let initiative: RoomInitiative;
+      try {
+        initiative = store.reorderInitiative(order as string[]);
+      } catch {
+        throw new BoardCommandError('Некорректный порядок инициативы.');
+      }
+      context.result = initiative;
+      return initiative;
+    }
+    case 'initiative:end-round': {
+      assertInitiativeKeys(command, [], 'Команда завершения раунда');
+      const requestId = typeof command.requestId === 'string' && command.requestId ? command.requestId.slice(0, 64) : undefined;
+      let outcome;
+      try {
+        outcome = store.advanceInitiativeRound(requestId, () => 0);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Инициатива не сгенерирована.') {
+          throw new BoardCommandError(error.message);
+        }
+        throw new BoardCommandError('Не удалось завершить раунд.');
+      }
+      context.result = {
+        round: outcome.initiative.round,
+        applied: outcome.applied,
+        restored: 0,
+      };
+      return context.result;
+    }
+    case 'initiative:next-turn':
+    case 'initiative:next':
+    case 'initiative:advance-turn':
+    case 'initiative:end-turn': {
+      assertInitiativeKeys(command, [], 'Команда продвижения хода');
+      const requestId = typeof command.requestId === 'string' && command.requestId ? command.requestId.slice(0, 64) : undefined;
+      let outcome;
+      try {
+        outcome = store.advanceInitiativeTurn(requestId);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Инициатива не сгенерирована.') {
+          throw new BoardCommandError(error.message);
+        }
+        throw new BoardCommandError('Не удалось продвинуть ход.');
+      }
+      const active = currentInitiativeEntry(outcome.initiative);
+      context.result = {
+        round: outcome.initiative.round,
+        applied: outcome.applied,
+        wrapped: outcome.wrapped,
+        currentEntryId: outcome.initiative.currentEntryId,
+        currentName: active
+          ? (active.instanceLabel === null ? active.name : `${active.name} · ${active.instanceLabel}`)
+          : null,
+      };
+      return context.result;
+    }
+    case 'initiative:set-current': {
+      assertInitiativeKeys(command, ['entryId'], 'Команда текущего хода');
+      if (typeof command.entryId !== 'string' || !command.entryId || command.entryId.length > 80) {
+        throw new BoardCommandError('Не указан участник инициативы.');
+      }
+      let initiative: RoomInitiative;
+      try {
+        initiative = store.setCurrentInitiativeEntry(command.entryId);
+      } catch (error) {
+        throw new BoardCommandError(error instanceof Error ? error.message : 'Не удалось изменить текущий ход.');
+      }
+      context.result = initiative;
+      return initiative;
+    }
+    default:
+      throw new BoardCommandError('Неизвестная команда инициативы.');
+  }
+}
+
+function reconcileInitiative(context: SystemInitiativeSyncContext): RoomInitiative {
+  return reconcileCocInitiative(context.store);
+}
+
 export const systemServerModule: SystemServerModule = {
   id: SYSTEM_ID,
   version: SYSTEM_VERSION,
@@ -1527,10 +2456,18 @@ export const systemServerModule: SystemServerModule = {
     return {};
   },
   executeSheetCommand,
+  executeInitiativeCommand,
+  reconcileInitiative,
   migrateRoomSheets,
   verifyRoomSheets,
   handlesRollCommand(type) {
-    return type === 'dice:coc' || type === ATTACK_COMMAND || SANITY_DAMAGE_ALIASES.has(type);
+    return type === 'dice:coc'
+      || type === ATTACK_COMMAND
+      || SANITY_DAMAGE_ALIASES.has(type)
+      || type === MADNESS_COMMAND
+      || type === MADNESS_RESOLVE_COMMAND
+      || type === MADNESS_SUMMARY_COMMAND
+      || type === MADNESS_SUMMARY_RESOLVE_COMMAND;
   },
   createRoll,
 };

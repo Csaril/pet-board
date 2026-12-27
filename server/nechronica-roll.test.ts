@@ -206,24 +206,83 @@ test('a client cannot submit dice, totals, categories or critical flags', () =>
     );
   }));
 
-test('a GM may roll for a connected player, a player may not impersonate another', () =>
+test('the GM rolls as themselves by default and may only add a concrete NPC sheet context', () =>
   withStore('actors', async (store) => {
     const gm = store.getSession('gm-session')!;
     const player = store.getSession('player-session')!;
-    const gmEntry = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 0, actorId: player.participantId }, fixed(6));
+    const gmEntry = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 0 }, fixed(6));
     assert.equal(gmEntry.authorId, gm.participantId);
-    assert.equal(gmEntry.actorId, player.participantId);
-    assert.equal(gmEntry.actorName, player.name);
+    assert.equal(gmEntry.authorName, gm.name);
+    assert.equal(gmEntry.actorId, gm.participantId);
+    assert.equal(gmEntry.actorName, gm.name);
+    const gmNull = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 0, actorId: null }, fixed(6));
+    assert.equal(gmNull.actorId, gm.participantId);
+    assert.equal(gmNull.actorName, gm.name);
+
+    // A GM cannot pick a connected player or an arbitrary id as the actor.
+    await assert.rejects(
+      () => createRoll(store, gm, { type: 'dice:nechronica', bonus: 0, actorId: player.participantId }, fixed(6)),
+      /Выберите NPC-лист/,
+    );
     await assert.rejects(
       () => createRoll(store, gm, { type: 'dice:nechronica', bonus: 0, actorId: 'missing' }, fixed(6)),
-      /Выберите игрока/,
+      /Выберите NPC-лист/,
     );
     await assert.rejects(
       () => createRoll(store, player, { type: 'dice:nechronica', bonus: 0, actorId: gm.participantId }, fixed(6)),
       /только за себя/,
     );
+    await assert.rejects(
+      () => createRoll(store, player, { type: 'dice:nechronica', bonus: 0, actorId: 'missing' }, fixed(6)),
+      /только за себя/,
+    );
     const own = await createRoll(store, player, { type: 'dice:nechronica', bonus: 0, actorId: player.participantId }, fixed(6));
+    assert.equal(own.authorId, player.participantId);
     assert.equal(own.actorId, player.participantId);
+    assert.equal(own.actorName, player.name);
+    const ownDefault = await createRoll(store, player, { type: 'dice:nechronica', bonus: 0 }, fixed(5));
+    assert.equal(ownDefault.authorId, player.participantId);
+    assert.equal(ownDefault.actorId, player.participantId);
+    assert.equal(ownDefault.actorName, player.name);
+  }));
+
+test('each GM menu opening carries its own context and never keeps the previous NPC', () =>
+  withStore('context-sequence', async (store) => {
+    const gm = store.getSession('gm-session')!;
+    const player = store.getSession('player-session')!;
+    store.createAsset({ id: 'npc-art-1', sha256: 'sha-npc-1', mimeType: 'image/png', originalName: 'one.png', size: 8, width: 1, height: 1 });
+    store.createAsset({ id: 'npc-art-2', sha256: 'sha-npc-2', mimeType: 'image/png', originalName: 'two.png', size: 8, width: 1, height: 1 });
+    const firstNpc = await executeTokenCommand(store, gm, { type: 'token:create', name: 'First', assetId: 'npc-art-1' }) as { sheetId: string };
+    const secondNpc = await executeTokenCommand(store, gm, { type: 'token:create', name: 'Second', assetId: 'npc-art-2' }) as { sheetId: string };
+
+    // General top-level menu: the GM is the actor.
+    const general = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 0 }, fixed(4));
+    assert.equal(general.authorId, gm.participantId);
+    assert.equal(general.actorId, gm.participantId);
+    assert.equal(general.actorName, gm.name);
+
+    // Menu opened from NPC #1 sheet.
+    const npcOne = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 1, actorId: firstNpc.sheetId }, fixed(6));
+    assert.equal(npcOne.authorId, gm.participantId);
+    assert.equal(npcOne.actorId, firstNpc.sheetId);
+    assert.equal(npcOne.actorName, 'First');
+
+    // Closing it and reopening the general menu returns to the GM, not NPC #1.
+    const generalAgain = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 0 }, fixed(5));
+    assert.equal(generalAgain.actorId, gm.participantId);
+    assert.equal(generalAgain.actorName, gm.name);
+
+    // Menu opened from NPC #2 sheet switches to NPC #2.
+    const npcTwo = await createRoll(store, gm, { type: 'dice:nechronica', bonus: -1, actorId: secondNpc.sheetId }, fixed(7));
+    assert.equal(npcTwo.authorId, gm.participantId);
+    assert.equal(npcTwo.actorId, secondNpc.sheetId);
+    assert.equal(npcTwo.actorName, 'Second');
+
+    // A player's menu always stays on the player despite surrounding NPCs.
+    const playerRoll = await createRoll(store, player, { type: 'dice:nechronica', bonus: 0 }, fixed(8));
+    assert.equal(playerRoll.authorId, player.participantId);
+    assert.equal(playerRoll.actorId, player.participantId);
+    assert.equal(playerRoll.actorName, player.name);
   }));
 
 test('PbtA rejects the Nechronica roll and the room system, not the client, decides', async () => {
@@ -424,17 +483,20 @@ test('reroll: only the author, the actor or the GM may repeat an event', () =>
       () => createRoll(store, otherIdentity, { type: 'dice:reroll', rollId: own.id }, fixed(6)),
       /автор или ведущий/,
     );
-
-    const gmForPlayer = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 2, actorId: player.participantId }, fixed(3));
-    store.saveDiceRoll(gmForPlayer);
-    assert.equal(gmForPlayer.authorId, gm.participantId);
-    assert.equal(gmForPlayer.actorId, player.participantId);
-    const byActor = await reroll(store, player, gmForPlayer.id, 6);
+    const byActor = await reroll(store, player, own.id, 6);
     assert.equal(byActor.authorId, player.participantId);
     assert.equal(byActor.actorId, player.participantId, 'the stored actor is preserved');
     const byGm = await reroll(store, gm, own.id, 8);
     assert.equal(byGm.authorId, gm.participantId);
     assert.equal(byGm.actorId, player.participantId, 'a GM reroll keeps the original actor');
+
+    const gmOwn = await createRoll(store, gm, { type: 'dice:nechronica', bonus: 2 }, fixed(3));
+    store.saveDiceRoll(gmOwn);
+    assert.equal(gmOwn.authorId, gm.participantId);
+    assert.equal(gmOwn.actorId, gm.participantId);
+    const gmRepeated = await reroll(store, gm, gmOwn.id, 6);
+    assert.equal(gmRepeated.authorId, gm.participantId);
+    assert.equal(gmRepeated.actorId, gm.participantId, 'a GM reroll keeps their own context');
   }));
 
 test('reroll: old Nechronica versions and foreign system pairs are refused', () =>
@@ -695,7 +757,7 @@ test('an omitted roll type stays an ordinary roll and the GM cannot use a charac
     const character = store.getSheets().find((sheet) => sheet.kind === 'character')!;
     await assert.rejects(
       () => createRoll(store, gm, { type: 'dice:nechronica', bonus: 0, actorId: character.id, rollType: 'attack' }, fixed(8)),
-      /Выберите игрока или NPC-лист/,
+      /Выберите NPC-лист/,
     );
 
     const ordinary = await createRoll(store, player, { type: 'dice:nechronica', bonus: 0 }, fixed(6));
@@ -706,11 +768,12 @@ test('an omitted roll type stays an ordinary roll and the GM cannot use a charac
 
     const gmAttack = await createRoll(
       store, gm,
-      { type: 'dice:nechronica', bonus: 0, actorId: player.participantId, rollType: 'attack' },
+      { type: 'dice:nechronica', bonus: 0, rollType: 'attack' },
       fixed(6),
     );
     assert.equal(gmAttack.authorId, gm.participantId);
-    assert.equal(gmAttack.actorId, player.participantId);
+    assert.equal(gmAttack.actorId, gm.participantId);
+    assert.equal(gmAttack.actorName, gm.name);
     assert.equal(gmAttack.nechronicaRoll?.rollType, 'attack');
     assert.equal(gmAttack.nechronicaRoll?.attack?.rowKey, 'success-target');
   }));

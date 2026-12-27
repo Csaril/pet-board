@@ -3,6 +3,7 @@ import type {
   BoardToken,
   CharacterSheet,
   NechronicaToken,
+  RoomInitiative,
 } from '../shared/board.js';
 
 /**
@@ -52,6 +53,7 @@ export interface SheetUpdateCarrier {
   tokens?: NechronicaToken[];
   boardTokens?: BoardToken[];
   battle?: Pick<BoardSceneSnapshot, 'boardTokens'>;
+  initiative?: RoomInitiative;
 }
 
 export interface SheetUpdateOutcome {
@@ -107,4 +109,9 @@ export function applySheetUpdate(state: SheetUpdateCarrier, updated: CharacterSh
   for (const token of state.battle?.boardTokens ?? []) updatePlacement(token);
 
   return { previous, inserted: previous === undefined, imageChanged: true, linkedTokenChanged };
+}
+
+/** Applies the initiative projection carried by an incremental update. */
+export function applyInitiativeUpdate(state: { initiative?: RoomInitiative }, initiative: RoomInitiative): void {
+  state.initiative = initiative;
 }

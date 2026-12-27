@@ -232,6 +232,8 @@ export interface Coc7thSheetData {
   notesRight: string;
   /** Additive «Изменения» cards; old sheets parse as an empty list. */
   changes: CocChangeEntry[];
+  /** Initiative flag: +50 to effective Dexterity only, never the stored DEX. */
+  firearmReady: boolean;
 }
 
 export const COC_CUSTOM_SKILL_LIMIT = 100;
@@ -270,7 +272,7 @@ const SHEET_KEYS = new Set<string>([
   'luck', 'sanity', 'baseSanity', 'madness', 'state', 'skills', 'skillMarks', 'customSkills', 'conditions',
   'age', 'weapons', 'spells', 'quickAccess',
   'spendingLevel', 'cash', 'assets', 'equipment', 'property', 'importantItems',
-  'notesLeft', 'notesRight', 'changes',
+  'notesLeft', 'notesRight', 'changes', 'firearmReady',
 ]);
 
 export class Coc7thSheetSchemaError extends Error {
@@ -534,6 +536,7 @@ export function defaultCoc7thSheetData(): Coc7thSheetData {
     notesLeft: '',
     notesRight: '',
     changes: [],
+    firearmReady: false,
   };
 }
 
@@ -628,6 +631,7 @@ export function parseCoc7thSheetData(value: unknown): Coc7thSheetData {
     notesLeft: longTextOrEmpty(source.notesLeft, COC_NOTES_TEXT_MAX),
     notesRight: longTextOrEmpty(source.notesRight, COC_NOTES_TEXT_MAX),
     changes: changesFrom(source.changes),
+    firearmReady: source.firearmReady === true,
   };
   // Preserve additive top-level fields written by a future compatible release.
   for (const [key, entry] of Object.entries(source)) {

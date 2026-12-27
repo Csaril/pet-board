@@ -25,6 +25,7 @@ import { isRoomId } from '../src/shared/room.js';
 import { executeSheetCommand } from './sheets.js';
 import { executeTokenCommand } from './tokens.js';
 import { executeInitiativeCommand } from './initiative.js';
+import { reconcileSystemInitiative } from './initiative-sync.js';
 import { executeNechronicaCatalogCommand } from './nechronica-catalog.js';
 import { executeBleachCatalogCommand } from './bleach-catalog.js';
 import { loadSystemServer } from './system-registry.js';
@@ -348,7 +349,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         sendStateToRoom(roomId);
         return;
       }
-      const gmPayload = JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: rawSheet });
+      const gmPayload = JSON.stringify({
+        type: 'sheet:updated',
+        roomId: room.id,
+        sheet: rawSheet,
+        initiative: store.getInitiative(),
+      });
       // Player projections are not identical any more: CoC-7th players see only
       // their own assignment. Cache per participant instead of reusing the first
       // player's snapshot for the whole room. The raw sheet and the visible
@@ -368,7 +374,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
             playerPayloads.set(
               identity.participantId,
               visibleSheet
-                ? JSON.stringify({ type: 'sheet:updated', roomId: room.id, sheet: visibleSheet })
+                ? JSON.stringify({
+                  type: 'sheet:updated',
+                  roomId: room.id,
+                  sheet: visibleSheet,
+                  initiative: store.getInitiativeForViewer(identity),
+                })
                 : null,
             );
           }
@@ -870,9 +881,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
         let updatedSheetId: string | undefined;
-        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc' || input.type === 'dice:coc:attack' || input.type === 'dice:coc:sanity-damage' || input.type === 'dice:coc:sanity') {
+        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc' || input.type === 'dice:coc:attack' || input.type === 'dice:coc:sanity-damage' || input.type === 'dice:coc:sanity' || input.type === 'dice:coc:madness' || input.type === 'dice:coc:madness-resolve' || input.type === 'dice:coc:madness-summary' || input.type === 'dice:coc:madness-summary-resolve') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
+          if (input.type === 'dice:coc:madness' || input.type === 'dice:coc:madness-resolve' || input.type === 'dice:coc:madness-summary' || input.type === 'dice:coc:madness-summary-resolve') result = entry;
         } else if (input.type === 'sheet:token:place' || (typeof input.type === 'string' && (input.type.startsWith('token:') || input.type.startsWith('board-token:')))) {
           result = await executeTokenCommand(lease.store, liveIdentity, input);
         } else if (typeof input.type === 'string' && input.type.startsWith('catalog:')) {
@@ -899,6 +911,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           if (input.scene !== 'board' && input.scene !== 'battle') throw new BoardCommandError('Доступны только основная доска и боевая карта.');
           if (input.scene === 'battle' && !lease.store.supportsBattleMap) throw new BoardCommandError('Боевая карта доступна только системе, которая её поддерживает.', { code: SYSTEM_MISMATCH, statusCode: 409 });
           lease.store.setActiveScene(input.scene);
+          await reconcileSystemInitiative(lease.store);
         } else if (input.type === 'room:system:initialize') {
           initializeRoomSystem(lease.store, liveIdentity, input);
         } else if (input.type === 'room:system:set') {

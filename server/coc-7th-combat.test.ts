@@ -475,7 +475,7 @@ test('the CoC combat UI keeps speed compact, floating cards and inline ammo', ()
   const app = readFileSync('src/client/app.ts', 'utf8');
   const css = readFileSync('src/styles/global.css', 'utf8');
 
-  assert.match(client, /function quickAccessPanel\(data: Coc7thSheetData, editing: boolean\)/);
+  assert.match(client, /function quickAccessPanel\(data: Coc7thSheetData, editing: boolean, canEdit: boolean\)/);
   assert.doesNotMatch(client, /coc7th-speed-detail|openAgeEditor/);
   assert.doesNotMatch(client, /coc7th-card-overlay|aria-modal/);
   assert.match(client, /combatTable\(\['Название', 'Цена', 'Описание'\]\)/);
