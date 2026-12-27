@@ -181,7 +181,7 @@ function setSidePanelOpen(panel: HTMLElement, open: boolean): void {
 }
 
 function toggleSidePanel(panel: HTMLElement): void {
-  setSidePanelOpen(panel, panel.hidden);
+  setSidePanelOpen(panel, Boolean(panel.hidden));
 }
 const topbar = select<HTMLElement>('.topbar');
 const topbarBrand = select<HTMLElement>('.topbar-brand');
@@ -198,7 +198,6 @@ const soundboardUploadForm = select<HTMLFormElement>('#soundboard-upload-form');
 const soundboardNameInput = select<HTMLInputElement>('#soundboard-name-input');
 const soundboardFileInput = select<HTMLInputElement>('#soundboard-file-input');
 const soundboardMessage = select<HTMLElement>('#soundboard-message');
-const bleachHandRaiseWrap = select<HTMLElement>('#bleach-hand-raise-wrap');
 const bleachHandToastStack = select<HTMLElement>('#bleach-hand-toast-stack');
 const soundboardFileName = select<HTMLElement>('#soundboard-file-name');
 const handRaiseWrap = select<HTMLElement>('#hand-raise-wrap');
@@ -609,7 +608,7 @@ function applyGmOnlyVisibility(role: AppIdentity['role']): void {
   for (const element of document.querySelectorAll<HTMLElement>('.gm-only')) {
     element.hidden = shouldHideGmOnlyElement(role, {
       manual: element.dataset.manualVisibility === 'true',
-      hidden: element.hidden,
+      hidden: Boolean(element.hidden),
     });
   }
   // Player-only actions (personal notes) are hidden from the GM, who has the
@@ -737,6 +736,7 @@ function closeMenus(keep?: HTMLElement): void {
     trigger.setAttribute('aria-expanded', 'false');
     menu.hidden = true;
   }
+  closeHandRaiseMenu();
   if (!keep) openMenuTrigger = undefined;
 }
 
@@ -765,6 +765,7 @@ function setupMenus(): void {
   }
   document.addEventListener('pointerdown', (event) => {
     if (!(event.target instanceof Node)) return;
+    if (!handRaiseMenu.hidden && !handRaiseWrap.contains(event.target)) closeHandRaiseMenu();
     if (openMenuTrigger && !openMenuTrigger.contains(event.target) && !document.getElementById(openMenuTrigger.getAttribute('aria-controls') || '')?.contains(event.target)) closeMenus();
   });
   window.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeMenus(); });
@@ -890,14 +891,6 @@ function connect() {
     }
     if (message.type === 'soundboard:played' && typeof message.trackId === 'string') {
       playSoundUrl(apiUrl(`/api/soundboard/${encodeURIComponent(message.trackId)}`));
-      return;
-    }
-    if (message.type === 'bleach:hand-raised' && typeof message.characterName === 'string') {
-      showBleachHandToast({
-        characterName: message.characterName,
-        assetId: typeof message.assetId === 'string' ? message.assetId : null,
-        urgent: message.urgent === true,
-      });
       return;
     }
     if (message.type === 'sheet:updated' && message.sheet && typeof message.sheet === 'object') {
@@ -5115,7 +5108,6 @@ function renderSheetPanel() {
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
   const readOnlyTokenOverview = isReadOnlyTokenOverview(sheetPresentationMode, sheet);
   const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
-  bleachHandRaiseWrap.hidden = !(sheet.systemId === 'bleach-wtm' && canEdit);
   handRaiseWrap.hidden = !(sheet.systemId !== 'coc-7th' && canEdit);
   if (handRaiseWrap.hidden) closeHandRaiseMenu();
   systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';
@@ -6281,9 +6273,9 @@ sheetsRollTools.addEventListener('click', () => openSystemRollTools());
 tokensRollTools.addEventListener('click', () => openSystemRollTools());
 select<HTMLButtonElement>('#dice-tools-toggle').addEventListener('click', () => {
   if (diceToolsPanel.hidden && isNechronicaRollToolsAvailable()) openSystemRollTools();
-  else setFloatingPanelOpen(diceToolsPanel, 'dice-tools', diceToolsPanel.hidden);
+  else setFloatingPanelOpen(diceToolsPanel, 'dice-tools', Boolean(diceToolsPanel.hidden));
 });
-select<HTMLButtonElement>('#dice-history-toggle').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', diceHistoryPanel.hidden));
+select<HTMLButtonElement>('#dice-history-toggle').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', Boolean(diceHistoryPanel.hidden)));
 select<HTMLButtonElement>('#dice-tools-close').addEventListener('click', () => setFloatingPanelOpen(diceToolsPanel, 'dice-tools', false));
 select<HTMLButtonElement>('#dice-history-close').addEventListener('click', () => setFloatingPanelOpen(diceHistoryPanel, 'dice-history', false));
 select<HTMLButtonElement>('#dice-tools-reset').addEventListener('click', () => resetFloatingPanelPosition(diceToolsPanel, 'dice-tools', 'left'));
@@ -6297,7 +6289,7 @@ select<HTMLButtonElement>('#dice-history-collapse').addEventListener('click', ()
 select<HTMLButtonElement>('#initiative-collapse').addEventListener('click', () => {
   setFloatingPanelCollapsed(initiativePanel, 'initiative', !initiativePanel.classList.contains('is-collapsed'));
 });
-select<HTMLButtonElement>('#initiative-toggle').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', initiativePanel.hidden));
+select<HTMLButtonElement>('#initiative-toggle').addEventListener('click', () => setFloatingPanelOpen(initiativePanel, 'initiative', Boolean(initiativePanel.hidden)));
 drawingToggle.addEventListener('click', () => {
   if (!drawingAllowed()) return;
   drawingPanel.hidden = !drawingPanel.hidden;
@@ -6531,12 +6523,16 @@ soundboardUploadForm.addEventListener('submit', (event) => {
     }
     soundboardNameInput.value = '';
     soundboardFileInput.value = '';
-    soundboardFileInput.addEventListener('change', () => {
+    soundboardFileName.textContent = 'Выбрать MP3…';
+    showSoundboardMessage('Звук добавлен.');
+    void refreshBoard();
+  })();
+});
+
+soundboardFileInput.addEventListener('change', () => {
   const file = soundboardFileInput.files?.[0];
   soundboardFileName.textContent = file ? file.name : 'Выбрать MP3…';
 });
-// Внутри soundboardUploadForm submit после `soundboardFileInput.value = '';`:
-soundboardFileName.textContent = 'Выбрать MP3…';
 
 const sendRaiseHand = (urgent: boolean): void => {
   closeHandRaiseMenu();
@@ -6545,6 +6541,7 @@ const sendRaiseHand = (urgent: boolean): void => {
     showCanvasMessage(error instanceof Error ? error.message : 'Не удалось поднять руку.', true);
   });
 };
+
 handRaiseToggle.addEventListener('click', (event) => {
   event.stopPropagation();
   const nextOpen = handRaiseMenu.hidden;
@@ -6554,19 +6551,6 @@ handRaiseToggle.addEventListener('click', (event) => {
 });
 select<HTMLButtonElement>('#hand-raise-normal').addEventListener('click', () => sendRaiseHand(false));
 select<HTMLButtonElement>('#hand-raise-urgent').addEventListener('click', () => sendRaiseHand(true));
-    showSoundboardMessage('Звук добавлен.');
-    void refreshBoard();
-  })();
-});
-
-const sendRaiseHand = (urgent: boolean): void => {
-  if (!openSheetId) return;
-  void sendCommand('sheet:bleach:hand:raise', { sheetId: openSheetId, urgent }).catch((error) => {
-    showCanvasMessage(error instanceof Error ? error.message : 'Не удалось поднять руку.', true);
-  });
-};
-select<HTMLButtonElement>('#bleach-hand-raise').addEventListener('click', () => sendRaiseHand(false));
-select<HTMLButtonElement>('#bleach-hand-raise-urgent').addEventListener('click', () => sendRaiseHand(true));
 window.addEventListener('hashchange', () => {
   const link = parseSheetFocusHash(location.hash);
   if (!link) return;

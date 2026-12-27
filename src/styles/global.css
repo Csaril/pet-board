@@ -831,7 +831,6 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
   font-size: 11px;
   line-height: 1.35;
   text-align: left;
-  vertical-align: top;
   overflow-wrap: anywhere;
 }
 /* Every signed field is two-level: a small uppercase label above its value. */
@@ -4006,6 +4005,7 @@ button.bleach-reaction-form-submit {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
+  line-clamp: 3;
   -webkit-line-clamp: 3;
 }
 .bleach-catalog-confirm {
@@ -7646,115 +7646,6 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   cursor: pointer;
 }
 
-.soundboard-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  align-content: start;
-}
-.soundboard-upload-form {
-  display: grid;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--surface-secondary);
-}
-.soundboard-upload-form input[type="text"] {
-  width: 100%;
-  height: 28px;
-  margin: 0;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-.soundboard-upload-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.soundboard-upload-row input[type="file"] {
-  flex: 1 1 0;
-  min-width: 0;
-  font-size: 10.5px;
-}
-.soundboard-upload-row button {
-  flex: 0 0 auto;
-  width: auto;
-  height: 26px;
-  margin: 0;
-  padding: 0 9px;
-  font-size: 11px;
-}
-.soundboard-list {
-  list-style: none;
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-}
-.soundboard-item {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-.soundboard-play-btn {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  margin: 0;
-  padding: 0 9px;
-  text-align: left;
-  font-size: 12px;
-}
-.soundboard-track-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.soundboard-del-btn {
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  margin: 0;
-  padding: 0;
-}
-
-.bleach-hand-raise-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: 0 0 auto;
-}
-.bleach-hand-btn {
-  width: 26px;
-  min-width: 26px;
-  height: 26px;
-  margin: 0;
-  padding: 0;
-  font-size: 12px;
-  line-height: 1;
-}
-.bleach-hand-btn.is-urgent {
-  width: 22px;
-  min-width: 22px;
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
-  color: var(--danger-text);
-  font-weight: 800;
-}
-.bleach-hand-btn.is-urgent:hover {
-  background: var(--danger-disabled-bg);
-}
-
 .bleach-hand-toast-stack {
   position: fixed;
   left: 50%;
@@ -8070,6 +7961,11 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   padding: 0 9px;
   font-size: 11.5px;
 }
+.hand-raise-menu .menu-item > span {
+  width: auto;
+  color: inherit;
+  text-align: left;
+}f
 .hand-raise-urgent-item {
   color: var(--danger-text);
 }
