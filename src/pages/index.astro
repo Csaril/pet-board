@@ -267,10 +267,10 @@ import '../styles/global.css';
       <div id="floating-panel-layer" class="floating-panel-layer" aria-label="Плавающие панели"></div>
 
       <aside id="soundboard-panel" class="floating-dice-panel soundboard-panel" aria-label="Саундборд" hidden>
-        <div class="floating-panel-head" data-panel-drag-handle>
+        <div class="dice-panel-heading" data-panel-drag-handle>
           <span class="panel-grip" aria-hidden="true">⠿</span>
-          <div class="floating-panel-title">
-            <p class="eyebrow">Bleach-WTM</p>
+          <div class="panel-title">
+            <p class="eyebrow">Комната</p>
             <h2>Саундборд</h2>
           </div>
           <button id="soundboard-close" class="icon-button" type="button" aria-label="Закрыть саундборд" title="Закрыть">×</button>
@@ -279,7 +279,10 @@ import '../styles/global.css';
           <form id="soundboard-upload-form" class="soundboard-upload-form gm-only" hidden>
             <input id="soundboard-name-input" type="text" maxlength="60" placeholder="Название звука (необязательно)" />
             <div class="soundboard-upload-row">
-              <input id="soundboard-file-input" type="file" accept="audio/mpeg,.mp3" />
+              <label class="upload-button soundboard-file-label" for="soundboard-file-input">
+                <span id="soundboard-file-name">Выбрать MP3…</span>
+              </label>
+              <input id="soundboard-file-input" type="file" accept="audio/mpeg,.mp3" hidden />
               <button id="soundboard-upload-btn" type="submit">Добавить</button>
             </div>
           </form>
@@ -393,10 +396,6 @@ import '../styles/global.css';
     </dialog>
     <aside id="sheet-panel" class="floating-sheet-panel" aria-label="Лист персонажа" hidden>
       <div class="sheet-panel-heading" data-panel-drag-handle>
-        <div id="bleach-hand-raise-wrap" class="bleach-hand-raise-wrap" hidden>
-          <button id="bleach-hand-raise" class="secondary bleach-hand-btn" type="button" title="Поднять руку (заявка)" aria-label="Поднять руку">✋</button>
-          <button id="bleach-hand-raise-urgent" class="secondary bleach-hand-btn is-urgent" type="button" title="Экстренно поднять руку" aria-label="Экстренно поднять руку">!</button>
-        </div>
         <span class="panel-grip" aria-hidden="true">⠿</span>
         <div class="sheet-panel-identity">
           <div class="sheet-portrait-wrap">
@@ -413,6 +412,31 @@ import '../styles/global.css';
         <p class="coc-sheet-brand">Архив тайного общества</p>
         <div class="sheet-panel-actions">
           <div id="sheet-header-actions" class="sheet-header-actions"></div>
+          <div id="hand-raise-wrap" class="hand-raise-wrap" hidden>
+            <button id="hand-raise-toggle" class="icon-button hand-raise-toggle" type="button" title="Поднять руку" aria-label="Поднять руку" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 11V6a2 2 0 0 0-4 0v4" />
+                <path d="M14 10V4a2 2 0 0 0-4 0v6" />
+                <path d="M10 10.5V5a2 2 0 0 0-4 0v9" />
+                <path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2a8 8 0 0 1-6.5-3.4L3 14.5a1.8 1.8 0 0 1 2.7-2.3L6 12.5" />
+              </svg>
+            </button>
+            <div id="hand-raise-menu" class="dropdown-menu hand-raise-menu" role="menu" hidden>
+              <button id="hand-raise-normal" class="menu-item" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V5a2 2 0 0 0-4 0v9M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2a8 8 0 0 1-6.5-3.4L3 14.5a1.8 1.8 0 0 1 2.7-2.3L6 12.5" />
+                </svg>
+                <span>Поднять руку</span>
+              </button>
+              <button id="hand-raise-urgent" class="menu-item hand-raise-urgent-item" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v5M12 16.5h.01" />
+                </svg>
+                <span>Экстренно</span>
+              </button>
+            </div>
+          </div>
           <button id="sheet-token-place" type="button" data-player-only="true" hidden>Добавить токен на доску</button>
           <button id="sheet-collapse" class="icon-button" type="button" aria-label="Свернуть лист" aria-expanded="true" title="Свернуть лист">–</button>
           <button id="sheet-settings" class="icon-button" type="button" aria-label="Настройки листа" title="Настройки листа" aria-haspopup="dialog" aria-expanded="false" hidden>⚙︎</button>

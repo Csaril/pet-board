@@ -861,9 +861,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     if (context.identity.role !== 'gm') {
       return reply.code(403).send({ error: 'Добавлять звуки в саундборд может только ведущий.' });
     }
-    if (context.store.roomSystem.id !== 'bleach-wtm') {
-      return reply.code(409).send({ error: 'Саундборд доступен только в системе Bleach-WTM.' });
-    }
     try {
       const file = await request.file({ limits: { fileSize: config.maxUploadBytes, files: 1, fields: 1 } });
       if (!file || file.fieldname !== 'audio') {
@@ -998,9 +995,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         let updatedSheetId: string | undefined;
         let skipStateBroadcast = false;
         if (input.type === 'soundboard:play') {
-          if (lease.store.roomSystem.id !== 'bleach-wtm') {
-            throw new BoardCommandError('Саундборд доступен только в системе Bleach-WTM.');
-          }
           const trackId = typeof input.trackId === 'string' ? input.trackId : '';
           const track = trackId ? lease.store.getSoundboardTrack(trackId) : undefined;
           if (!track) throw new BoardCommandError('Выбранный звук не найден.');
@@ -1020,14 +1014,14 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
             actorName: liveIdentity.name,
           });
           skipStateBroadcast = true;
-        } else if (input.type === 'sheet:bleach:hand:raise') {
-          if (lease.store.roomSystem.id !== 'bleach-wtm') {
-            throw new BoardCommandError('Поднятие руки доступно только в системе Bleach-WTM.');
-          }
+        } else if (input.type === 'sheet:hand:raise' || input.type === 'sheet:bleach:hand:raise') {
           const sheetId = typeof input.sheetId === 'string' ? input.sheetId : '';
           const targetSheet = sheetId ? lease.store.getSheet(sheetId) : undefined;
-          if (!targetSheet || targetSheet.systemId !== 'bleach-wtm') {
+          if (!targetSheet) {
             throw new BoardCommandError('Лист персонажа не найден.');
+          }
+          if (targetSheet.systemId === 'coc-7th') {
+            throw new BoardCommandError('Поднятие руки пока недоступно для системы Call of Cthulhu.');
           }
           if (liveIdentity.role !== 'gm' && (targetSheet.kind !== 'character' || targetSheet.assignedPlayerId !== liveIdentity.participantId)) {
             throw new BoardCommandError('Поднять руку можно только от имени назначенного вам персонажа.');
@@ -1045,7 +1039,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           const assetId = placed?.assetId ?? targetSheet.portraitAssetId ?? null;
           const characterName = targetSheet.characterName || 'Без имени';
           broadcastToRoom(roomId, {
-            type: 'bleach:hand-raised',
+            type: 'hand:raised',
             sheetId: targetSheet.id,
             characterName,
             assetId,

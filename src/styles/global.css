@@ -7881,3 +7881,258 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   font-size: 10.5px;
   font-weight: 600;
 }
+
+/* Мини-листы и CoC-сайдбар никогда не должны обрезаться от resize полного окна */
+.floating-sheet-panel.is-compact-sheet,
+.floating-sheet-panel.is-compact-sheet:has(.nechronica-header) {
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: none !important;
+}
+.floating-sheet-panel.is-compact-sheet .floating-panel-resize-handle,
+.floating-sheet-panel.is-collapsed .floating-panel-resize-handle,
+.floating-dice-panel.is-collapsed .floating-panel-resize-handle {
+  display: none;
+}
+
+/* Саундборд */
+.soundboard-panel { width: min(340px, calc(100vw - 24px)); }
+.soundboard-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 9px;
+  padding: 10px 12px 14px;
+  align-content: start;
+}
+.soundboard-upload-form {
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+}
+.soundboard-upload-form input[type="text"] {
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+}
+.soundboard-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.soundboard-file-label {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+.soundboard-file-label:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+#soundboard-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.soundboard-upload-row button {
+  flex: 0 0 auto;
+  width: auto;
+  height: 30px;
+  margin: 0;
+  padding: 0 11px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.soundboard-list {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+.soundboard-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.soundboard-play-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+}
+.soundboard-play-btn:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.soundboard-track-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.soundboard-del-btn {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--danger-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--danger-text);
+}
+.soundboard-del-btn:hover {
+  background: var(--danger-soft);
+}
+
+/* Кнопка и выпадающее меню поднятия руки (справа в шапке листа) */
+.hand-raise-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.hand-raise-wrap[hidden] { display: none; }
+.hand-raise-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 29px;
+  height: 29px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+}
+.floating-sheet-panel.is-compact-sheet .hand-raise-toggle {
+  width: 28px;
+  height: 28px;
+}
+.hand-raise-toggle[aria-expanded="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.hand-raise-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  left: auto;
+  min-width: 158px;
+  padding: 4px;
+  z-index: 90;
+}
+.hand-raise-menu .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+.hand-raise-urgent-item {
+  color: var(--danger-text);
+}
+.hand-raise-urgent-item:hover {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+/* Стандартный диагональный уголок изменения высоты (только по вертикали) */
+.floating-panel-resize-handle {
+  position: relative;
+  flex: 0 0 12px;
+  height: 12px;
+  cursor: ns-resize;
+  touch-action: none;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+}
+.floating-panel-resize-handle::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 2px;
+  width: 10px;
+  height: 10px;
+  opacity: .55;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 2px,
+    var(--text-tertiary) 2px 3.5px
+  );
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  transition: opacity .15s ease;
+}
+.floating-panel-resize-handle:hover::after {
+  opacity: 1;
+}
+
+/* Подкрашенная кнопка «Поглощение Реяцу» */
+.bleach-wtm-quincy-nature {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bleach-wtm-quincy-absorb-btn,
+button.secondary.bleach-wtm-quincy-absorb-btn {
+  flex: 0 0 auto;
+  width: auto;
+  height: 26px;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bleach-wtm-quincy-absorb-btn:hover,
+button.secondary.bleach-wtm-quincy-absorb-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}

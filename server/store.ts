@@ -2797,7 +2797,7 @@ export class RoomStore {
       personalNotes: this.listPersonalNotes(identity),
       catalog,
       bleachCatalog,
-      ...(roomSystem.id === BLEACH_SYSTEM_ID ? { soundboard: this.getSoundboardTracks() } : {}),
+      soundboard: this.getSoundboardTracks(),
     };
     if (role === 'gm') {
       return battleSupported
@@ -2851,7 +2851,7 @@ export class RoomStore {
   }
   private ensureBleachSoundboardSeeded(): void {
     const active = this.fixedSystem;
-    if (!active || active.id !== BLEACH_SYSTEM_ID) return;
+    if (!active) return;
     const seeded = this.db.prepare("SELECT value FROM soundboard_meta WHERE key = 'bleach_soundboard_seeded'").get() as { value: string } | undefined;
     if (seeded) return;
     this.db.prepare("INSERT OR REPLACE INTO soundboard_meta (key, value) VALUES ('bleach_soundboard_seeded', '1')").run();

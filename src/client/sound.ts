@@ -78,15 +78,10 @@ export function playSoundUrl(url: string): void {
     audio.addEventListener('ended', cleanup);
     audio.addEventListener('error', cleanup);
     activeInstances.add(audio);
-    if (currentVolumePercent <= 0) return;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
-        if (!audioUnlocked) {
-          cleanup();
-        } else {
-          cleanup();
-        }
+        cleanup();
       });
     }
   } catch {

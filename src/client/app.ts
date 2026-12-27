@@ -200,6 +200,15 @@ const soundboardFileInput = select<HTMLInputElement>('#soundboard-file-input');
 const soundboardMessage = select<HTMLElement>('#soundboard-message');
 const bleachHandRaiseWrap = select<HTMLElement>('#bleach-hand-raise-wrap');
 const bleachHandToastStack = select<HTMLElement>('#bleach-hand-toast-stack');
+const soundboardFileName = select<HTMLElement>('#soundboard-file-name');
+const handRaiseWrap = select<HTMLElement>('#hand-raise-wrap');
+const handRaiseToggle = select<HTMLButtonElement>('#hand-raise-toggle');
+const handRaiseMenu = select<HTMLElement>('#hand-raise-menu');
+
+function closeHandRaiseMenu(): void {
+  handRaiseMenu.hidden = true;
+  handRaiseToggle.setAttribute('aria-expanded', 'false');
+}
 
 function showSoundboardMessage(text: string, isError = false): void {
   soundboardMessage.textContent = text;
@@ -249,9 +258,9 @@ function showBleachHandToast(payload: {
 }
 
 function renderSoundboard(): void {
-  const isBleach = roomState?.system.id === 'bleach-wtm';
-  soundboardToggle.hidden = !isBleach;
-  if (!isBleach) {
+  const available = Boolean(roomState);
+  soundboardToggle.hidden = !available;
+  if (!available) {
     soundboardPanel.hidden = true;
     soundboardToggle.setAttribute('aria-expanded', 'false');
     return;
@@ -863,6 +872,14 @@ function connect() {
       window.clearTimeout(reconnectTimer);
       const reason = typeof message.reason === 'string' ? message.reason : '';
       closeWorkspace(roomClosedMessage(reason));
+      return;
+    }
+    if ((message.type === 'hand:raised' || message.type === 'bleach:hand-raised') && typeof message.characterName === 'string') {
+      showBleachHandToast({
+        characterName: message.characterName,
+        assetId: typeof message.assetId === 'string' ? message.assetId : null,
+        urgent: message.urgent === true,
+      });
       return;
     }
     if (message.type === 'session:ended') {
@@ -4651,6 +4668,8 @@ function positionCompactSheetPanel(): void {
   sheetPanel.style.top = '0';
   sheetPanel.style.right = 'auto';
   sheetPanel.style.bottom = '0';
+  sheetPanel.style.height = '';
+  sheetPanel.style.maxHeight = '';
 }
 
 function positionCocPlayerSheetPanel(): void {
@@ -4660,6 +4679,8 @@ function positionCocPlayerSheetPanel(): void {
   sheetPanel.style.top = '0';
   sheetPanel.style.right = 'auto';
   sheetPanel.style.bottom = '0';
+  sheetPanel.style.height = '';
+  sheetPanel.style.maxHeight = '';
 }
 
 function positionSidebarSheetPanel(): void {
@@ -5095,6 +5116,8 @@ function renderSheetPanel() {
   const readOnlyTokenOverview = isReadOnlyTokenOverview(sheetPresentationMode, sheet);
   const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
   bleachHandRaiseWrap.hidden = !(sheet.systemId === 'bleach-wtm' && canEdit);
+  handRaiseWrap.hidden = !(sheet.systemId !== 'coc-7th' && canEdit);
+  if (handRaiseWrap.hidden) closeHandRaiseMenu();
   systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   const renameInHeader = canRenameSheetInHeader(sheet);
@@ -6508,6 +6531,29 @@ soundboardUploadForm.addEventListener('submit', (event) => {
     }
     soundboardNameInput.value = '';
     soundboardFileInput.value = '';
+    soundboardFileInput.addEventListener('change', () => {
+  const file = soundboardFileInput.files?.[0];
+  soundboardFileName.textContent = file ? file.name : 'Выбрать MP3…';
+});
+// Внутри soundboardUploadForm submit после `soundboardFileInput.value = '';`:
+soundboardFileName.textContent = 'Выбрать MP3…';
+
+const sendRaiseHand = (urgent: boolean): void => {
+  closeHandRaiseMenu();
+  if (!openSheetId) return;
+  void sendCommand('sheet:hand:raise', { sheetId: openSheetId, urgent }).catch((error) => {
+    showCanvasMessage(error instanceof Error ? error.message : 'Не удалось поднять руку.', true);
+  });
+};
+handRaiseToggle.addEventListener('click', (event) => {
+  event.stopPropagation();
+  const nextOpen = handRaiseMenu.hidden;
+  closeMenus();
+  handRaiseMenu.hidden = !nextOpen;
+  handRaiseToggle.setAttribute('aria-expanded', String(nextOpen));
+});
+select<HTMLButtonElement>('#hand-raise-normal').addEventListener('click', () => sendRaiseHand(false));
+select<HTMLButtonElement>('#hand-raise-urgent').addEventListener('click', () => sendRaiseHand(true));
     showSoundboardMessage('Звук добавлен.');
     void refreshBoard();
   })();
