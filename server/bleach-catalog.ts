@@ -32,7 +32,7 @@ import type { Identity, RoomStore } from './store.js';
 const SYSTEM_ID = BLEACH_WTM_SYSTEM_ID;
 const SYSTEM_VERSION = BLEACH_WTM_LATEST_VERSION;
 const SYSTEM_MISMATCH = 'SYSTEM_MISMATCH';
-const SEED_VERSION = '4';
+const SEED_VERSION = '5';
 const MAX_CATALOG_ENTRIES = 200;
 const LEGACY_SEED_DESCRIPTION = 'Тестовая запись каталога. Не влияет на игровые правила';
 

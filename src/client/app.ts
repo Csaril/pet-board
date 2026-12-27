@@ -19,6 +19,7 @@ import { createFrameBatcher } from './frame-batcher.js';
 import { BoardRevision, mergeBoardSnapshot, applySheetUpdate, applyInitiativeUpdate } from './room-sync.js';
 import { rejectAllPending } from './pending-commands.js';
 import { shouldHideGmOnlyElement } from '../shared/role-ui.js';
+import { attachAudioUnlock, getSoundVolume, playSoundUrl, setSoundVolume } from './sound.js';
 import { classifyNechronicaAttack, NECHRONICA_ATTACK_TABLE } from '../shared/nechronica-attack.js';
 import type { NechronicaAttackResult } from '../shared/board.js';
 
@@ -190,7 +191,148 @@ const topbarMoreToggle = select<HTMLButtonElement>('#topbar-more-toggle');
 const topbarMoreMenu = select<HTMLElement>('#topbar-more-menu');
 const topbarMoreStatic = select<HTMLElement>('#topbar-more-static');
 const systemCatalogOpen = select<HTMLButtonElement>('#system-catalog-open');
+const soundboardPanel = select<HTMLElement>('#soundboard-panel');
+const soundboardToggle = select<HTMLButtonElement>('#soundboard-toggle');
+const soundboardList = select<HTMLUListElement>('#soundboard-list');
+const soundboardUploadForm = select<HTMLFormElement>('#soundboard-upload-form');
+const soundboardNameInput = select<HTMLInputElement>('#soundboard-name-input');
+const soundboardFileInput = select<HTMLInputElement>('#soundboard-file-input');
+const soundboardMessage = select<HTMLElement>('#soundboard-message');
+const bleachHandRaiseWrap = select<HTMLElement>('#bleach-hand-raise-wrap');
+const bleachHandToastStack = select<HTMLElement>('#bleach-hand-toast-stack');
+
+function showSoundboardMessage(text: string, isError = false): void {
+  soundboardMessage.textContent = text;
+  soundboardMessage.className = `message${isError ? ' error' : ''}`;
+}
+
+function showBleachHandToast(payload: {
+  characterName: string;
+  assetId: string | null;
+  urgent: boolean;
+}): void {
+  playSoundUrl('/sounds/raise-hand.mp3');
+  const toast = document.createElement('div');
+  toast.className = `bleach-hand-toast${payload.urgent ? ' is-urgent' : ''}`;
+  toast.setAttribute('role', 'status');
+
+  const art = makeSheetPortrait(payload.assetId, payload.characterName, 'bleach-hand-toast-art', assetUrl);
+  const copy = document.createElement('div');
+  copy.className = 'bleach-hand-toast-copy';
+  if (payload.urgent) {
+    const badge = document.createElement('span');
+    badge.className = 'bleach-hand-toast-urgent';
+    badge.textContent = 'ЭКСТРЕННО';
+    copy.append(badge);
+  }
+  const text = document.createElement('strong');
+  text.className = 'bleach-hand-toast-text';
+  text.textContent = `${payload.characterName || 'Персонаж'} хочет сделать заявку!`;
+  copy.append(text);
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'icon-button bleach-hand-toast-close';
+  close.textContent = '×';
+  close.title = 'Закрыть';
+  close.setAttribute('aria-label', 'Закрыть уведомление');
+  let timerId = 0;
+  const dismiss = (): void => {
+    window.clearTimeout(timerId);
+    toast.remove();
+  };
+  close.addEventListener('click', dismiss);
+  timerId = window.setTimeout(dismiss, 3000);
+
+  toast.append(art, copy, close);
+  bleachHandToastStack.append(toast);
+}
+
+function renderSoundboard(): void {
+  const isBleach = roomState?.system.id === 'bleach-wtm';
+  soundboardToggle.hidden = !isBleach;
+  if (!isBleach) {
+    soundboardPanel.hidden = true;
+    soundboardToggle.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const isGm = identity?.role === 'gm';
+  soundboardUploadForm.hidden = !isGm;
+  soundboardList.replaceChildren();
+  const tracks = roomState?.soundboard ?? [];
+  if (!tracks.length) {
+    const empty = document.createElement('li');
+    empty.className = 'panel-note';
+    empty.textContent = isGm
+      ? 'Звуков пока нет. Загрузите MP3-файл выше.'
+      : 'Ведущий пока не добавил звуки.';
+    soundboardList.append(empty);
+    return;
+  }
+  for (const track of tracks) {
+    const item = document.createElement('li');
+    item.className = 'soundboard-item';
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'secondary soundboard-play-btn';
+    playBtn.innerHTML = '';
+    const icon = document.createElement('span');
+    icon.textContent = '▶';
+    icon.setAttribute('aria-hidden', 'true');
+    const title = document.createElement('span');
+    title.className = 'soundboard-track-name';
+    title.textContent = track.name;
+    title.title = track.name;
+    playBtn.append(icon, title);
+    playBtn.addEventListener('click', () => {
+      showSoundboardMessage('');
+      void sendCommand('soundboard:play', { trackId: track.id }).catch((error) => {
+        showSoundboardMessage(error instanceof Error ? error.message : 'Не удалось запустить звук.', true);
+      });
+    });
+    item.append(playBtn);
+    if (isGm) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'secondary danger-text soundboard-del-btn';
+      delBtn.textContent = '×';
+      delBtn.title = 'Удалить звук';
+      delBtn.setAttribute('aria-label', `Удалить ${track.name}`);
+      delBtn.addEventListener('click', () => {
+        void (async () => {
+          const response = await fetch(apiUrl(`/api/soundboard/${encodeURIComponent(track.id)}`), {
+            method: 'DELETE',
+          });
+          if (!response.ok) {
+            const payload = await response.json().catch(() => ({})) as { error?: string };
+            showSoundboardMessage(payload.error || 'Не удалось удалить звук.', true);
+            return;
+          }
+          showSoundboardMessage('');
+          void refreshBoard();
+        })();
+      });
+      item.append(delBtn);
+    }
+    soundboardList.append(item);
+  }
+}
+
 const themeControl = select<HTMLElement>('#topbar-theme-control');
+const soundVolumeRange = select<HTMLInputElement>('#sound-volume-range');
+const soundVolumeValue = select<HTMLElement>('#sound-volume-value');
+
+function syncSoundVolumeUi(percent: number): void {
+  soundVolumeRange.value = String(percent);
+  soundVolumeValue.textContent = percent <= 0 ? 'Выкл (0%)' : `${percent}%`;
+  soundVolumeValue.classList.toggle('is-muted', percent <= 0);
+}
+attachAudioUnlock();
+syncSoundVolumeUi(getSoundVolume());
+soundVolumeRange.addEventListener('input', () => {
+  const next = setSoundVolume(Number.parseInt(soundVolumeRange.value, 10));
+  syncSoundVolumeUi(next);
+});
 const themeLightButton = select<HTMLButtonElement>('#theme-light');
 const themeDarkButton = select<HTMLButtonElement>('#theme-dark');
 const topbarCreate = select<HTMLElement>('.topbar-create');
@@ -727,6 +869,18 @@ function connect() {
       leaving = true;
       window.clearTimeout(reconnectTimer);
       closeWorkspace('Сессия завершена. Подключитесь снова.');
+      return;
+    }
+    if (message.type === 'soundboard:played' && typeof message.trackId === 'string') {
+      playSoundUrl(apiUrl(`/api/soundboard/${encodeURIComponent(message.trackId)}`));
+      return;
+    }
+    if (message.type === 'bleach:hand-raised' && typeof message.characterName === 'string') {
+      showBleachHandToast({
+        characterName: message.characterName,
+        assetId: typeof message.assetId === 'string' ? message.assetId : null,
+        urgent: message.urgent === true,
+      });
       return;
     }
     if (message.type === 'sheet:updated' && message.sheet && typeof message.sheet === 'object') {
@@ -2699,7 +2853,7 @@ function setupParticipantUi(participantId: string): void {
   }
 }
 
-function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll' | 'sheet-settings' | 'drawing'): void {
+function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dice-history' | 'initiative' | 'sheet' | 'sheet-roll' | 'sheet-settings' | 'drawing' | 'soundboard'): void {
   const bringToFront = () => {
     // The compact token sheet is a fixed sidebar, not a floating window.
     if (panel.classList.contains('is-compact-sheet')) return;
@@ -2707,6 +2861,42 @@ function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dic
     if (key === 'sheet' || key === 'sheet-roll') raiseSheetRollPanel();
   };
   panel.addEventListener('pointerdown', bringToFront);
+  if (!panel.querySelector('[data-panel-resize-handle]')) {
+    const resizeHandle = document.createElement('div');
+    resizeHandle.className = 'floating-panel-resize-handle';
+    resizeHandle.dataset.panelResizeHandle = 'true';
+    resizeHandle.title = 'Изменить высоту окна';
+    resizeHandle.setAttribute('aria-hidden', 'true');
+    resizeHandle.addEventListener('pointerdown', (event) => {
+      if (panel.classList.contains('is-compact-sheet') || panel.classList.contains('is-collapsed')) return;
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      bringToFront();
+      const initial = panel.getBoundingClientRect();
+      const startY = event.clientY;
+      const minHeight = 180;
+      const maxHeight = Math.max(220, window.innerHeight - initial.top - 12);
+      resizeHandle.setPointerCapture(event.pointerId);
+      const move = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== event.pointerId) return;
+        const nextHeight = Math.max(minHeight, Math.min(maxHeight, Math.round(initial.height + moveEvent.clientY - startY)));
+        panel.style.height = `${nextHeight}px`;
+        panel.style.maxHeight = `${nextHeight}px`;
+      };
+      const finish = (finishEvent: PointerEvent) => {
+        if (finishEvent.pointerId !== event.pointerId) return;
+        resizeHandle.removeEventListener('pointermove', move);
+        resizeHandle.removeEventListener('pointerup', finish);
+        resizeHandle.removeEventListener('pointercancel', finish);
+        if (resizeHandle.hasPointerCapture(event.pointerId)) resizeHandle.releasePointerCapture(event.pointerId);
+      };
+      resizeHandle.addEventListener('pointermove', move);
+      resizeHandle.addEventListener('pointerup', finish);
+      resizeHandle.addEventListener('pointercancel', finish);
+    });
+    panel.append(resizeHandle);
+  }
   const handle = panel.querySelector<HTMLElement>('[data-panel-drag-handle]');
   if (!handle) return;
   handle.addEventListener('pointerdown', (event) => {
@@ -2735,7 +2925,7 @@ function makeFloatingPanelDraggable(panel: HTMLElement, key: 'dice-tools' | 'dic
       if (key === 'sheet') saveSheetPanelPreference();
       else if (key === 'sheet-roll') saveSheetRollPanelPreference();
       else if (key === 'sheet-settings') { /* The settings window keeps its position for this open session only. */ }
-      else if (identity?.participantId && key !== 'drawing') saveFloatingPanel(panel, identity.participantId, key);
+      else if (identity?.participantId && key !== 'drawing' && key !== 'soundboard') saveFloatingPanel(panel, identity.participantId, key);
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', finish);
@@ -2808,6 +2998,7 @@ function updateBoard(state: RoomMessage) {
   select<HTMLButtonElement>('#sticker-create').hidden = false;
   refreshCreateToggle();
   updateTokenUi();
+  renderSoundboard();
   updateSheetsCatalogButton();
   updateCocPlayerSheetControls();
   updateDrawingAvailability();
@@ -4903,6 +5094,7 @@ function renderSheetPanel() {
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
   const readOnlyTokenOverview = isReadOnlyTokenOverview(sheetPresentationMode, sheet);
   const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
+  bleachHandRaiseWrap.hidden = !(sheet.systemId === 'bleach-wtm' && canEdit);
   systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
   const renameInHeader = canRenameSheetInHeader(sheet);
@@ -6276,6 +6468,59 @@ makeFloatingPanelDraggable(drawingPanel, 'drawing');
 makeFloatingPanelDraggable(sheetPanel, 'sheet');
 makeFloatingPanelDraggable(sheetRollPanel, 'sheet-roll');
 makeFloatingPanelDraggable(sheetSettingsPanel, 'sheet-settings');
+makeFloatingPanelDraggable(soundboardPanel, 'soundboard');
+
+soundboardToggle.addEventListener('click', () => {
+  closeMenus();
+  const nextOpen = soundboardPanel.hidden;
+  soundboardPanel.hidden = !nextOpen;
+  soundboardToggle.setAttribute('aria-expanded', String(nextOpen));
+  if (nextOpen) {
+    renderSoundboard();
+    raiseFloatingPanel(soundboardPanel);
+    clampFloatingPanel(soundboardPanel);
+  }
+});
+select<HTMLButtonElement>('#soundboard-close').addEventListener('click', () => {
+  soundboardPanel.hidden = true;
+  soundboardToggle.setAttribute('aria-expanded', 'false');
+});
+soundboardUploadForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const file = soundboardFileInput.files?.[0];
+  if (!file) {
+    showSoundboardMessage('Выберите MP3-файл.', true);
+    return;
+  }
+  const formData = new FormData();
+  if (soundboardNameInput.value.trim()) formData.append('name', soundboardNameInput.value.trim());
+  formData.append('audio', file);
+  showSoundboardMessage('Загрузка…');
+  void (async () => {
+    const response = await fetch(apiUrl('/api/soundboard'), {
+      method: 'POST',
+      body: formData,
+    });
+    const payload = await response.json().catch(() => ({})) as { error?: string };
+    if (!response.ok) {
+      showSoundboardMessage(payload.error || 'Не удалось загрузить звук.', true);
+      return;
+    }
+    soundboardNameInput.value = '';
+    soundboardFileInput.value = '';
+    showSoundboardMessage('Звук добавлен.');
+    void refreshBoard();
+  })();
+});
+
+const sendRaiseHand = (urgent: boolean): void => {
+  if (!openSheetId) return;
+  void sendCommand('sheet:bleach:hand:raise', { sheetId: openSheetId, urgent }).catch((error) => {
+    showCanvasMessage(error instanceof Error ? error.message : 'Не удалось поднять руку.', true);
+  });
+};
+select<HTMLButtonElement>('#bleach-hand-raise').addEventListener('click', () => sendRaiseHand(false));
+select<HTMLButtonElement>('#bleach-hand-raise-urgent').addEventListener('click', () => sendRaiseHand(true));
 window.addEventListener('hashchange', () => {
   const link = parseSheetFocusHash(location.hash);
   if (!link) return;

@@ -52,7 +52,9 @@ import {
   defaultBleachWtmRollPresetOptions,
   type BleachWtmAbility,
   type BleachWtmAbilityFolder,
+  type BleachWtmCustomCounter,
   type BleachWtmEffectCostResource,
+  type BleachWtmPresetCustomCounterCost,
   type BleachWtmExperienceExpense,
   type BleachWtmPresetEffectCost,
   type BleachWtmRollPreset,
@@ -364,6 +366,45 @@ function effectCostResourceAvailable(
  * resource keys and positive amounts are kept; current counter values are
  * deliberately not part of the preset.
  */
+function readPresetCustomCounterCosts(
+  data: BleachWtmV4SheetData,
+  value: unknown,
+): BleachWtmPresetCustomCounterCost[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new BoardCommandError('Расход пользовательских счётчиков должен быть списком.');
+  }
+  const counters = data.customCounters ?? [];
+  if (value.length > Math.max(1, counters.length)) {
+    throw new BoardCommandError('В пресете указано слишком много пользовательских счётчиков.');
+  }
+  const byId = new Map(counters.map((entry) => [entry.id, entry]));
+  const result: BleachWtmPresetCustomCounterCost[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!isRecord(entry)) {
+      throw new BoardCommandError('Некорректная настройка расхода пользовательских счётчиков.');
+    }
+    if (Object.keys(entry).some((key) => key !== 'counterId' && key !== 'amount')) {
+      throw new BoardCommandError('Настройка расхода пользовательских счётчиков содержит недопустимые поля.');
+    }
+    const counterId = text(entry.counterId, 'ID счётчика', 64, false);
+    const counter = byId.get(counterId);
+    if (!counter) {
+      throw new BoardCommandError('Пользовательский счётчик отсутствует на листе персонажа.');
+    }
+    if (seen.has(counterId)) {
+      throw new BoardCommandError(`Счётчик «${counter.name}» указан в пресете более одного раза.`);
+    }
+    seen.add(counterId);
+    result.push({
+      counterId,
+      amount: integer(entry.amount, `количество для «${counter.name}»`, 1, BLEACH_WTM_LIMITS.statMax),
+    });
+  }
+  return result;
+}
+
 function readPresetEffectCosts(
   data: BleachWtmV4SheetData,
   value: unknown,
@@ -973,7 +1014,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
     }
 
     case 'sheet:bleach:preset:create': {
-      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts', 'quincyTechniqueIds'], 'Команда создания пресета');
+      assertKeys(command, ['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts', 'customCounterCosts', 'quincyTechniqueIds'], 'Команда создания пресета');
       const data = readSheetData(sheet);
       const presets = data.presets ?? [];
       if (presets.length >= BLEACH_WTM_LIMITS.maxPresets) {
@@ -982,6 +1023,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const rollType = readPresetRollType(command.rollType);
       const abilityIds = readPresetChatAbilityIds(data, command);
       const effectCosts = readPresetEffectCosts(data, command.effectCosts);
+      const customCounterCosts = readPresetCustomCounterCosts(data, command.customCounterCosts);
       const quincyTechniqueIds = readQuincyTechniqueSelection(data, command.quincyTechniqueIds, rollType);
       const preset: BleachWtmRollPreset = {
         id: randomUUID(),
@@ -994,6 +1036,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         options: readPresetOptions(data, rollType, command.options),
         reiatsuCost: readPresetReiatsuCost(command.reiatsuCost),
         ...(effectCosts.length ? { effectCosts } : {}),
+        ...(customCounterCosts.length ? { customCounterCosts } : {}),
         ...(quincyTechniqueIds.length ? { quincyTechniqueIds } : {}),
         orderIndex: presets.reduce((max, entry) => Math.max(max, entry.orderIndex), -1) + 1,
       };
@@ -1008,7 +1051,7 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       const data = readSheetData(sheet);
       const preset = findPreset(data, command.id);
       const changes = objectValue(command.changes, 'Изменения пресета');
-      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts', 'quincyTechniqueIds']);
+      const allowed = new Set(['name', 'abilityId', 'abilityIds', 'selection', 'rollType', 'options', 'reiatsuCost', 'effectCosts', 'customCounterCosts', 'quincyTechniqueIds']);
       if (!Object.keys(changes).length || Object.keys(changes).some((key) => !allowed.has(key))) {
         throw new BoardCommandError('Изменения пресета содержат недопустимые поля.');
       }
@@ -1051,10 +1094,86 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
         if (effectCosts.length) preset.effectCosts = effectCosts;
         else delete preset.effectCosts;
       }
+      if (owns(changes, 'customCounterCosts')) {
+        const customCounterCosts = readPresetCustomCounterCosts(data, changes.customCounterCosts);
+        if (customCounterCosts.length) preset.customCounterCosts = customCounterCosts;
+        else delete preset.customCounterCosts;
+      }
       if (owns(changes, 'quincyTechniqueIds')) {
         const ids = readQuincyTechniqueSelection(data, changes.quincyTechniqueIds, preset.rollType);
         if (ids.length) preset.quincyTechniqueIds = ids;
         else delete preset.quincyTechniqueIds;
+      }
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:custom-counter:create': {
+      assertKeys(command, ['name', 'current', 'max'], 'Команда создания пользовательского счётчика');
+      const data = readSheetData(sheet);
+      const counters = [...(data.customCounters ?? [])];
+      if (counters.length >= BLEACH_WTM_LIMITS.maxEffects) {
+        throw new BoardCommandError(`Достигнут лимит пользовательских счётчиков (${BLEACH_WTM_LIMITS.maxEffects}).`);
+      }
+      const name = text(command.name, 'Название счётчика', BLEACH_WTM_LIMITS.effectName, false);
+      const max = command.max === undefined || command.max === null
+        ? null
+        : integer(command.max, 'максимум счётчика', 1, BLEACH_WTM_LIMITS.statMax);
+      const rawCurrent = command.current === undefined
+        ? (max ?? 0)
+        : integer(command.current, 'значение счётчика', 0, BLEACH_WTM_LIMITS.statMax);
+      const current = max === null ? rawCurrent : Math.min(max, rawCurrent);
+      const counter: BleachWtmCustomCounter = { id: randomUUID(), name, current, max };
+      data.customCounters = [...counters, counter];
+      saveData(store, sheet.id, data);
+      context.result = { id: counter.id };
+      return true;
+    }
+
+    case 'sheet:bleach:custom-counter:update': {
+      assertKeys(command, ['id', 'name', 'current', 'max'], 'Команда обновления пользовательского счётчика');
+      const data = readSheetData(sheet);
+      const id = text(command.id, 'ID счётчика', 64, false);
+      const counter = (data.customCounters ?? []).find((entry) => entry.id === id);
+      if (!counter) throw new BoardCommandError('Пользовательский счётчик не найден.');
+      if (!owns(command, 'name') && !owns(command, 'current') && !owns(command, 'max')) {
+        throw new BoardCommandError('Укажите изменения пользовательского счётчика.');
+      }
+      if (owns(command, 'name')) {
+        counter.name = text(command.name, 'Название счётчика', BLEACH_WTM_LIMITS.effectName, false);
+      }
+      if (owns(command, 'max')) {
+        counter.max = command.max === null
+          ? null
+          : integer(command.max, 'максимум счётчика', 1, BLEACH_WTM_LIMITS.statMax);
+      }
+      if (owns(command, 'current')) {
+        counter.current = integer(command.current, 'значение счётчика', 0, BLEACH_WTM_LIMITS.statMax);
+      }
+      if (counter.max !== null) {
+        counter.current = Math.min(counter.max, counter.current);
+      }
+      saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:custom-counter:delete': {
+      assertKeys(command, ['id'], 'Команда удаления пользовательского счётчика');
+      const data = readSheetData(sheet);
+      const id = text(command.id, 'ID счётчика', 64, false);
+      const counters = data.customCounters ?? [];
+      if (!counters.some((entry) => entry.id === id)) {
+        throw new BoardCommandError('Пользовательский счётчик не найден.');
+      }
+      data.customCounters = counters.filter((entry) => entry.id !== id);
+      if (data.presets?.length) {
+        data.presets = data.presets.map((preset) => {
+          const nextCosts = (preset.customCounterCosts ?? []).filter((cost) => cost.counterId !== id);
+          const next = { ...preset };
+          if (nextCosts.length) next.customCounterCosts = nextCosts;
+          else delete next.customCounterCosts;
+          return next;
+        });
       }
       saveData(store, sheet.id, data);
       return true;
@@ -1267,6 +1386,60 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       }
       data.abilities = nextAbilities;
       saveData(store, sheet.id, data);
+      return true;
+    }
+
+    case 'sheet:bleach:quincy-nature:absorb': {
+      assertKeys(command, [], 'Команда поглощения Реяцу');
+      const data = readSheetData(sheet);
+      const ability = data.abilities.find((entry) => entry.mechanicId === BLEACH_WTM_MECHANIC_IDS.ishidaQuincyNature);
+      if (!ability) {
+        throw new BoardCommandError('Способность «Природа Квинси» отсутствует на листе.');
+      }
+      const derived = calculateBleachWtmDerived(data);
+      const missing = Math.max(0, derived.maxReiatsu - data.resources.reiatsu);
+      const restored = Math.min(Math.max(0, data.skills.reiatsuControl), missing);
+      if (restored > 0) {
+        data.resources.reiatsu = Math.min(derived.maxReiatsu, data.resources.reiatsu + restored);
+        saveData(store, sheet.id, data);
+      }
+      const reference = bleachAbilityReference(sheet, ability);
+      const actor = sheet.assignedPlayerId ? store.getParticipant(sheet.assignedPlayerId) : undefined;
+      store.saveDiceRoll({
+        id: randomUUID(),
+        authorId: identity.participantId,
+        authorName: identity.name,
+        actorId: actor?.participantId ?? identity.participantId,
+        actorName: actor?.name ?? (sheet.kind === 'token' ? sheet.characterName || identity.name : identity.name),
+        createdAt: new Date().toISOString(),
+        kind: 'sheet-reference',
+        systemId: BLEACH_WTM_SYSTEM_ID,
+        systemVersion: BLEACH_WTM_LATEST_VERSION,
+        dice: [],
+        keptDice: [],
+        discardedDie: null,
+        characteristicName: 'Поглощение Реяцу',
+        characterId: sheet.id,
+        characterOwnerId: sheet.assignedPlayerId,
+        characteristicBonus: restored,
+        situationalModifier: 0,
+        disadvantage: false,
+        sides: null,
+        total: restored,
+        category: null,
+        critical: null,
+        rerollOf: null,
+        abilityId: null,
+        abilitySheetId: null,
+        abilityCharacterName: null,
+        abilityName: null,
+        abilityAssetId: null,
+        abilitySummary: null,
+        abilityDescription: null,
+        abilityFontFamily: null,
+        reference,
+      });
+      context.result = { restored, reiatsu: data.resources.reiatsu, maxReiatsu: derived.maxReiatsu };
       return true;
     }
 
@@ -1924,6 +2097,18 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       );
     }
   }
+  const presetCustomCosts = preset ? readPresetCustomCounterCosts(data!, preset.customCounterCosts) : [];
+  for (const cost of presetCustomCosts) {
+    const counter = (data!.customCounters ?? []).find((entry) => entry.id === cost.counterId);
+    if (!counter) {
+      throw new BoardCommandError('Пользовательский счётчик из пресета отсутствует на листе.');
+    }
+    if (counter.current < cost.amount) {
+      throw new BoardCommandError(
+        `Недостаточно «${counter.name}» для применения пресета (требуется ${cost.amount}, доступно ${Math.max(0, counter.current)}).`,
+      );
+    }
+  }
 
   // Quincy techniques share one resolver for normal and preset attacks. The
   // preset-linked abilities are included as well, so a technique can never be
@@ -2053,12 +2238,16 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
 
   // Reiatsu and every counter are written in one save, i.e. one transaction.
   // Either the whole preset is paid for or nothing changes at all.
-  if ((totalReiatsuCost > 0 || presetEffectCosts.length > 0) && sheet) {
+  if ((totalReiatsuCost > 0 || presetEffectCosts.length > 0 || presetCustomCosts.length > 0) && sheet) {
     if (totalReiatsuCost > 0) {
       data!.resources.reiatsu = Math.max(BLEACH_WTM_LIMITS.resourceMin, data!.resources.reiatsu - totalReiatsuCost);
     }
     for (const cost of presetEffectCosts) {
       data!.resources[cost.resource] = Math.max(0, data!.resources[cost.resource] - cost.amount);
+    }
+    for (const cost of presetCustomCosts) {
+      const counter = (data!.customCounters ?? []).find((entry) => entry.id === cost.counterId);
+      if (counter) counter.current = Math.max(0, counter.current - cost.amount);
     }
     saveData(store, sheet.id, data!);
   }
@@ -2280,15 +2469,28 @@ export const systemServerModule: SystemServerModule = {
       else delete next.folderId;
       return next;
     });
+    const customCounterIds = new Map<string, string>();
+    const customCounters = (data.customCounters ?? []).map((entry) => {
+      const nextId = randomUUID();
+      customCounterIds.set(entry.id, nextId);
+      return { ...entry, id: nextId };
+    });
     const presets = (data.presets ?? []).map((preset) => {
       const remapped = presetAbilityIds(preset)
         .map((id) => abilityIds.get(id))
         .filter((id): id is string => Boolean(id));
+      const remappedCustomCosts = (preset.customCounterCosts ?? [])
+        .map((cost) => {
+          const nextCounterId = customCounterIds.get(cost.counterId);
+          return nextCounterId ? { counterId: nextCounterId, amount: cost.amount } : undefined;
+        })
+        .filter((cost): cost is BleachWtmPresetCustomCounterCost => Boolean(cost));
       return {
         ...preset,
         id: randomUUID(),
         abilityIds: remapped,
         abilityId: remapped[0] ?? null,
+        ...(remappedCustomCosts.length ? { customCounterCosts: remappedCustomCosts } : {}),
       };
     });
     return {
@@ -2298,6 +2500,7 @@ export const systemServerModule: SystemServerModule = {
       abilityFolders,
       experienceExpenses: data.experienceExpenses.map((entry) => ({ ...entry, id: randomUUID() })),
       effects: data.effects.map((entry) => ({ ...entry, id: randomUUID() })),
+      customCounters,
       presets,
     } satisfies BleachWtmV4SheetData;
   },

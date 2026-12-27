@@ -107,8 +107,16 @@ import '../styles/global.css';
                 <button id="theme-dark" type="button" aria-pressed="false" title="Тёмная тема">☾ Тёмная</button>
               </div>
             </div>
+            <div id="topbar-sound-control" class="topbar-sound-control" role="none">
+              <div class="topbar-sound-head">
+                <span class="topbar-group-label">Громкость звуков</span>
+                <span id="sound-volume-value" class="topbar-sound-value">70%</span>
+              </div>
+              <input id="sound-volume-range" class="topbar-sound-range" type="range" min="0" max="100" step="1" value="70" aria-label="Громкость звуков" />
+            </div>
             <div id="topbar-more-static" class="topbar-more-static" role="none">
               <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
+              <button id="soundboard-toggle" class="menu-item" data-manual-visibility="true" type="button" role="menuitem" aria-controls="soundboard-panel" aria-expanded="false" hidden><span aria-hidden="true">♪</span> Саундборд</button>
               <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
               <button id="system-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈</span> Каталог</button>
               <button id="drawing-toggle" class="menu-item gm-only" data-manual-visibility="true" type="button" role="menuitem" aria-controls="drawing-panel" aria-expanded="false" hidden><span aria-hidden="true">✎</span> Рисование на доске</button>
@@ -258,6 +266,28 @@ import '../styles/global.css';
 
       <div id="floating-panel-layer" class="floating-panel-layer" aria-label="Плавающие панели"></div>
 
+      <aside id="soundboard-panel" class="floating-dice-panel soundboard-panel" aria-label="Саундборд" hidden>
+        <div class="floating-panel-head" data-panel-drag-handle>
+          <span class="panel-grip" aria-hidden="true">⠿</span>
+          <div class="floating-panel-title">
+            <p class="eyebrow">Bleach-WTM</p>
+            <h2>Саундборд</h2>
+          </div>
+          <button id="soundboard-close" class="icon-button" type="button" aria-label="Закрыть саундборд" title="Закрыть">×</button>
+        </div>
+        <div class="soundboard-body">
+          <form id="soundboard-upload-form" class="soundboard-upload-form gm-only" hidden>
+            <input id="soundboard-name-input" type="text" maxlength="60" placeholder="Название звука (необязательно)" />
+            <div class="soundboard-upload-row">
+              <input id="soundboard-file-input" type="file" accept="audio/mpeg,.mp3" />
+              <button id="soundboard-upload-btn" type="submit">Добавить</button>
+            </div>
+          </form>
+          <p id="soundboard-message" class="message" role="status" aria-live="polite"></p>
+          <ul id="soundboard-list" class="soundboard-list"></ul>
+        </div>
+      </aside>
+
       <aside id="library-panel" class="library-panel" hidden>
         <div class="panel-heading"><div><p class="eyebrow">Изображения</p><h2>Библиотека ресурсов</h2></div><button id="library-close" class="icon-button" type="button" aria-label="Закрыть библиотеку">×</button></div>
         <label class="upload-button" for="image-upload">Загрузить изображение</label>
@@ -363,6 +393,10 @@ import '../styles/global.css';
     </dialog>
     <aside id="sheet-panel" class="floating-sheet-panel" aria-label="Лист персонажа" hidden>
       <div class="sheet-panel-heading" data-panel-drag-handle>
+        <div id="bleach-hand-raise-wrap" class="bleach-hand-raise-wrap" hidden>
+          <button id="bleach-hand-raise" class="secondary bleach-hand-btn" type="button" title="Поднять руку (заявка)" aria-label="Поднять руку">✋</button>
+          <button id="bleach-hand-raise-urgent" class="secondary bleach-hand-btn is-urgent" type="button" title="Экстренно поднять руку" aria-label="Экстренно поднять руку">!</button>
+        </div>
         <span class="panel-grip" aria-hidden="true">⠿</span>
         <div class="sheet-panel-identity">
           <div class="sheet-portrait-wrap">
@@ -449,6 +483,7 @@ import '../styles/global.css';
         <img id="image-lightbox-image" class="image-lightbox-image" alt="" />
       </div>
     </dialog>
+    <div id="bleach-hand-toast-stack" class="bleach-hand-toast-stack" aria-live="polite"></div>
     <script>
       import '../client/app.ts';
     </script>

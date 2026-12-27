@@ -109,6 +109,15 @@ export interface ImageCrop {
   zoom: number;
 }
 
+export interface SoundboardTrack {
+  id: string;
+  name: string;
+  fileId: string;
+  mimeType: 'audio/mpeg';
+  size: number;
+  createdAt: string;
+}
+
 export interface BoardAsset {
   id: string;
   sha256: string;
@@ -352,6 +361,8 @@ export interface BoardSnapshot {
    * The NPC scope is removed on the server before serialization.
    */
   bleachCatalog?: BleachCatalog;
+  /** Soundboard tracks available in Bleach-WTM rooms. */
+  soundboard?: SoundboardTrack[];
 }
 
 export interface BoardSceneSnapshot {

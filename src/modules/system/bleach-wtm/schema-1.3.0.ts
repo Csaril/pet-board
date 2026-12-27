@@ -154,6 +154,18 @@ export interface BleachWtmPresetEffectCost {
   amount: number;
 }
 
+export interface BleachWtmCustomCounter {
+  id: string;
+  name: string;
+  current: number;
+  max: number | null;
+}
+
+export interface BleachWtmPresetCustomCounterCost {
+  counterId: string;
+  amount: number;
+}
+
 /**
  * A saved way to launch the existing `dice:bleach` roll. The preset stores the
  * user-configured numeric modifiers and mechanic toggles; automatic bonuses,
@@ -184,6 +196,8 @@ export interface BleachWtmRollPreset {
    * legacy saves, so old presets keep working without any counter cost.
    */
   effectCosts?: BleachWtmPresetEffectCost[];
+  /** Custom sheet counters spent when the preset is executed. */
+  customCounterCosts?: BleachWtmPresetCustomCounterCost[];
   /**
    * Quincy techniques selected for this preset's attack. Effects are resolved
    * by the same code-backed mechanic registry as a normal attack roll.
@@ -223,6 +237,8 @@ export interface BleachWtmV4SheetData {
   /** Additive personal ability folders scoped strictly to this sheet. */
   abilityFolders?: BleachWtmAbilityFolder[];
   effects: BleachWtmSpecialEffect[];
+  /** User-defined counters in the Special Effects bar. */
+  customCounters?: BleachWtmCustomCounter[];
   /** Additive field; older sheets simply omit it. */
   presets?: BleachWtmRollPreset[];
   /** Present only in the server-side player projection of an NPC token. */
@@ -560,6 +576,45 @@ function parsePresetOptions(raw: unknown): BleachWtmRollPresetOptions {
   };
 }
 
+function parseCustomCounters(raw: unknown): BleachWtmCustomCounter[] {
+  if (!Array.isArray(raw)) return [];
+  const list: BleachWtmCustomCounter[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const id = shortId(entry.id);
+    if (!id || seen.has(id)) continue;
+    const name = str(entry.name, BLEACH_WTM_LIMITS.effectName).trim();
+    if (!name) continue;
+    const rawMax = entry.max;
+    const max = rawMax === null || rawMax === undefined
+      ? null
+      : clampInt(rawMax, 1, 1, BLEACH_WTM_LIMITS.statMax);
+    const current = max === null
+      ? clampInt(entry.current, 0, 0, BLEACH_WTM_LIMITS.statMax)
+      : clampInt(entry.current, 0, 0, max);
+    seen.add(id);
+    list.push({ id, name, current, max });
+    if (list.length >= BLEACH_WTM_LIMITS.maxEffects) break;
+  }
+  return list;
+}
+
+function parsePresetCustomCounterCosts(raw: unknown): BleachWtmPresetCustomCounterCost[] {
+  if (!Array.isArray(raw)) return [];
+  const merged = new Map<string, number>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const counterId = shortId(entry.counterId);
+    if (!counterId) continue;
+    const amount = clampInt(entry.amount, 0, 0, BLEACH_WTM_LIMITS.statMax);
+    if (amount < 1) continue;
+    const next = Math.min(BLEACH_WTM_LIMITS.statMax, (merged.get(counterId) ?? 0) + amount);
+    merged.set(counterId, next);
+  }
+  return [...merged].map(([counterId, amount]) => ({ counterId, amount }));
+}
+
 function parsePresetEffectCosts(raw: unknown): BleachWtmPresetEffectCost[] {
   if (!Array.isArray(raw)) return [];
   const merged = new Map<BleachWtmEffectCostResource, number>();
@@ -592,6 +647,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
     if (!rollType) continue;
     const abilityIds = parsePresetAbilityIds(entry);
     const effectCosts = parsePresetEffectCosts(entry.effectCosts);
+    const customCounterCosts = parsePresetCustomCounterCosts(entry.customCounterCosts);
     const quincyTechniqueIds = rollType === 'attack' ? parseQuincyTechniqueIds(entry.quincyTechniqueIds) : [];
     seen.add(id);
     list.push({
@@ -605,6 +661,7 @@ function parsePresets(raw: unknown): BleachWtmRollPreset[] {
       options: parsePresetOptions(entry.options),
       reiatsuCost: clampInt(entry.reiatsuCost, 0, 0, BLEACH_WTM_LIMITS.statMax),
       ...(effectCosts.length ? { effectCosts } : {}),
+      ...(customCounterCosts.length ? { customCounterCosts } : {}),
       ...(quincyTechniqueIds.length ? { quincyTechniqueIds } : {}),
       orderIndex: clampInt(entry.orderIndex, index, 0, 1_000_000),
     });
@@ -768,6 +825,7 @@ export function parseBleachWtmV4SheetData(value: unknown): BleachWtmV4SheetData 
     abilities: parseAbilities(value.abilities, validFolderIds),
     abilityFolders,
     effects: parseEffects(value.effects),
+    customCounters: parseCustomCounters(value.customCounters),
     presets: parsePresets(value.presets),
     ...(viewer ? { viewer } : {}),
   };

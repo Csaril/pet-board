@@ -30,6 +30,7 @@ export const BLEACH_WTM_MECHANIC_IDS = {
   ishidaAimShot: 'ishida_aim_shot',
   ishidaDurchschlag: 'ishida_durchschlag',
   ishidaLongShot: 'ishida_long_shot',
+  ishidaQuincyNature: 'ishida_quincy_nature',
   hollowHierro: 'hollow_hierro',
 } as const;
 
@@ -80,6 +81,16 @@ export const BLEACH_WTM_MECHANIC_DEFINITIONS: readonly BleachWtmMechanicDefiniti
     section: 'personal_chad',
     tier: 0,
     orderIndex: 102,
+  },
+  {
+    id: BLEACH_WTM_MECHANIC_IDS.ishidaQuincyNature,
+    name: 'Природа Квинси',
+    description: 'Квинси, полная противоположность шинигами, в отличие от них используют духовные частицы извне. Бонусным действием Исида может поглощать духовные частицы из атмосферы, восстанавливая себе Реяцу в количестве, равном навыку «Контроль Реяцу».',
+    scope: 'player',
+    section: 'personal_ishida',
+    tier: 0,
+    orderIndex: 1,
+    createCatalogEntry: false,
   },
   {
     id: BLEACH_WTM_MECHANIC_IDS.hollowHierro,

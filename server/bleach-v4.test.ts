@@ -2130,3 +2130,140 @@ test('калькулятор: фиксированный урон создаёт
     }) as { reactionId: string; incomingDamage: number };
     assert.equal(acceptResult.incomingDamage, 10, 'принятие наносит полный фиксированный урон без вычитания скорости');
   }));
+
+test('пользовательские счётчики: CRUD для игрока и NPC, списание через пресет без частичного списания', () =>
+  withStore('custom-counters', async (store) => {
+    const sheetId = await createCharacter(store, player, 'Ishida');
+    const npc = await createToken(store, 'Arrancar');
+    const created = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:custom-counter:create',
+      sheetId,
+      name: 'Печати',
+      current: 5,
+      max: 5,
+    }) as { id: string };
+    await executeSheetCommand(store, gm, {
+      type: 'sheet:bleach:custom-counter:create',
+      sheetId: npc.sheetId,
+      name: 'Заряды',
+      current: 3,
+      max: null,
+    });
+    assert.equal(dataOf(store, npc.sheetId).customCounters?.length, 1);
+
+    const d = dataOf(store, sheetId);
+    d.resources.reiatsu = 10;
+    d.attributes.strength = 3;
+    d.skills.melee = 2;
+    storeData(store, sheetId, d);
+
+    const preset = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:preset:create',
+      name: 'Техника с печатью',
+      selection: [{ kind: 'attribute', key: 'strength' }, { kind: 'skill', key: 'melee' }],
+      rollType: 'check',
+      reiatsuCost: 2,
+      customCounterCosts: [{ counterId: created.id, amount: 4 }],
+    }) as { id: string };
+
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:custom-counter:update',
+      sheetId,
+      id: created.id,
+      name: 'Печати Квинси',
+    });
+
+    const roll = bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem: {
+        id: 'bleach-wtm',
+        version: '1.3.0',
+        name: 'Bleach',
+        fixed: true,
+        sheetSchemaVersion: 4,
+        capabilities: { battleMap: true, tokens: true },
+      },
+      command: { type: 'dice:bleach', sheetId, presetId: preset.id },
+      randomInt: () => 6,
+    });
+    store.saveDiceRoll(roll);
+    assert.equal(dataOf(store, sheetId).customCounters?.[0]?.current, 1);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 8);
+
+    assert.throws(() => bleachV4.createRoll!({
+      store,
+      identity: player,
+      activeSystem: {
+        id: 'bleach-wtm',
+        version: '1.3.0',
+        name: 'Bleach',
+        fixed: true,
+        sheetSchemaVersion: 4,
+        capabilities: { battleMap: true, tokens: true },
+      },
+      command: { type: 'dice:bleach', sheetId, presetId: preset.id },
+      randomInt: () => 6,
+    }), /Недостаточно «Печати Квинси»/);
+    assert.equal(dataOf(store, sheetId).resources.reiatsu, 8, 'при нехватке счётчика Реяцу тоже не списывается');
+
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:custom-counter:delete',
+      sheetId,
+      id: created.id,
+    });
+    assert.equal(dataOf(store, sheetId).customCounters?.length, 0);
+    assert.equal(dataOf(store, sheetId).presets?.[0]?.customCounterCosts, undefined);
+  }));
+
+test('Природа Квинси: восстановление Реяцу по Контролю Реяцу и отправка ссылки в чат', () =>
+  withStore('quincy-nature', async (store) => {
+    const entry = catalogFor(store, gm).entries.find((item) => item.mechanicId === BLEACH_WTM_MECHANIC_IDS.ishidaQuincyNature);
+    assert.ok(entry);
+    assert.equal(entry.name, 'Природа Квинси');
+    assert.equal(entry.tier, 0);
+
+    const sheetId = await createCharacter(store, player, 'Исида');
+    await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:catalog:add',
+      sheetId,
+      entries: [{ presetId: entry.id }],
+    });
+    const d = dataOf(store, sheetId);
+    d.attributes.intelligence = 4;
+    d.reiryokuLevel = 2;
+    d.skills.reiatsuControl = 4;
+    d.resources.reiatsu = 14; // max = 5 + (2 + 4) * 2 = 17
+    storeData(store, sheetId, d);
+
+    const res1 = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:quincy-nature:absorb',
+      sheetId,
+    }) as { restored: number; reiatsu: number; maxReiatsu: number };
+    assert.equal(res1.restored, 3);
+    assert.equal(res1.reiatsu, 17);
+    assert.equal(store.getDiceRolls().at(-1)?.reference?.abilityName, 'Природа Квинси');
+
+    const res2 = await executeSheetCommand(store, player, {
+      type: 'sheet:bleach:quincy-nature:absorb',
+      sheetId,
+    }) as { restored: number; reiatsu: number };
+    assert.equal(res2.restored, 0);
+    assert.equal(res2.reiatsu, 17);
+  }));
+
+test('саундборд: автоматический пример Awkward Moment и удаление трека', () =>
+  withStore('soundboard', (store) => {
+    const tracks = store.getSoundboardTracks();
+    assert.ok(tracks.some((track) => track.name === 'Awkward Moment'));
+    const created = store.createSoundboardTrack({
+      id: 'track-custom',
+      name: 'Custom Sound',
+      fileId: 'sb-custom.mp3',
+      mimeType: 'audio/mpeg',
+      size: 128,
+    });
+    assert.equal(store.getSoundboardTrack(created.id)?.name, 'Custom Sound');
+    store.deleteSoundboardTrack(created.id);
+    assert.equal(store.getSoundboardTrack(created.id), undefined);
+  }));

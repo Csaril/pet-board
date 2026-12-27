@@ -40,6 +40,7 @@ function restrictedV3(source: BleachWtmV3SheetData): BleachWtmV3SheetData {
     experienceExpenses: [],
     abilities: [],
     effects: [],
+    customCounters: [],
     viewer: {
       restricted: true,
       maxHp: derived.maxHp,
@@ -72,6 +73,7 @@ function restrictedV4(source: BleachWtmV4SheetData): BleachWtmV4SheetData {
     experienceExpenses: [],
     abilities: [],
     effects: [],
+    customCounters: [],
     viewer: {
       restricted: true,
       maxHp: derived.maxHp,

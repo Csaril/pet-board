@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { createReadStream, existsSync, mkdirSync } from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -35,6 +36,15 @@ import { CatalogRoomAccess, RoomManager, RoomUnavailableError, SingleRoomAccess,
 
 const COOKIE_PATH = '/';
 const ASSET_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SOUNDBOARD_COOLDOWN_MS = 5000;
+const RAISE_HAND_COOLDOWN_MS = 3000;
+
+function isValidMp3Bytes(bytes: Buffer): boolean {
+  if (bytes.length < 4) return false;
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  if (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0) return true;
+  return false;
+}
 /** Migrated participants keep their old 64-hex ID; new participants are UUIDs. */
 const PARTICIPANT_ID_PATTERN = /^(?:[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 const ROOM_ID_HEADER = 'x-room-id';
@@ -158,6 +168,19 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     isAllowedOrigin(request.headers.origin, request.headers, request.protocol, config);
   /** roomId -> sessionId -> sockets. Broadcasts never cross a room boundary. */
   const sockets = new Map<string, Map<string, Set<WebSocket>>>();
+  const soundboardCooldowns = new Map<string, number>();
+  const raiseHandCooldowns = new Map<string, number>();
+
+  const broadcastToRoom = (roomId: string, event: unknown): void => {
+    const map = sockets.get(roomId);
+    if (!map || map.size === 0) return;
+    const payload = JSON.stringify(event);
+    for (const connections of map.values()) {
+      for (const socket of connections) {
+        if (socket.readyState === 1) socket.send(payload);
+      }
+    }
+  };
   const secureRandomInt = options?.randomInt ?? randomInt;
   const distDir = resolve(process.cwd(), 'dist');
   mkdirSync(distDir, { recursive: true });
@@ -291,6 +314,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     'sheet:bleach:effect:create',
     'sheet:bleach:effect:update',
     'sheet:bleach:effect:delete',
+    'sheet:bleach:custom-counter:create',
+    'sheet:bleach:custom-counter:update',
+    'sheet:bleach:custom-counter:delete',
     'sheet:bleach:images:set',
     'sheet:bleach:image:crop',
     'sheet:bleach:preset:create',
@@ -826,6 +852,95 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     return reply.send(createReadStream(join(context.store.assetsDir, id)));
   });
 
+  app.post('/api/soundboard', {
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    if (!originAllowed(request)) return reply.code(403).send({ error: 'Origin not allowed.' });
+    const context = withContext(request, reply);
+    if (!context) return;
+    if (context.identity.role !== 'gm') {
+      return reply.code(403).send({ error: 'Добавлять звуки в саундборд может только ведущий.' });
+    }
+    if (context.store.roomSystem.id !== 'bleach-wtm') {
+      return reply.code(409).send({ error: 'Саундборд доступен только в системе Bleach-WTM.' });
+    }
+    try {
+      const file = await request.file({ limits: { fileSize: config.maxUploadBytes, files: 1, fields: 1 } });
+      if (!file || file.fieldname !== 'audio') {
+        return reply.code(400).send({ error: 'Выберите MP3-файл для саундборда.' });
+      }
+      const bytes = await file.toBuffer();
+      if (file.file.truncated) return reply.code(413).send({ error: 'Файл превышает установленный лимит.' });
+      if (!isValidMp3Bytes(bytes)) {
+        return reply.code(415).send({ error: 'Поддерживаются только корректные MP3-файлы.' });
+      }
+      const nameField = file.fields?.name;
+      const rawName = nameField && !Array.isArray(nameField) && 'value' in nameField && typeof nameField.value === 'string'
+        ? nameField.value
+        : '';
+      const baseName = file.filename.replace(/\.[^.]+$/, '');
+      const name = (rawName.trim() || baseName.trim() || 'Звук').slice(0, 60);
+      const id = randomUUID();
+      const fileId = `sb-${randomUUID()}.mp3`;
+      mkdirSync(context.store.assetsDir, { recursive: true, mode: 0o700 });
+      await writeFile(join(context.store.assetsDir, fileId), bytes, { mode: 0o600 });
+      const track = context.store.createSoundboardTrack({
+        id,
+        name,
+        fileId,
+        mimeType: 'audio/mpeg',
+        size: bytes.length,
+      });
+      sendStateToRoom(context.room.id);
+      return { track };
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ error: `Максимальный размер файла: ${Math.round(config.maxUploadBytes / 1024 / 1024)} MB.` });
+      }
+      throw error;
+    }
+  });
+
+  app.get('/api/soundboard/:id', async (request, reply) => {
+    const context = withContext(request, reply);
+    if (!context) return;
+    const { id } = request.params as { id: string };
+    const track = context.store.getSoundboardTrack(id);
+    if (!track) return reply.code(404).send({ error: 'Звук не найден.' });
+    const etag = `"${track.fileId}"`;
+    if (request.headers['if-none-match'] === etag) {
+      return reply
+        .code(304)
+        .header('ETag', etag)
+        .header('Cache-Control', 'private, max-age=86400, immutable')
+        .header('X-Content-Type-Options', 'nosniff')
+        .send();
+    }
+    reply
+      .type('audio/mpeg')
+      .header('ETag', etag)
+      .header('Cache-Control', 'private, max-age=86400, immutable')
+      .header('Content-Length', String(track.size))
+      .header('X-Content-Type-Options', 'nosniff');
+    return reply.send(createReadStream(join(context.store.assetsDir, track.fileId)));
+  });
+
+  app.delete('/api/soundboard/:id', async (request, reply) => {
+    if (!originAllowed(request)) return reply.code(403).send({ error: 'Origin not allowed.' });
+    const context = withContext(request, reply);
+    if (!context) return;
+    if (context.identity.role !== 'gm') {
+      return reply.code(403).send({ error: 'Удалять звуки из саундборда может только ведущий.' });
+    }
+    const { id } = request.params as { id: string };
+    const removed = context.store.deleteSoundboardTrack(id);
+    if (!removed) return reply.code(404).send({ error: 'Звук не найден.' });
+    await unlink(join(context.store.assetsDir, removed.fileId)).catch(() => undefined);
+    sendStateToRoom(context.room.id);
+    return reply.code(204).send();
+  });
+
   app.get('/ws', { websocket: true }, (socket, request) => {
     if (!originAllowed(request)) {
       socket.close(1008, 'Origin not allowed');
@@ -881,7 +996,65 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         if (!command || typeof command !== 'object' || Array.isArray(command)) throw new BoardCommandError('Некорректная команда.');
         const input = command as Record<string, unknown>;
         let updatedSheetId: string | undefined;
-        if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc' || input.type === 'dice:coc:attack' || input.type === 'dice:coc:sanity-damage' || input.type === 'dice:coc:sanity' || input.type === 'dice:coc:madness' || input.type === 'dice:coc:madness-resolve' || input.type === 'dice:coc:madness-summary' || input.type === 'dice:coc:madness-summary-resolve') {
+        let skipStateBroadcast = false;
+        if (input.type === 'soundboard:play') {
+          if (lease.store.roomSystem.id !== 'bleach-wtm') {
+            throw new BoardCommandError('Саундборд доступен только в системе Bleach-WTM.');
+          }
+          const trackId = typeof input.trackId === 'string' ? input.trackId : '';
+          const track = trackId ? lease.store.getSoundboardTrack(trackId) : undefined;
+          if (!track) throw new BoardCommandError('Выбранный звук не найден.');
+          const rateKey = `${roomId}:${liveIdentity.participantId}`;
+          const now = Date.now();
+          const last = soundboardCooldowns.get(rateKey) ?? 0;
+          if (now - last < SOUNDBOARD_COOLDOWN_MS) {
+            const waitSec = Math.ceil((SOUNDBOARD_COOLDOWN_MS - (now - last)) / 1000);
+            throw new BoardCommandError(`Подождите ${waitSec} сек. перед следующим запуском звука.`);
+          }
+          soundboardCooldowns.set(rateKey, now);
+          broadcastToRoom(roomId, {
+            type: 'soundboard:played',
+            trackId: track.id,
+            name: track.name,
+            actorId: liveIdentity.participantId,
+            actorName: liveIdentity.name,
+          });
+          skipStateBroadcast = true;
+        } else if (input.type === 'sheet:bleach:hand:raise') {
+          if (lease.store.roomSystem.id !== 'bleach-wtm') {
+            throw new BoardCommandError('Поднятие руки доступно только в системе Bleach-WTM.');
+          }
+          const sheetId = typeof input.sheetId === 'string' ? input.sheetId : '';
+          const targetSheet = sheetId ? lease.store.getSheet(sheetId) : undefined;
+          if (!targetSheet || targetSheet.systemId !== 'bleach-wtm') {
+            throw new BoardCommandError('Лист персонажа не найден.');
+          }
+          if (liveIdentity.role !== 'gm' && (targetSheet.kind !== 'character' || targetSheet.assignedPlayerId !== liveIdentity.participantId)) {
+            throw new BoardCommandError('Поднять руку можно только от имени назначенного вам персонажа.');
+          }
+          const rateKey = `${roomId}:${liveIdentity.participantId}`;
+          const now = Date.now();
+          const last = raiseHandCooldowns.get(rateKey) ?? 0;
+          if (now - last < RAISE_HAND_COOLDOWN_MS) {
+            const waitSec = Math.ceil((RAISE_HAND_COOLDOWN_MS - (now - last)) / 1000);
+            throw new BoardCommandError(`Подождите ${waitSec} сек. перед повторным поднятием руки.`);
+          }
+          raiseHandCooldowns.set(rateKey, now);
+          const placed = lease.store.getBoardTokens(lease.store.activeScene).find((entry) => entry.sheetId === targetSheet.id)
+            ?? lease.store.getBoardTokens(lease.store.activeScene === 'battle' ? 'board' : 'battle').find((entry) => entry.sheetId === targetSheet.id);
+          const assetId = placed?.assetId ?? targetSheet.portraitAssetId ?? null;
+          const characterName = targetSheet.characterName || 'Без имени';
+          broadcastToRoom(roomId, {
+            type: 'bleach:hand-raised',
+            sheetId: targetSheet.id,
+            characterName,
+            assetId,
+            urgent: input.urgent === true,
+            actorId: liveIdentity.participantId,
+            actorName: liveIdentity.name,
+          });
+          skipStateBroadcast = true;
+        } else if (input.type === 'dice:pbta' || input.type === 'dice:free' || input.type === 'dice:reroll' || input.type === 'dice:nechronica' || input.type === 'dice:bleach' || input.type === 'dice:coc' || input.type === 'dice:coc:attack' || input.type === 'dice:coc:sanity-damage' || input.type === 'dice:coc:sanity' || input.type === 'dice:coc:madness' || input.type === 'dice:coc:madness-resolve' || input.type === 'dice:coc:madness-summary' || input.type === 'dice:coc:madness-summary-resolve') {
           const entry = await createDiceRoll(lease.store, liveIdentity, input);
           lease.store.saveDiceRoll(entry);
           if (input.type === 'dice:coc:madness' || input.type === 'dice:coc:madness-resolve' || input.type === 'dice:coc:madness-summary' || input.type === 'dice:coc:madness-summary-resolve') result = entry;
@@ -920,8 +1093,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           executeBoardCommand(lease.store, liveIdentity, command);
         }
         socket.send(JSON.stringify({ type: 'command:result', requestId, ok: true, ...(result === undefined ? {} : { result }) }));
-        if (updatedSheetId) sendSheetUpdatedToRoom(roomId, updatedSheetId);
-        else sendStateToRoom(roomId);
+        if (!skipStateBroadcast) {
+          if (updatedSheetId) sendSheetUpdatedToRoom(roomId, updatedSheetId);
+          else sendStateToRoom(roomId);
+        }
       } catch (error) {
         const known = error instanceof BoardCommandError;
         const message = known ? error.message : 'Не удалось применить изменение.';

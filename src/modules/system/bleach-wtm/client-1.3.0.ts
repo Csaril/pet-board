@@ -51,7 +51,9 @@ import {
   defaultBleachWtmRollPresetOptions,
   type BleachWtmAbility,
   type BleachWtmAbilityFolder,
+  type BleachWtmCustomCounter,
   type BleachWtmEffectCostResource,
+  type BleachWtmPresetCustomCounterCost,
   type BleachWtmPresetEffectCost,
   type BleachWtmRollPreset,
   type BleachWtmRollPresetOptions,
@@ -159,12 +161,15 @@ export function createClientModule(): SystemClientModule {
     options: BleachWtmRollPresetOptions;
     reiatsuCost: number;
     effectCosts: BleachWtmPresetEffectCost[];
+    customCounterCosts: BleachWtmPresetCustomCounterCost[];
   } | undefined;
   let presetDialog: HTMLDialogElement | undefined;
   let presetErrorHost: HTMLElement | undefined;
   let expenseEditor: { id?: string; name: string; description: string; amount: number } | undefined;
   let effectEditor: { id?: string; name: string; description: string; source: string } | undefined;
   let showEffectForm = false;
+  let customCounterEditor: { id?: string; name: string; current: number; max: string } | undefined;
+  let showCustomCounterForm = false;
   let activeTabBody: HTMLElement | undefined;
   let activeTabBodyTab: Tab | undefined;
   const tabScrollPositions = new Map<string, number>();
@@ -1650,21 +1655,221 @@ export function createClientModule(): SystemClientModule {
     return grid;
   }
 
+  function renderCustomCounterEffect(
+    counter: BleachWtmCustomCounter,
+    options: SystemSheetRenderOptions,
+  ): HTMLElement {
+    const row = el('div', 'bleach-wtm-revancha-effect bleach-wtm-custom-counter');
+    const label = el('div', 'bleach-wtm-revancha-label');
+    label.append(
+      el('strong', 'bleach-wtm-revancha-title', counter.name),
+      el('span', 'bleach-wtm-revancha-note', counter.max !== null ? `Макс. ${counter.max}` : 'Пользовательский'),
+    );
+    row.append(label);
+    const ratio = counter.max !== null ? `${counter.current} / ${counter.max}` : String(counter.current);
+    row.append(el('span', 'bleach-wtm-revancha-ratio', ratio));
+
+    if (options.canEdit) {
+      const clampVal = (value: number): number => {
+        const clampedMin = Math.max(0, value);
+        return counter.max !== null ? Math.min(counter.max, clampedMin) : Math.min(BLEACH_WTM_LIMITS.statMax, clampedMin);
+      };
+      const commit = (value: number): void => {
+        const next = clampVal(value);
+        void sendOptimisticSheetCommand('sheet:bleach:custom-counter:update', { id: counter.id, current: next }, (draft) => {
+          const target = (draft.customCounters ?? []).find((entry) => entry.id === counter.id);
+          if (target) target.current = next;
+        });
+      };
+      const controls = el('div', 'bleach-wtm-revancha-controls');
+      const dec = el('button', 'secondary bleach-wtm-revancha-step-btn', '−');
+      dec.type = 'button';
+      dec.addEventListener('click', () => commit(counter.current - 1));
+      const direct = el('input', 'bleach-wtm-revancha-input');
+      direct.type = 'number';
+      direct.min = '0';
+      if (counter.max !== null) direct.max = String(counter.max);
+      direct.value = String(counter.current);
+      direct.setAttribute('aria-label', `${counter.name}: текущее значение`);
+      direct.addEventListener('change', () => {
+        const parsed = Number.parseInt(direct.value, 10);
+        commit(Number.isSafeInteger(parsed) ? parsed : counter.current);
+      });
+      const inc = el('button', 'secondary bleach-wtm-revancha-step-btn', '+');
+      inc.type = 'button';
+      inc.addEventListener('click', () => commit(counter.current + 1));
+      controls.append(dec, direct, inc);
+      row.append(controls);
+    }
+
+    if (options.editing) {
+      const editActions = el('div', 'bleach-wtm-custom-counter-actions');
+      const editBtn = el('button', 'secondary', 'Изм.');
+      editBtn.type = 'button';
+      editBtn.title = 'Изменить счётчик';
+      editBtn.addEventListener('click', () => {
+        showCustomCounterForm = true;
+        showEffectForm = false;
+        customCounterEditor = {
+          id: counter.id,
+          name: counter.name,
+          current: counter.current,
+          max: counter.max === null ? '' : String(counter.max),
+        };
+        rerender();
+      });
+      const delBtn = el('button', 'secondary danger-text bleach-wtm-effect-del', '×');
+      delBtn.type = 'button';
+      delBtn.title = 'Удалить счётчик';
+      delBtn.addEventListener('click', () => {
+        void sendSheetCommand('sheet:bleach:custom-counter:delete', { id: counter.id });
+      });
+      editActions.append(editBtn, delBtn);
+      row.append(editActions);
+    }
+    return row;
+  }
+
+  function renderQuincyNatureEffect(
+    data: BleachWtmV4SheetData,
+    derived: ReturnType<typeof calculateBleachWtmDerived>,
+    options: SystemSheetRenderOptions,
+  ): HTMLElement {
+    const row = el('div', 'bleach-wtm-revancha-effect bleach-wtm-quincy-nature');
+    const label = el('div', 'bleach-wtm-revancha-label');
+    label.append(
+      el('strong', 'bleach-wtm-revancha-title', 'Природа Квинси'),
+      el('span', 'bleach-wtm-revancha-note', `Контроль Реяцу: +${data.skills.reiatsuControl}`),
+    );
+    row.append(label);
+    if (options.canEdit) {
+      const btn = el('button', 'secondary bleach-wtm-quincy-absorb-btn', 'Поглощение Реяцу');
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        if (!currentSheet) return;
+        void services().commandResult('sheet:bleach:quincy-nature:absorb', {
+          sheetId: currentSheet.id,
+        }).then((result) => {
+          if (!result) return;
+          const payload = result as { restored?: number };
+          const restored = typeof payload.restored === 'number' ? payload.restored : 0;
+          services().message(
+            restored > 0
+              ? `Поглощение Реяцу: восстановлено ${restored} Реяцу.`
+              : `Поглощение Реяцу: восстановлено 0 (запас Реяцу уже максимальный: ${derived.maxReiatsu}).`,
+          );
+        });
+      });
+      row.append(btn);
+    }
+    return row;
+  }
+
   function renderEffectsBar(data: BleachWtmV4SheetData, options: SystemSheetRenderOptions): HTMLElement {
     const bar = el('section', 'bleach-wtm-effects-bar');
     const head = el('div', 'bleach-wtm-effects-head');
     head.append(el('span', 'bleach-wtm-effects-title', 'Особые эффекты'));
     if (options.editing) {
+      const headBtns = el('div', 'bleach-wtm-effects-head-actions');
+      const addCounterBtn = el('button', 'secondary bleach-wtm-effects-add', showCustomCounterForm && !customCounterEditor?.id ? 'Скрыть' : '＋ Счётчик');
+      addCounterBtn.type = 'button';
+      addCounterBtn.addEventListener('click', () => {
+        showCustomCounterForm = !(showCustomCounterForm && !customCounterEditor?.id);
+        showEffectForm = false;
+        customCounterEditor = showCustomCounterForm ? { name: '', current: 0, max: '' } : undefined;
+        rerender();
+      });
       const addBtn = el('button', 'secondary bleach-wtm-effects-add', showEffectForm ? 'Скрыть' : '＋ Эффект');
       addBtn.type = 'button';
       addBtn.addEventListener('click', () => {
         showEffectForm = !showEffectForm;
+        showCustomCounterForm = false;
         effectEditor = showEffectForm ? { name: '', description: '', source: '' } : undefined;
         rerender();
       });
-      head.append(addBtn);
+      headBtns.append(addCounterBtn, addBtn);
+      head.append(headBtns);
     }
     bar.append(head);
+
+    if (options.editing && showCustomCounterForm && customCounterEditor) {
+      const cEditor = customCounterEditor;
+      const form = el('div', 'bleach-wtm-inline-editor');
+      const nameInput = el('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = BLEACH_WTM_LIMITS.effectName;
+      nameInput.value = cEditor.name;
+      nameInput.placeholder = 'Название (например, Печати)';
+      nameInput.addEventListener('input', () => { cEditor.name = nameInput.value; });
+
+      const currentInput = el('input');
+      currentInput.type = 'number';
+      currentInput.min = '0';
+      currentInput.max = String(BLEACH_WTM_LIMITS.statMax);
+      currentInput.value = String(cEditor.current);
+      currentInput.addEventListener('input', () => {
+        const parsed = Number.parseInt(currentInput.value, 10);
+        cEditor.current = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+      });
+
+      const maxInput = el('input');
+      maxInput.type = 'number';
+      maxInput.min = '1';
+      maxInput.max = String(BLEACH_WTM_LIMITS.statMax);
+      maxInput.value = cEditor.max;
+      maxInput.placeholder = 'Без максимума';
+      maxInput.addEventListener('input', () => { cEditor.max = maxInput.value; });
+
+      const actions = el('div', 'bleach-wtm-inline-editor-actions');
+      const save = el('button', '', cEditor.id ? 'Сохранить' : 'Добавить');
+      save.type = 'button';
+      save.addEventListener('click', () => {
+        const trimmed = cEditor.name.trim();
+        if (!trimmed) {
+          services().message('Введите название счётчика.', true);
+          return;
+        }
+        const rawMax = cEditor.max.trim();
+        let maxVal: number | null = null;
+        if (rawMax !== '') {
+          const parsedMax = Number.parseInt(rawMax, 10);
+          if (!Number.isSafeInteger(parsedMax) || parsedMax < 1 || parsedMax > BLEACH_WTM_LIMITS.statMax) {
+            services().message('Максимум счётчика должен быть целым числом больше 0.', true);
+            return;
+          }
+          maxVal = parsedMax;
+        }
+        const promise = cEditor.id
+          ? sendSheetCommand('sheet:bleach:custom-counter:update', {
+              id: cEditor.id,
+              name: trimmed,
+              current: cEditor.current,
+              max: maxVal,
+            })
+          : sendSheetCommand('sheet:bleach:custom-counter:create', {
+              name: trimmed,
+              current: cEditor.current,
+              max: maxVal,
+            });
+        void promise.then((ok) => {
+          if (ok) {
+            showCustomCounterForm = false;
+            customCounterEditor = undefined;
+            rerender();
+          }
+        });
+      });
+      const cancel = el('button', 'secondary', 'Отмена');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => {
+        showCustomCounterForm = false;
+        customCounterEditor = undefined;
+        rerender();
+      });
+      actions.append(save, cancel);
+      form.append(labeled('Название', nameInput), labeled('Текущее', currentInput), labeled('Максимум (необяз.)', maxInput), actions);
+      bar.append(form);
+    }
 
     if (options.editing && showEffectForm && effectEditor) {
       const editor = effectEditor;
@@ -1728,14 +1933,17 @@ export function createClientModule(): SystemClientModule {
     const hasGinto = bleachWtmHasGinto(data);
     const hasAwakenings = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueFirstTransformation)
       || bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.inoueSecondTransformation);
-    if (!data.effects.length && !hasRevancha && !hasCombo && !hasDragonScales && !hasGinto && !hasAwakenings) {
+    const hasQuincyNature = bleachWtmHasMechanic(data.abilities, BLEACH_WTM_MECHANIC_IDS.ishidaQuincyNature);
+    const customCounters = data.customCounters ?? [];
+    if (!data.effects.length && !customCounters.length && !hasRevancha && !hasCombo && !hasDragonScales && !hasGinto && !hasAwakenings && !hasQuincyNature) {
       bar.append(el('p', 'bleach-wtm-effects-empty', 'Нет активных эффектов'));
       return bar;
     }
 
+    const derivedEffects = calculateBleachWtmDerived(data);
     const list = el('div', 'bleach-wtm-effects-list');
     if (hasRevancha) {
-      list.append(renderRevanchaEffect(data, calculateBleachWtmDerived(data), options));
+      list.append(renderRevanchaEffect(data, derivedEffects, options));
     }
     if (hasCombo) {
       list.append(renderComboEffect(data, options));
@@ -1748,6 +1956,12 @@ export function createClientModule(): SystemClientModule {
     }
     if (hasAwakenings) {
       list.append(renderAwakeningsEffect(data, options));
+    }
+    if (hasQuincyNature) {
+      list.append(renderQuincyNatureEffect(data, derivedEffects, options));
+    }
+    for (const counter of customCounters) {
+      list.append(renderCustomCounterEffect(counter, options));
     }
     for (const effect of data.effects) {
       const chip = el('div', 'bleach-wtm-effect-chip');
@@ -2258,61 +2472,105 @@ export function createClientModule(): SystemClientModule {
       'Списывается с текущих счётчиков листа при использовании пресета. Значение в пресете не сохраняется.',
     ));
     const availableEffectCosts = availableEffectCostResources(data);
-    if (!availableEffectCosts.length) {
+    const customCounters = data.customCounters ?? [];
+    const customById = new Map(customCounters.map((counter) => [counter.id, counter]));
+    editor.customCounterCosts = editor.customCounterCosts.filter((cost) => customById.has(cost.counterId));
+    const totalAvailableSlots = availableEffectCosts.length + customCounters.length;
+    const totalUsedSlots = editor.effectCosts.length + editor.customCounterCosts.length;
+    if (!totalAvailableSlots) {
       effectCostBox.append(el('p', 'panel-note', 'На листе нет доступных счётчиков особых эффектов.'));
     } else {
       const effectSlots = el('div', 'bleach-wtm-preset-effect-slots');
-      editor.effectCosts.forEach((cost, index) => {
+      const allOptions: Array<{ key: string; label: string }> = [
+        ...availableEffectCosts.map((resource) => ({ key: `sys:${resource}`, label: BLEACH_WTM_EFFECT_COST_LABELS[resource] })),
+        ...customCounters.map((counter) => ({ key: `custom:${counter.id}`, label: counter.name })),
+      ];
+      const usedKeys = new Set([
+        ...editor.effectCosts.map((entry) => `sys:${entry.resource}`),
+        ...editor.customCounterCosts.map((entry) => `custom:${entry.counterId}`),
+      ]);
+      const appendSlotRow = (
+        currentKey: string,
+        amount: number,
+        label: string,
+        onKeyChange: (nextKey: string) => void,
+        onAmountChange: (value: number) => void,
+        onRemove: () => void,
+      ): void => {
         const row = el('div', 'bleach-wtm-preset-effect-slot');
         const select = document.createElement('select');
         select.title = 'Счётчик особого эффекта';
         select.setAttribute('aria-label', 'Счётчик особого эффекта');
-        for (const resource of availableEffectCosts) {
-          if (resource !== cost.resource && editor.effectCosts.some((entry) => entry.resource === resource)) continue;
+        for (const opt of allOptions) {
+          if (opt.key !== currentKey && usedKeys.has(opt.key)) continue;
           const option = document.createElement('option');
-          option.value = resource;
-          option.textContent = BLEACH_WTM_EFFECT_COST_LABELS[resource];
-          option.selected = resource === cost.resource;
+          option.value = opt.key;
+          option.textContent = opt.label;
+          option.selected = opt.key === currentKey;
           select.append(option);
         }
-        select.value = cost.resource;
-        select.addEventListener('change', () => {
-          if (!availableEffectCosts.includes(select.value as BleachWtmEffectCostResource)) return;
-          editor.effectCosts[index] = {
-            ...editor.effectCosts[index]!,
-            resource: select.value as BleachWtmEffectCostResource,
-          };
-          refresh();
-        });
-        const amountInput = buildPresetNumberInput(
-          cost.amount,
-          1,
-          BLEACH_WTM_LIMITS.statMax,
-          (value) => { cost.amount = value; },
-        );
-        amountInput.title = `Сколько «${BLEACH_WTM_EFFECT_COST_LABELS[cost.resource]}» списать при использовании`;
-        amountInput.setAttribute('aria-label', `Количество: ${BLEACH_WTM_EFFECT_COST_LABELS[cost.resource]}`);
+        select.value = currentKey;
+        select.addEventListener('change', () => onKeyChange(select.value));
+        const amountInput = buildPresetNumberInput(amount, 1, BLEACH_WTM_LIMITS.statMax, onAmountChange);
+        amountInput.title = `Сколько «${label}» списать при использовании`;
+        amountInput.setAttribute('aria-label', `Количество: ${label}`);
         const remove = el('button', 'bleach-wtm-preset-effect-remove', '×');
         remove.type = 'button';
         remove.title = 'Удалить расход';
         remove.setAttribute('aria-label', 'Удалить расход счётчика');
-        remove.addEventListener('click', () => {
-          editor.effectCosts.splice(index, 1);
-          refresh();
-        });
+        remove.addEventListener('click', onRemove);
         row.append(select, amountInput, remove);
         effectSlots.append(row);
+      };
+
+      const switchSlotKey = (kind: 'sys' | 'custom', index: number, nextKey: string): void => {
+        const currentAmount = kind === 'sys' ? editor.effectCosts[index]!.amount : editor.customCounterCosts[index]!.amount;
+        if (kind === 'sys') editor.effectCosts.splice(index, 1);
+        else editor.customCounterCosts.splice(index, 1);
+        if (nextKey.startsWith('sys:')) {
+          const res = nextKey.slice(4) as BleachWtmEffectCostResource;
+          if (availableEffectCosts.includes(res)) editor.effectCosts.push({ resource: res, amount: currentAmount });
+        } else if (nextKey.startsWith('custom:')) {
+          const cid = nextKey.slice(7);
+          if (customById.has(cid)) editor.customCounterCosts.push({ counterId: cid, amount: currentAmount });
+        }
+        refresh();
+      };
+
+      editor.effectCosts.forEach((cost, index) => {
+        appendSlotRow(
+          `sys:${cost.resource}`,
+          cost.amount,
+          BLEACH_WTM_EFFECT_COST_LABELS[cost.resource],
+          (nextKey) => switchSlotKey('sys', index, nextKey),
+          (val) => { cost.amount = val; },
+          () => { editor.effectCosts.splice(index, 1); refresh(); },
+        );
+      });
+      editor.customCounterCosts.forEach((cost, index) => {
+        const counter = customById.get(cost.counterId);
+        if (!counter) return;
+        appendSlotRow(
+          `custom:${cost.counterId}`,
+          cost.amount,
+          counter.name,
+          (nextKey) => switchSlotKey('custom', index, nextKey),
+          (val) => { cost.amount = val; },
+          () => { editor.customCounterCosts.splice(index, 1); refresh(); },
+        );
       });
       effectCostBox.append(effectSlots);
       const add = el('button', 'secondary bleach-wtm-preset-effect-add', '＋ Добавить расход');
       add.type = 'button';
-      add.disabled = editor.effectCosts.length >= availableEffectCosts.length;
+      add.disabled = totalUsedSlots >= totalAvailableSlots;
       add.addEventListener('click', () => {
-        const unused = availableEffectCosts.find(
-          (resource) => !editor.effectCosts.some((cost) => cost.resource === resource),
-        );
+        const unused = allOptions.find((opt) => !usedKeys.has(opt.key));
         if (!unused) return;
-        editor.effectCosts.push({ resource: unused, amount: 1 });
+        if (unused.key.startsWith('sys:')) {
+          editor.effectCosts.push({ resource: unused.key.slice(4) as BleachWtmEffectCostResource, amount: 1 });
+        } else {
+          editor.customCounterCosts.push({ counterId: unused.key.slice(7), amount: 1 });
+        }
         refresh();
       });
       effectCostBox.append(add);
@@ -2569,6 +2827,26 @@ export function createClientModule(): SystemClientModule {
       usedEffectCosts.add(cost.resource);
       effectCosts.push({ resource: cost.resource, amount: cost.amount });
     }
+    const customCounterCosts: BleachWtmPresetCustomCounterCost[] = [];
+    const customById = new Map((data.customCounters ?? []).map((entry) => [entry.id, entry]));
+    const usedCustomIds = new Set<string>();
+    for (const cost of editor.customCounterCosts) {
+      const counter = customById.get(cost.counterId);
+      if (!counter) {
+        showPresetError('Пользовательский счётчик больше не доступен на листе. Удалите этот расход.');
+        return false;
+      }
+      if (usedCustomIds.has(cost.counterId)) {
+        showPresetError(`Счётчик «${counter.name}» указан в пресете более одного раза.`);
+        return false;
+      }
+      if (!Number.isSafeInteger(cost.amount) || cost.amount < 1 || cost.amount > BLEACH_WTM_LIMITS.statMax) {
+        showPresetError(`Количество для «${counter.name}» должно быть целым положительным числом.`);
+        return false;
+      }
+      usedCustomIds.add(cost.counterId);
+      customCounterCosts.push({ counterId: cost.counterId, amount: cost.amount });
+    }
     const payload = {
       name,
       abilityIds,
@@ -2577,6 +2855,7 @@ export function createClientModule(): SystemClientModule {
       options,
       reiatsuCost: editor.reiatsuCost,
       effectCosts,
+      customCounterCosts,
       quincyTechniqueIds: editor.rollType === 'attack'
         && bleachWtmHasQuincyCombatStyle(data.abilities)
         ? [...new Set(editor.quincyTechniqueIds)].filter((id) =>
@@ -2618,6 +2897,7 @@ export function createClientModule(): SystemClientModule {
           options: { ...defaultBleachWtmRollPresetOptions(), ...preset.options },
           reiatsuCost: preset.reiatsuCost ?? 0,
           effectCosts: (preset.effectCosts ?? []).map((cost) => ({ ...cost })),
+          customCounterCosts: (preset.customCounterCosts ?? []).map((cost) => ({ ...cost })),
         }
       : {
           name: '',
@@ -2628,6 +2908,7 @@ export function createClientModule(): SystemClientModule {
           options: defaultBleachWtmRollPresetOptions(),
           reiatsuCost: 0,
           effectCosts: [],
+          customCounterCosts: [],
         };
     sanitizePresetOptions(data, presetEditor);
 
@@ -2739,6 +3020,15 @@ export function createClientModule(): SystemClientModule {
         'span',
         'bleach-wtm-preset-effect-badge',
         `${BLEACH_WTM_EFFECT_COST_LABELS[cost.resource]} −${cost.amount}`,
+      ));
+    }
+    for (const cost of preset.customCounterCosts ?? []) {
+      const counter = (data.customCounters ?? []).find((entry) => entry.id === cost.counterId);
+      if (!counter) continue;
+      badges.append(el(
+        'span',
+        'bleach-wtm-preset-effect-badge',
+        `${counter.name} −${cost.amount}`,
       ));
     }
     titleWrap.append(badges);

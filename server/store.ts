@@ -1,7 +1,8 @@
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
+import type { SoundboardTrack } from '../src/shared/board.js';
 import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaRollDetails, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
 import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
@@ -538,6 +539,18 @@ export class RoomStore {
         free_stretch INTEGER NOT NULL DEFAULT 0 CHECK (free_stretch IN (0, 1))
       );
       CREATE INDEX IF NOT EXISTS board_objects_layer_order ON board_objects(layer_id, order_index);
+      CREATE TABLE IF NOT EXISTS soundboard_tracks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        file_id TEXT NOT NULL,
+        mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS soundboard_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS board_objects_asset ON board_objects(asset_id);
       CREATE TABLE IF NOT EXISTS board_shapes (
         id TEXT PRIMARY KEY,
@@ -2784,6 +2797,7 @@ export class RoomStore {
       personalNotes: this.listPersonalNotes(identity),
       catalog,
       bleachCatalog,
+      ...(roomSystem.id === BLEACH_SYSTEM_ID ? { soundboard: this.getSoundboardTracks() } : {}),
     };
     if (role === 'gm') {
       return battleSupported
@@ -2795,6 +2809,64 @@ export class RoomStore {
     memo.readableAssetIds = this.readableAssetIdsForSnapshot(identity, activeScene, memo, catalog, bleachCatalog);
     const availableAssets = assets.filter((asset) => this.canReadAsset(asset.id, identity, activeScene, memo));
     return { ...common, availableAssets };
+  }
+
+  getSoundboardTracks(): SoundboardTrack[] {
+    this.ensureBleachSoundboardSeeded();
+    const rows = this.db.prepare('SELECT id, name, file_id, mime_type, size, created_at FROM soundboard_tracks ORDER BY created_at ASC, rowid ASC')
+      .all() as Array<{ id: string; name: string; file_id: string; mime_type: string; size: number; created_at: string }>;
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      fileId: row.file_id,
+      mimeType: 'audio/mpeg',
+      size: row.size,
+      createdAt: row.created_at,
+    }));
+  }
+  getSoundboardTrack(id: string): SoundboardTrack | undefined {
+    this.ensureBleachSoundboardSeeded();
+    const row = this.db.prepare('SELECT id, name, file_id, mime_type, size, created_at FROM soundboard_tracks WHERE id = ?')
+      .get(id) as { id: string; name: string; file_id: string; mime_type: string; size: number; created_at: string } | undefined;
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      name: row.name,
+      fileId: row.file_id,
+      mimeType: 'audio/mpeg',
+      size: row.size,
+      createdAt: row.created_at,
+    };
+  }
+  createSoundboardTrack(track: Omit<SoundboardTrack, 'createdAt'>): SoundboardTrack {
+    this.db.prepare('INSERT INTO soundboard_tracks (id, name, file_id, mime_type, size) VALUES (@id, @name, @fileId, @mimeType, @size)')
+      .run(track);
+    return this.getSoundboardTrack(track.id)!;
+  }
+  deleteSoundboardTrack(id: string): SoundboardTrack | undefined {
+    const existing = this.getSoundboardTrack(id);
+    if (!existing) return undefined;
+    this.db.prepare('DELETE FROM soundboard_tracks WHERE id = ?').run(id);
+    return existing;
+  }
+  private ensureBleachSoundboardSeeded(): void {
+    const active = this.fixedSystem;
+    if (!active || active.id !== BLEACH_SYSTEM_ID) return;
+    const seeded = this.db.prepare("SELECT value FROM soundboard_meta WHERE key = 'bleach_soundboard_seeded'").get() as { value: string } | undefined;
+    if (seeded) return;
+    this.db.prepare("INSERT OR REPLACE INTO soundboard_meta (key, value) VALUES ('bleach_soundboard_seeded', '1')").run();
+    const samplePath = join(process.cwd(), 'Awkward Moment - QuickSounds.com.mp3');
+    if (!existsSync(samplePath)) return;
+    try {
+      const bytes = readFileSync(samplePath);
+      const fileId = `sb-${randomUUID()}.mp3`;
+      mkdirSync(this.assetsDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(this.assetsDir, fileId), bytes, { mode: 0o600 });
+      this.db.prepare('INSERT INTO soundboard_tracks (id, name, file_id, mime_type, size) VALUES (?, ?, ?, ?, ?)')
+        .run(randomUUID(), 'Awkward Moment', fileId, 'audio/mpeg', bytes.length);
+    } catch {
+      // Non-fatal if sample file is unreadable in a test sandbox.
+    }
   }
 
   backup(path: string): Promise<Database.BackupMetadata> { return this.db.backup(path); }
