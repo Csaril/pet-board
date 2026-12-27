@@ -7709,34 +7709,6 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   height: 26px;
 }
 
-.floating-panel-resize-handle {
-  position: relative;
-  flex: 0 0 8px;
-  height: 8px;
-  cursor: ns-resize;
-  touch-action: none;
-  border-top: 1px solid var(--border-subtle);
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--border-subtle) 55%, transparent));
-}
-.floating-panel-resize-handle::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 32px;
-  height: 2px;
-  transform: translate(-50%, -50%);
-  border-radius: 999px;
-  background: var(--border-strong);
-  opacity: .55;
-}
-.floating-panel-resize-handle:hover::after {
-  opacity: 1;
-}
-.is-compact-sheet .floating-panel-resize-handle,
-.is-collapsed .floating-panel-resize-handle {
-  display: none;
-}
 .floating-sheet-panel.is-collapsed,
 .floating-dice-panel.is-collapsed {
   height: auto !important;
@@ -7762,15 +7734,6 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   margin: 0;
   padding: 0 6px;
   font-size: 10px;
-}
-.bleach-wtm-quincy-absorb-btn {
-  flex: 0 0 auto;
-  width: auto;
-  height: 25px;
-  margin: 0;
-  padding: 0 8px;
-  font-size: 10.5px;
-  font-weight: 600;
 }
 
 /* Мини-листы и CoC-сайдбар никогда не должны обрезаться от resize полного окна */
@@ -7965,7 +7928,7 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   width: auto;
   color: inherit;
   text-align: left;
-}f
+}
 .hand-raise-urgent-item {
   color: var(--danger-text);
 }
