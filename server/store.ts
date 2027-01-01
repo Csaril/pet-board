@@ -1205,6 +1205,13 @@ export class RoomStore {
       .run(id, version, JSON.stringify(id === null ? {} : config));
   }
 
+  updateSystemConfig(config: Record<string, unknown>): void {
+    const row = this.db.prepare('SELECT system_fixed FROM room WHERE id = 1').get() as { system_fixed: number } | undefined;
+    if (Number(row?.system_fixed) !== 1) throw new Error('ROOM_SYSTEM_NOT_FIXED');
+    this.db.prepare("UPDATE room SET module_config_json = ? WHERE id = 1")
+      .run(JSON.stringify(config));
+  }
+
   private migrateRoomSystem(): void {
     const row = this.db.prepare(`SELECT active_system_id, active_system_version, system_id, system_version, system_fixed
       FROM room WHERE id = 1`).get() as {

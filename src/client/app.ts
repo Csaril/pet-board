@@ -197,6 +197,8 @@ const topbarToolsToggle = select<HTMLButtonElement>('#topbar-tools-toggle');
 const topbarToolsMenu = select<HTMLElement>('#topbar-tools-menu');
 const topbarToolsStatic = select<HTMLElement>('#topbar-tools-static');
 const topbarSettingsToggle = select<HTMLButtonElement>('#topbar-settings-toggle');
+const pbtaHackControl = select<HTMLElement>('#pbta-hack-control');
+const pbtaHackSelect = select<HTMLSelectElement>('#pbta-hack-select');
 const systemCatalogOpen = select<HTMLButtonElement>('#system-catalog-open');
 const soundboardPanel = select<HTMLElement>('#soundboard-panel');
 const soundboardToggle = select<HTMLButtonElement>('#soundboard-toggle');
@@ -599,7 +601,7 @@ const boardRevision = new BoardRevision();
 
 /** Systems whose sheet owns a room-asset gallery with per-image crops. */
 function sheetUsesGallery(sheet: { systemId?: string } | undefined): boolean {
-  return sheet?.systemId === 'bleach-wtm' || sheet?.systemId === 'nechronica';
+  return sheet?.systemId === 'bleach-wtm' || sheet?.systemId === 'nechronica' || sheet?.systemId === 'pbta-2d6';
 }
 
 /** Crop-only portion of sheet data, used to refresh lists after a crop edit. */
@@ -1048,6 +1050,7 @@ function runtimeSystemInfo(system: RoomMessage['system']): SystemRuntimeInfo | u
     id: system.id,
     version: system.version,
     name: metadata?.name ?? system.name ?? system.id,
+    config: system.config,
     capabilities: {
       battleMap: metadata?.capabilities.battleMap === true,
       tokens: metadata?.capabilities.tokens === true,
@@ -1064,8 +1067,8 @@ function currentSystemRoomView(): SystemRoomView {
   return {
     roomId: currentRoomId,
     system: roomState
-      ? runtimeSystemInfo(roomState.system) ?? { id: '', version: '', name: '', capabilities: { battleMap: false, tokens: false } }
-      : { id: '', version: '', name: '', capabilities: { battleMap: false, tokens: false } },
+      ? runtimeSystemInfo(roomState.system) ?? { id: '', version: '', name: '', config: {}, capabilities: { battleMap: false, tokens: false } }
+      : { id: '', version: '', name: '', config: {}, capabilities: { battleMap: false, tokens: false } },
     participants: (roomState?.participants ?? []).map((participant) => ({
       participantId: participant.participantId,
       name: participant.name,
@@ -3050,6 +3053,7 @@ function updateBoard(state: RoomMessage) {
   updateDrawingAvailability();
   scheduleTopbarLayout();
   updateBattleControls();
+  syncPbtAHackControl();
   syncPlayerPovUi();
   renderLayers();
   renderAssets();
@@ -3548,6 +3552,20 @@ function syncPlayerPovUi(): void {
   drawObjects();
   scheduleTopbarLayout();
 }
+
+function syncPbtAHackControl(): void {
+  const pbta = roomState?.system.fixed && roomState.system.id === 'pbta-2d6';
+  pbtaHackControl.hidden = !pbta || identity?.role !== 'gm';
+  if (!pbta) return;
+  const hack = roomState?.system.config?.hack;
+  pbtaHackSelect.value = hack === 'potteriana' ? 'potteriana' : 'cosmoopera';
+}
+
+pbtaHackSelect.addEventListener('change', () => {
+  if (identity?.role !== 'gm' || roomState?.system.id !== 'pbta-2d6') return;
+  const config = { ...(roomState.system.config ?? {}), hack: pbtaHackSelect.value };
+  void runCommand('room:system:config:set', { config });
+});
 
 function updateBattleControls(): void {
   const enabled = Boolean(identity && roomState && identity.role === 'gm' && roomState.system.capabilities.battleMap);

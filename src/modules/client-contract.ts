@@ -15,6 +15,7 @@ export interface SystemRuntimeInfo {
   id: string;
   version: string;
   name: string;
+  config?: Record<string, unknown>;
   capabilities: { battleMap: boolean; tokens: boolean };
 }
 

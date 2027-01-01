@@ -34,7 +34,7 @@ const gm: Identity = { participantId: 'gm-1', name: 'Keeper', role: 'gm' };
 const runtime = (id: string, version: string) => {
   const metadata = findSystemMetadata(id, version);
   assert.ok(metadata);
-  return { id, version, name: metadata.name, capabilities: { ...metadata.capabilities } };
+  return { id, version, name: metadata.name, config: {}, capabilities: { ...metadata.capabilities } };
 };
 
 function deferred<T>() {
@@ -88,7 +88,7 @@ test('system metadata is trusted, exact and contains no implementation imports',
     version: '1.0.0',
     name: 'PbtA',
     sheetSchemaVersion: 1,
-    capabilities: { battleMap: false, tokens: false },
+    capabilities: { battleMap: false, tokens: true },
   });
   assert.deepEqual(findSystemMetadata('nechronica', '1.0.0')?.capabilities, { battleMap: true, tokens: true });
 });

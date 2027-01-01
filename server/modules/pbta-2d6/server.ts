@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { CharacterSheet, DiceRollEntry } from '../../../src/shared/board.js';
+import type { ImageCrop } from '../../../src/shared/board.js';
 import { abilityEventSummary } from '../../../src/shared/ability-history.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../../../src/shared/fonts.js';
 import type { BoardFontFamily, SheetCharacteristicKey } from '../../../src/shared/board.js';
-import { defaultPbtACharacteristics, isPbtACharacteristicKey, pbtaSheetSchema } from '../../../src/modules/system/pbta-2d6/schema.js';
+import { defaultPbtACharacteristics, getPbtAHackConfig, isPbtACharacteristicKey, pbtaSheetSchema } from '../../../src/modules/system/pbta-2d6/schema.js';
 import { calculatePbtARoll, type SituationalModifier } from '../../../src/modules/system/pbta-2d6/roll.js';
 import { BoardCommandError, SYSTEM_MISMATCH } from '../../board.js';
 import type { RoomStore, Identity } from '../../store.js';
@@ -19,6 +20,49 @@ const SYSTEM_VERSION = '1.0.0';
 const MAX_VALUE = 1_000_000_000;
 const CHARACTERISTIC_LIMIT = 1000;
 const owns = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key);
+
+interface PbtASpecialEntry {
+  id: string;
+  name: string;
+  description: string;
+  assetId: string | null;
+  orderIndex: number;
+}
+
+interface PbtASheetData {
+  specialEntries: PbtASpecialEntry[];
+  images: Array<{ id: string; assetId: string; crop: ImageCrop | null }>;
+}
+
+function pbtASheetData(sheet: CharacterSheet): PbtASheetData {
+  const raw = sheet.systemData && typeof sheet.systemData === 'object'
+    ? sheet.systemData as Partial<PbtASheetData>
+    : {};
+  const specialEntries = Array.isArray(raw.specialEntries)
+    ? raw.specialEntries.filter((entry): entry is PbtASpecialEntry =>
+      Boolean(entry && typeof entry === 'object' && typeof (entry as PbtASpecialEntry).id === 'string'))
+      .map((entry, index) => ({
+        id: entry.id,
+        name: typeof entry.name === 'string' ? entry.name : '',
+        description: typeof entry.description === 'string' ? entry.description : '',
+        assetId: typeof entry.assetId === 'string' ? entry.assetId : null,
+        orderIndex: typeof entry.orderIndex === 'number' ? entry.orderIndex : index,
+      }))
+    : [];
+  const images = Array.isArray(raw.images)
+    ? raw.images.filter((entry): entry is { id: string; assetId: string; crop: ImageCrop | null } =>
+      Boolean(entry && typeof entry === 'object' && typeof entry.id === 'string' && typeof entry.assetId === 'string'))
+      .map((entry) => ({ id: entry.id, assetId: entry.assetId, crop: entry.crop && typeof entry.crop === 'object' ? entry.crop : null }))
+    : [];
+  return { specialEntries, images };
+}
+
+function requireSpecialEntry(sheet: CharacterSheet, value: unknown): PbtASpecialEntry {
+  const id = text(value, 'ID особой записи', 64);
+  const entry = pbtASheetData(sheet).specialEntries.find((candidate) => candidate.id === id);
+  if (!entry) throw new BoardCommandError('Особая запись не найдена.');
+  return entry;
+}
 
 function text(value: unknown, label: string, maxLength: number, allowEmpty = false): string {
   if (typeof value !== 'string') throw new BoardCommandError(`${label}: ожидается текст.`);
@@ -186,7 +230,9 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
       if (!sheet.assignedPlayerId || sheet.assignedPlayerId !== characterOwnerId || sheet.assignedPlayerId !== actor.participantId) {
         throw new BoardCommandError('Лист персонажа не назначен участнику броска.');
       }
-      const characteristic = pbtaSheetSchema.characteristics.find((entry) => entry.name === characteristicName);
+      const hack = getPbtAHackConfig(store.roomSystem.config.hack);
+      const characteristic = pbtaSheetSchema.characteristics.find((entry) =>
+        entry.name === characteristicName || hack.characteristicNames[entry.key] === characteristicName);
       if (!characteristic || sheet.characteristics[characteristic.key] !== bonus) {
         throw new BoardCommandError('Бонус не совпадает со значением характеристики в листе персонажа.');
       }
@@ -228,6 +274,141 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
 function executeSheetCommand(context: SystemSheetCommandContext): boolean {
   const { store, identity, command, sheet } = context;
   switch (command.type) {
+    case 'sheet:pbta:special:reference': {
+      requirePbtASheet(sheet);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'sheetId', 'id'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда применения особой записи.');
+      }
+      const entry = requireSpecialEntry(sheet, command.id);
+      const characterName = sheet.characterName || sheet.assignedPlayerName || sheet.creatorName || 'Без имени';
+      store.saveDiceRoll({
+        id: randomUUID(),
+        authorId: identity.participantId,
+        authorName: identity.name,
+        actorId: sheet.assignedPlayerId ?? identity.participantId,
+        actorName: sheet.assignedPlayerName ?? identity.name,
+        createdAt: new Date().toISOString(),
+        kind: 'ability-use',
+        systemId: SYSTEM_ID,
+        systemVersion: SYSTEM_VERSION,
+        dice: [],
+        keptDice: [],
+        discardedDie: null,
+        characteristicName: null,
+        characterId: sheet.id,
+        characterOwnerId: sheet.assignedPlayerId,
+        characteristicBonus: null,
+        situationalModifier: 0,
+        disadvantage: false,
+        sides: null,
+        total: 0,
+        category: null,
+        critical: null,
+        rerollOf: null,
+        abilityId: entry.id,
+        abilitySheetId: sheet.id,
+        abilityCharacterName: characterName,
+        abilityName: entry.name || 'Без названия',
+        abilityAssetId: entry.assetId,
+        abilitySummary: abilityEventSummary(entry.description),
+        abilityDescription: entry.description,
+        abilityFontFamily: DEFAULT_BOARD_FONT,
+      });
+      return true;
+    }
+    case 'sheet:pbta:special:create': {
+      requirePbtASheet(sheet);
+      if (Object.keys(command).some((key) => !['type', 'requestId', 'sheetId', 'name', 'description', 'assetId'].includes(key))) {
+        throw new BoardCommandError('Некорректная команда особой записи.');
+      }
+      const data = pbtASheetData(sheet);
+      const entry: PbtASpecialEntry = {
+        id: randomUUID(),
+        name: command.name === undefined ? 'Новая запись' : text(command.name, 'Название особой записи', 80),
+        description: command.description === undefined ? '' : text(command.description, 'Описание особой записи', 8000, true),
+        assetId: command.assetId === undefined ? null : accessibleAssetId(command.assetId, store, identity, 'Изображение особой записи'),
+        orderIndex: data.specialEntries.length,
+      };
+      data.specialEntries.push(entry);
+      store.updateSheetSystemData(sheet.id, data);
+      return true;
+    }
+    case 'sheet:pbta:special:update': {
+      requirePbtASheet(sheet);
+      const entry = requireSpecialEntry(sheet, command.id);
+      const changes = changesObject(command.changes, new Set(['name', 'description', 'assetId']), 'Изменения особой записи');
+      const data = pbtASheetData(sheet);
+      const target = data.specialEntries.find((candidate) => candidate.id === entry.id);
+      if (!target) throw new BoardCommandError('Особая запись не найдена.');
+      if (owns(changes, 'name')) target.name = text(changes.name, 'Название особой записи', 80);
+      if (owns(changes, 'description')) target.description = text(changes.description, 'Описание особой записи', 8000, true);
+      if (owns(changes, 'assetId')) target.assetId = accessibleAssetId(changes.assetId, store, identity, 'Изображение особой записи');
+      store.updateSheetSystemData(sheet.id, data);
+      return true;
+    }
+    case 'sheet:pbta:special:delete': {
+      requirePbtASheet(sheet);
+      const entry = requireSpecialEntry(sheet, command.id);
+      const data = pbtASheetData(sheet);
+      data.specialEntries = data.specialEntries.filter((candidate) => candidate.id !== entry.id);
+      data.specialEntries.forEach((candidate, index) => { candidate.orderIndex = index; });
+      store.updateSheetSystemData(sheet.id, data);
+      return true;
+    }
+    case 'sheet:pbta:special:reorder': {
+      requirePbtASheet(sheet);
+      const data = pbtASheetData(sheet);
+      const ids = orderedIds(command.ids, data.specialEntries.map((entry) => entry.id), 'Порядок особых записей');
+      const byId = new Map(data.specialEntries.map((entry) => [entry.id, entry]));
+      data.specialEntries = ids.map((id, index) => ({ ...byId.get(id)!, orderIndex: index }));
+      store.updateSheetSystemData(sheet.id, data);
+      return true;
+    }
+    case 'sheet:pbta:image:set': {
+      requirePbtASheet(sheet);
+      if (!Array.isArray(command.assetIds) || command.assetIds.some((id) => typeof id !== 'string')) {
+        throw new BoardCommandError('Некорректный список изображений портрета.');
+      }
+      const ids = command.assetIds as string[];
+      if (ids.length > 12) throw new BoardCommandError('Слишком много изображений портрета.');
+      const data = pbtASheetData(sheet);
+      data.images = ids.map((assetId) => {
+        if (!store.getAsset(assetId) || !store.canReadAsset(assetId, identity)) {
+          throw new BoardCommandError('Изображение портрета недоступно.');
+        }
+        const existing = data.images.find((entry) => entry.assetId === assetId);
+        return existing ?? { id: randomUUID(), assetId, crop: null };
+      });
+      const selectedAssetId = typeof command.selectedAssetId === 'string' ? command.selectedAssetId : ids[0] ?? null;
+      if (selectedAssetId !== null && !ids.includes(selectedAssetId)) throw new BoardCommandError('Активное изображение портрета отсутствует в галерее.');
+      store.updateSheet(sheet.id, { portraitAssetId: selectedAssetId });
+      store.updateSheetSystemData(sheet.id, data);
+      return true;
+    }
+    case 'sheet:pbta:image:crop': {
+      requirePbtASheet(sheet);
+      if (typeof command.assetId !== 'string') throw new BoardCommandError('Укажите изображение портрета.');
+      const crop = command.crop === null ? null : objectValue(command.crop, 'Кадрирование портрета');
+      let parsedCrop: ImageCrop | null = null;
+      if (crop) {
+        if (typeof crop.x !== 'number' || typeof crop.y !== 'number' || typeof crop.zoom !== 'number') throw new BoardCommandError('Некорректное кадрирование портрета.');
+        parsedCrop = {
+          x: Math.max(0, Math.min(1, crop.x)),
+          y: Math.max(0, Math.min(1, crop.y)),
+          zoom: Math.max(1, Math.min(4, crop.zoom)),
+        };
+      }
+      const data = pbtASheetData(sheet);
+      let image = data.images.find((entry) => entry.assetId === command.assetId);
+      if (!image) {
+        if (sheet.portraitAssetId !== command.assetId) throw new BoardCommandError('Изображение портрета отсутствует в галерее.');
+        image = { id: randomUUID(), assetId: command.assetId, crop: null };
+        data.images.push(image);
+      }
+      image.crop = parsedCrop;
+      store.updateSheetSystemData(sheet.id, data);
+      return true;
+    }
     case 'sheet:fate:update': {
       requirePbtASheet(sheet);
       if (Object.keys(command).some((key) => !['type', 'requestId', 'sheetId', 'value'].includes(key))) {
@@ -392,7 +573,32 @@ export const systemServerModule: SystemServerModule = {
   version: SYSTEM_VERSION,
   advancedSheet: true,
   sheetDefaults() {
-    return { characteristics: defaultPbtACharacteristics(), fate: 0 };
+    return {
+      characteristics: defaultPbtACharacteristics(),
+      fate: 0,
+      systemData: { specialEntries: [], images: [] } as PbtASheetData,
+    };
+  },
+  prepareTokenSheet(defaults, assetId) {
+    const data = defaults.systemData && typeof defaults.systemData === 'object'
+      ? defaults.systemData as PbtASheetData
+      : { specialEntries: [], images: [] };
+    data.images = [{ id: randomUUID(), assetId, crop: null }];
+    return { portraitAssetId: assetId, tokenAssetId: assetId, systemData: data };
+  },
+  applyTokenImage(sheet, assetId) {
+    const data = pbtASheetData(sheet);
+    if (!data.images.some((entry) => entry.assetId === assetId)) {
+      data.images.push({ id: randomUUID(), assetId, crop: null });
+    }
+    return { portraitAssetId: assetId, tokenAssetId: assetId, systemData: data };
+  },
+  duplicateSheetData(data) {
+    const parsed = pbtASheetData({ systemData: data } as CharacterSheet);
+    return {
+      specialEntries: parsed.specialEntries.map((entry) => ({ ...entry, id: randomUUID(), orderIndex: entry.orderIndex })),
+      images: parsed.images.map((entry) => ({ ...entry, id: randomUUID(), crop: entry.crop ? { ...entry.crop } : null })),
+    } satisfies PbtASheetData;
   },
   applySheetChanges(sheet, changes): SystemSheetChanges {
     requirePbtASheet(sheet);

@@ -324,6 +324,8 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .player-pov-banner button { height: 30px; margin: 0; padding: 0 10px; white-space: nowrap; }
 .topbar-settings-title { margin: 0 0 4px; padding: 2px 4px 7px; border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); font-size: 13px; font-weight: 700; }
 .topbar-theme-control { display: grid; gap: 5px; padding: 8px 4px; border-bottom: 1px solid var(--border-subtle); }
+.pbta-hack-control { display: grid; gap: 5px; padding: 8px 4px; border-bottom: 1px solid var(--border-subtle); }
+.pbta-hack-control select { height: 34px; font-size: 12px; }
 .theme-toggle { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
 .theme-toggle button { height: 30px; flex: 1 1 0; margin: 0; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .theme-toggle button:hover { background: var(--hover); color: var(--text-primary); }
@@ -802,6 +804,86 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .sheet-counter-row > input { min-width: 0; flex: 1; height: 30px; padding: 0 7px; border: 1px solid var(--input-border); border-radius: 6px; font: inherit; font-size: 11px; }
 .sheet-counter-row > span { min-width: 0; flex: 1; overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-counter-row > strong { font-size: 14px; }
+.pbta-sheet-tabs-section { display: grid; gap: 8px; }
+.pbta-sheet-tabs { display: flex; gap: 6px; }
+.pbta-sheet-tabs button { height: 34px; margin: 0; padding: 0 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-secondary); color: var(--text-secondary); }
+.pbta-sheet-tabs button.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.pbta-special-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(180px, 2fr) auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+.pbta-special-name { width: 100%; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: var(--text-primary); font-weight: 700; text-align: left; }
+.pbta-special-description { color: var(--text-body); font-size: 12px; overflow-wrap: anywhere; }
+.pbta-special-image { width: 44px; height: 44px; object-fit: cover; border-radius: 7px; }
+.pbta-special-card .sheet-ability-header { padding: 8px; }
+.pbta-special-name-input {
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--input-background);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+.pbta-special-description-input {
+  width: 100%;
+  min-height: 92px;
+  margin: 9px 0 0;
+  padding: 8px 9px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  background: var(--input-background);
+  color: var(--text-body);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.pbta-header-gallery {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 6px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+}
+.pbta-header-gallery:hover { background: var(--hover); color: var(--accent-text); }
+.pbta-header-gallery-icon { width: 16px; height: 16px; display: block; }
+.pbta-sheet-tabs { justify-content: center; align-items: center; }
+.pbta-sheet-tabs button {
+  width: auto;
+  min-width: 118px;
+  max-width: calc(50% - 3px);
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.pbta-special-row { grid-template-columns: minmax(100px, 1fr) minmax(140px, 2fr) auto auto; }
+.pbta-special-row .sheet-row-tools button {
+  width: auto;
+  min-width: 25px;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 10px;
+}
+@media (max-width: 700px) {
+  .pbta-sheet-tabs button { min-width: 96px; max-width: calc(50% - 3px); padding-inline: 6px; }
+  .pbta-special-row { grid-template-columns: minmax(80px, 1fr) minmax(100px, 1.5fr) auto; }
+  .pbta-special-row .sheet-row-tools { grid-column: 1 / -1; justify-content: center; margin: 0; }
+}
 .sheet-row-tools { display: flex; gap: 4px; margin-left: auto; }
 .sheet-add-button { width: fit-content; height: 31px; margin: 8px 0 0; padding: 0 10px; font-size: 11px; }
 .sheet-ability { min-width: 0; max-width: 100%; margin: 0 0 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }

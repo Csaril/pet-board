@@ -62,7 +62,7 @@ export const systemMetadata: readonly SystemMetadata[] = [
     version: '1.0.0',
     name: 'PbtA',
     sheetSchemaVersion: 1,
-    capabilities: { battleMap: false, tokens: false },
+    capabilities: { battleMap: false, tokens: true },
   },
   {
     id: 'nechronica',

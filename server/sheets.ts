@@ -11,7 +11,7 @@ import { objectValue, owns, text } from './validation.js';
 
 type Command = Record<string, unknown> & { type?: string; requestId?: unknown };
 
-const ADVANCED_COMMAND = /^sheet:(?:fate|counter|ability|nechronica|bleach|coc):/;
+const ADVANCED_COMMAND = /^sheet:(?:fate|counter|ability|pbta|nechronica|bleach|coc):/;
 
 function fontFamilyValue(value: unknown): BoardFontFamily {
   if (!isBoardFontFamily(value)) throw new BoardCommandError('Недопустимый шрифт. Доступны «Стандартный», «Caveat» и «Amatic SC».');

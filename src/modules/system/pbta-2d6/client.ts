@@ -3,7 +3,7 @@ import { BOARD_FONT_OPTIONS } from '../../../shared/fonts.js';
 import { formatSigned, readCollapsedAbilities, setAbilityCollapsed } from '../../../shared/sheet-ui.js';
 import type { SystemClientContext, SystemClientModule, SystemSheetRenderOptions } from '../../client-contract.js';
 import { makeRowButton, makeSheetPortrait, makeStepper, moveIds, sheetSection } from '../../../client/sheet-dom.js';
-import { pbtaSheetSchema } from './schema.js';
+import { getPbtAHackConfig, parsePbtASheetData, pbtaSheetSchema } from './schema.js';
 
 /**
  * PbtA client implementation.
@@ -18,6 +18,7 @@ export function createClientModule(): SystemClientModule {
   let actorSelect: HTMLSelectElement | undefined;
   let actorRow: HTMLElement | undefined;
   let bonusInput: HTMLInputElement | undefined;
+  const activePanelBySheet = new Map<string, 'abilities' | 'special'>();
   let ownedSheetNodes: HTMLElement[] = [];
 
   const removeSheetNodes = (): void => {
@@ -393,6 +394,78 @@ export function createClientModule(): SystemClientModule {
       if (!context) return;
       removeSheetNodes();
       const services = context.services;
+      context.elements.sheetHeaderActions.replaceChildren();
+      if (sheet.portraitAssetId && options.canEdit) {
+        const cropButton = document.createElement('button');
+        cropButton.type = 'button';
+        cropButton.className = 'secondary pbta-header-gallery';
+        cropButton.title = 'Кадрировать портрет';
+        cropButton.setAttribute('aria-label', 'Кадрировать портрет');
+        const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        icon.setAttribute('viewBox', '0 0 24 24');
+        icon.setAttribute('fill', 'none');
+        icon.setAttribute('stroke', 'currentColor');
+        icon.setAttribute('stroke-width', '1.8');
+        icon.setAttribute('stroke-linecap', 'round');
+        icon.setAttribute('stroke-linejoin', 'round');
+        icon.classList.add('pbta-header-gallery-icon');
+        icon.innerHTML = '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>';
+        cropButton.append(icon);
+        cropButton.addEventListener('click', () => {
+          const data = parsePbtASheetData(sheet.systemData);
+          const images = data.images.length
+            ? data.images
+            : [{ id: sheet.portraitAssetId!, assetId: sheet.portraitAssetId!, crop: null }];
+          services.openSheetGallery({
+            getView: () => ({
+              images: images.map((entry) => ({
+                assetId: entry.assetId,
+                ...(entry.crop ? { crop: entry.crop } : {}),
+                label: entry.assetId,
+              })),
+              selectedAssetId: sheet.portraitAssetId,
+              canEdit: options.canEdit,
+            }),
+            add: () => services.openSheetGalleryPicker({
+              selectedAssetIds: images.map((entry) => entry.assetId),
+              select(assetIds) {
+                void services.command('sheet:pbta:image:set', {
+                  sheetId: sheet.id,
+                  assetIds,
+                  selectedAssetId: sheet.portraitAssetId && assetIds.includes(sheet.portraitAssetId)
+                    ? sheet.portraitAssetId
+                    : assetIds[0] ?? null,
+                });
+              },
+            }),
+            select: (assetId) => {
+              void services.command('sheet:pbta:image:set', {
+                sheetId: sheet.id,
+                assetIds: images.map((entry) => entry.assetId),
+                selectedAssetId: assetId,
+              });
+            },
+            remove: () => {
+              const remaining = images
+                .map((entry) => entry.assetId)
+                .filter((assetId) => assetId !== sheet.portraitAssetId);
+              void services.command('sheet:pbta:image:set', {
+                sheetId: sheet.id,
+                assetIds: remaining,
+                selectedAssetId: remaining[0] ?? null,
+              });
+            },
+            crop: (assetId, crop) => {
+              void services.commandResult('sheet:pbta:image:crop', {
+                sheetId: sheet.id,
+                assetId,
+                crop,
+              });
+            },
+          });
+        });
+        context.elements.sheetHeaderActions.append(cropButton);
+      }
 
       const characteristics = sheetSection('Характеристики', 'sheet-characteristics-section');
       if (options.canRoll) {
@@ -403,18 +476,19 @@ export function createClientModule(): SystemClientModule {
       }
       const characteristicGrid = document.createElement('div');
       characteristicGrid.className = 'sheet-characteristics';
+      const characteristicHack = getPbtAHackConfig(context!.services.getState().system.config?.hack);
       for (const definition of pbtaSheetSchema.characteristics) {
         const card = document.createElement('div');
         card.className = 'sheet-characteristic';
         const name = document.createElement('button');
         name.type = 'button';
         name.className = 'sheet-characteristic-name';
-        name.textContent = definition.name;
+        name.textContent = characteristicHack.characteristicNames[definition.key];
         if (options.canRoll) {
           name.title = 'Подготовить бросок по этой характеристике';
           name.addEventListener('click', () => {
             if (bonusInput) bonusInput.value = String(sheet.characteristics[definition.key]);
-            services.openRoll(sheet, definition.key, definition.name);
+            services.openRoll(sheet, definition.key, characteristicHack.characteristicNames[definition.key]);
             const pending = services.getPendingRoll();
             if (pending && actorSelect && services.getIdentity().role === 'gm') {
               actorSelect.value = pending.characterOwnerId;
@@ -426,7 +500,7 @@ export function createClientModule(): SystemClientModule {
         }
         card.append(name);
         if (options.editing) {
-          card.append(makeStepper(sheet.characteristics[definition.key], -1000, 1000, definition.name, (value) => {
+          card.append(makeStepper(sheet.characteristics[definition.key], -1000, 1000, characteristicHack.characteristicNames[definition.key], (value) => {
             void services.command('sheet:update', { id: sheet.id, changes: { characteristics: { [definition.key]: value } } });
           }));
         } else {
@@ -524,18 +598,29 @@ export function createClientModule(): SystemClientModule {
       }
       appendSheetNode(counters);
 
-      const abilities = sheetSection('Особые способности', 'sheet-abilities-section');
+      const hack = getPbtAHackConfig(context!.services.getState().system.config?.hack);
+      const tabs = document.createElement('div');
+      tabs.className = 'pbta-sheet-tabs';
+      const abilityTab = document.createElement('button');
+      abilityTab.type = 'button';
+      abilityTab.textContent = 'Способности';
+      const specialTab = document.createElement('button');
+      specialTab.type = 'button';
+      specialTab.textContent = hack.specialLabel;
+      tabs.append(abilityTab, specialTab);
+
+      const abilityPanel = sheetSection(hack.abilityLabel, 'sheet-abilities-section');
       const identity = services.getIdentity();
       const collapsed = readCollapsedAbilities(localStorage, services.storageScope(), identity.participantId, sheet.id);
       const sortedAbilities = [...sheet.abilities].sort((left, right) => left.orderIndex - right.orderIndex);
       if (!sortedAbilities.length) {
         const empty = document.createElement('p');
         empty.className = 'panel-note';
-        empty.textContent = 'Особых способностей нет.';
-        abilities.append(empty);
+        empty.textContent = 'Способностей нет.';
+        abilityPanel.append(empty);
       }
       for (const ability of sortedAbilities) {
-        abilities.append(renderAbility(sheet, ability, options, collapsed.has(ability.id)));
+        abilityPanel.append(renderAbility(sheet, ability, options, collapsed.has(ability.id)));
       }
       if (options.editing) {
         const add = document.createElement('button');
@@ -546,9 +631,158 @@ export function createClientModule(): SystemClientModule {
           const name = window.prompt('Название способности', 'Новая способность');
           if (name?.trim()) void services.command('sheet:ability:create', { sheetId: sheet.id, name: name.trim() });
         });
-        abilities.append(add);
+        abilityPanel.append(add);
       }
-      appendSheetNode(abilities);
+
+      const specialPanel = sheetSection(hack.specialSectionLabel, 'pbta-special-section');
+      const data = parsePbtASheetData(sheet.systemData);
+      const sortedSpecial = [...data.specialEntries].sort((left, right) => left.orderIndex - right.orderIndex);
+      if (!sortedSpecial.length) {
+        const empty = document.createElement('p');
+        empty.className = 'panel-note';
+        empty.textContent = 'Записей пока нет.';
+        specialPanel.append(empty);
+      }
+      for (const entry of sortedSpecial) {
+        const card = document.createElement('article');
+        card.className = 'sheet-ability pbta-special-card';
+        const header = document.createElement('div');
+        header.className = 'sheet-ability-header';
+        header.append(makeSheetPortrait(entry.assetId, entry.name, 'sheet-ability-image', services.assetUrl));
+
+        if (options.editing) {
+          const nameInput = document.createElement('input');
+          nameInput.className = 'pbta-special-name-input';
+          nameInput.value = entry.name;
+          nameInput.maxLength = 80;
+          nameInput.setAttribute('aria-label', 'Название записи');
+          nameInput.addEventListener('change', () => {
+            if (!nameInput.value.trim()) return;
+            void services.command('sheet:pbta:special:update', {
+              sheetId: sheet.id,
+              id: entry.id,
+              changes: { name: nameInput.value.trim() },
+            });
+          });
+          header.append(nameInput);
+        } else {
+          const name = document.createElement('strong');
+          name.className = 'sheet-ability-name pbta-special-name';
+          name.textContent = entry.name || 'Без названия';
+          header.append(name);
+        }
+
+        if (options.canEdit) {
+          const apply = document.createElement('button');
+          apply.type = 'button';
+          apply.className = 'secondary sheet-ability-apply';
+          apply.textContent = 'Применить';
+          apply.title = 'Отправить запись в общую историю';
+          apply.addEventListener('click', () => {
+            apply.disabled = true;
+            void services.command('sheet:pbta:special:reference', { sheetId: sheet.id, id: entry.id })
+              .finally(() => { apply.disabled = false; });
+          });
+          header.append(apply);
+        }
+
+        if (options.editing) {
+          const tools = document.createElement('div');
+          tools.className = 'sheet-row-tools';
+          const imageButton = document.createElement('button');
+          imageButton.type = 'button';
+          imageButton.className = 'sheet-row-button pbta-special-image-button';
+          imageButton.title = entry.assetId ? 'Изменить картинку' : 'Добавить картинку';
+          imageButton.setAttribute('aria-label', imageButton.title);
+          imageButton.textContent = '▧';
+          imageButton.addEventListener('click', () => services.openSheetAssetPicker({
+            currentAssetId: entry.assetId,
+            select(assetId) {
+              void services.command('sheet:pbta:special:update', {
+                sheetId: sheet.id,
+                id: entry.id,
+                changes: { assetId },
+              });
+            },
+          }));
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'sheet-row-button danger-text';
+          remove.title = 'Удалить запись';
+          remove.setAttribute('aria-label', 'Удалить запись');
+          remove.textContent = '×';
+          remove.addEventListener('click', () => void services.command('sheet:pbta:special:delete', { sheetId: sheet.id, id: entry.id }));
+          tools.append(imageButton, remove);
+          header.append(tools);
+        }
+        card.append(header);
+
+        const body = document.createElement('div');
+        body.className = 'sheet-ability-body';
+        if (options.editing) {
+          const description = document.createElement('textarea');
+          description.className = 'pbta-special-description-input';
+          description.rows = 4;
+          description.maxLength = 8000;
+          description.value = entry.description;
+          description.setAttribute('aria-label', 'Описание записи');
+          description.placeholder = 'Описание';
+          description.addEventListener('change', () => void services.command('sheet:pbta:special:update', {
+            sheetId: sheet.id,
+            id: entry.id,
+            changes: { description: description.value },
+          }));
+          body.append(description);
+        } else if (entry.description) {
+          const description = document.createElement('div');
+          description.className = 'sheet-ability-description';
+          description.textContent = entry.description;
+          body.append(description);
+        }
+        card.append(body);
+        specialPanel.append(card);
+      }
+      if (options.editing) {
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'secondary sheet-add-button';
+        add.textContent = `＋ ${hack.specialSectionLabel}`;
+        add.addEventListener('click', () => {
+          const nameValue = window.prompt(hack.specialSectionLabel, 'Новая запись');
+          if (!nameValue?.trim()) return;
+          void services.command('sheet:pbta:special:create', {
+            sheetId: sheet.id,
+            name: nameValue.trim(),
+            description: '',
+          });
+        });
+        specialPanel.append(add);
+      }
+
+      let activePanel = activePanelBySheet.get(sheet.id) ?? 'abilities';
+      if (!['abilities', 'special'].includes(activePanel)) activePanel = 'abilities';
+      const syncTabs = (): void => {
+        abilityTab.classList.toggle('active', activePanel === 'abilities');
+        specialTab.classList.toggle('active', activePanel === 'special');
+        abilityPanel.hidden = activePanel !== 'abilities';
+        specialPanel.hidden = activePanel !== 'special';
+      };
+      abilityTab.addEventListener('click', () => {
+        activePanel = 'abilities';
+        activePanelBySheet.set(sheet.id, activePanel);
+        syncTabs();
+      });
+      specialTab.addEventListener('click', () => {
+        activePanel = 'special';
+        activePanelBySheet.set(sheet.id, activePanel);
+        syncTabs();
+      });
+      syncTabs();
+
+      const wrapper = document.createElement('section');
+      wrapper.className = 'pbta-sheet-tabs-section';
+      wrapper.append(tabs, abilityPanel, specialPanel);
+      appendSheetNode(wrapper);
     },
   };
 }

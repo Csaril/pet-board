@@ -1007,7 +1007,22 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         const input = command as Record<string, unknown>;
         let updatedSheetId: string | undefined;
         let skipStateBroadcast = false;
-        if (input.type === 'room:pov:set') {
+        if (input.type === 'room:system:config:set') {
+          if (liveIdentity.role !== 'gm') throw new BoardCommandError('Только ведущий может изменять настройки системы комнаты.', { statusCode: 403 });
+          if (Object.keys(input).some((key) => !['type', 'requestId', 'config'].includes(key))) {
+            throw new BoardCommandError('Некорректная команда настройки системы.');
+          }
+          const nextConfig = parseSystemConfig(input.config);
+          if (!nextConfig) throw new BoardCommandError('Некорректная конфигурация системного модуля.');
+          if (lease.store.roomSystem.id !== 'pbta-2d6') {
+            throw new BoardCommandError('Выбор хака доступен только для комнаты PbtA.');
+          }
+          if (nextConfig.hack !== undefined && nextConfig.hack !== 'cosmoopera' && nextConfig.hack !== 'potteriana') {
+            throw new BoardCommandError('Неизвестный хак PbtA.');
+          }
+          if (nextConfig.hack === undefined) nextConfig.hack = 'cosmoopera';
+          lease.store.updateSystemConfig(nextConfig);
+        } else if (input.type === 'room:pov:set') {
           if (liveIdentity.role !== 'gm') throw new BoardCommandError('Только ведущий может включить предпросмотр от лица игрока.', { statusCode: 403 });
           if (Object.keys(input).some((key) => !['type', 'requestId', 'enabled'].includes(key))) {
             throw new BoardCommandError('Некорректная команда режима предпросмотра.');
