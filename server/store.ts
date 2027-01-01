@@ -1821,7 +1821,7 @@ export class RoomStore {
     for (const row of uploaded) add(row.asset_id);
 
     const active = memo.fixedSystem;
-    if (active) {
+    if (active && !(identity.role === 'player' && identity.participantId === '')) {
       const assignedFilter = 'AND sheet.assigned_player_id IS NOT NULL';
       const sheetRows = this.db.prepare(`SELECT sheet.portrait_asset_id AS asset_id
           FROM character_sheets AS sheet WHERE sheet.system_id = ? AND sheet.system_version = ? ${assignedFilter}
@@ -2722,7 +2722,9 @@ export class RoomStore {
   isAssetUsedBySheet(assetId: string, identity: Identity, fixedSystem?: { id: string; version: string } | null): boolean {
     const active = fixedSystem === undefined ? this.fixedSystem : fixedSystem;
     if (!active) return false;
-    const assignedFilter = identity.role === 'gm' ? '' : 'AND sheet.assigned_player_id IS NOT NULL';
+    // An empty participant ID is the in-memory universal player-preview
+    // context. It deliberately receives no individual assigned-sheet assets.
+    const assignedFilter = identity.role === 'gm' ? '' : identity.participantId === '' ? 'AND 0' : 'AND sheet.assigned_player_id IS NOT NULL';
     const direct = Boolean(this.db.prepare(`SELECT 1 FROM character_sheets AS sheet
       WHERE (sheet.portrait_asset_id = @assetId OR sheet.token_asset_id = @assetId) AND sheet.system_id = @systemId AND sheet.system_version = @systemVersion ${assignedFilter}
       UNION SELECT 1 FROM character_abilities AS ability JOIN character_sheets AS sheet ON sheet.id = ability.sheet_id

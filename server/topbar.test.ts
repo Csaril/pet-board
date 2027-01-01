@@ -6,6 +6,7 @@ import { shouldHideGmOnlyElement } from '../src/shared/role-ui.js';
 const indexSource = readFileSync('src/pages/index.astro', 'utf8');
 const clientSource = readFileSync('src/client/app.ts', 'utf8');
 const styleSource = readFileSync('src/styles/global.css', 'utf8');
+const serverSource = readFileSync('server/index.ts', 'utf8');
 
 function sliceBetween(source: string, start: string, end: string): string {
   const from = source.indexOf(start);
@@ -13,6 +14,25 @@ function sliceBetween(source: string, start: string, end: string): string {
   assert.ok(from >= 0 && to > from, `Не найден фрагмент ${start}`);
   return source.slice(from, to);
 }
+
+test('player POV and compact board view controls are present in shared topbar', () => {
+  const viewSection = sliceBetween(indexSource, '<section class="topbar-group" data-topbar-group="view"', '</section>');
+  assert.match(viewSection, /id="player-pov-toggle"[^>]*gm-only/);
+  assert.match(viewSection, /id="board-view-toggle"[\s\S]*Вид доски/);
+  assert.match(viewSection, /id="board-view-menu"/);
+  assert.match(viewSection, /id="zoom-reset"/);
+  assert.match(viewSection, /id="fit-board"/);
+  assert.match(viewSection, /id="board-background"/);
+  assert.match(viewSection, /<span aria-hidden="true">⟳<\/span> Масштаб 100%/);
+  assert.doesNotMatch(viewSection, /<span aria-hidden="true">100%<\/span> Масштаб 100%/);
+  assert.match(indexSource, /id="player-pov-banner"[^>]*gm-only/);
+  assert.match(indexSource, /Вы смотрите на доску от лица игрока/);
+  assert.match(indexSource, /id="player-pov-exit"[^>]*>Выйти из режима/);
+  assert.match(clientSource, /room:pov:set/);
+  assert.match(clientSource, /enabled: !playerPov|!playerPov/);
+  assert.match(styleSource, /\.player-pov-banner\s*\{[^}]*z-index:\s*90/s);
+  assert.match(serverSource, /participantId: '', name: 'Virtual player preview', role: 'player'/);
+});
 
 test('settings popover holds only theme and sound controls', () => {
   const settingsMenu = sliceBetween(indexSource, '<div id="topbar-settings-menu"', '<button id="leave"');

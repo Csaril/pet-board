@@ -168,6 +168,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     isAllowedOrigin(request.headers.origin, request.headers, request.protocol, config);
   /** roomId -> sessionId -> sockets. Broadcasts never cross a room boundary. */
   const sockets = new Map<string, Map<string, Set<WebSocket>>>();
+  /** Local preview state is per room/session and is never persisted. */
+  const povSessions = new Map<string, Set<string>>();
   const soundboardCooldowns = new Map<string, number>();
   const raiseHandCooldowns = new Map<string, number>();
 
@@ -293,6 +295,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   const closeRoomSockets = (roomId: string, reason: string): void => {
     const map = sockets.get(roomId);
     if (!map) return;
+    povSessions.delete(roomId);
     for (const connections of map.values()) {
       for (const socket of connections) {
         if (socket.readyState === 1) {
@@ -440,9 +443,15 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       for (const [sessionId, connections] of map) {
         const identity = identities.get(sessionId);
         if (!identity) continue;
-        const snapshot = store.snapshot(identity);
+        const pov = identity.role === 'gm' && Boolean(povSessions.get(roomId)?.has(sessionId));
+        // POV keeps the real GM identity for the UI and command authorization,
+        // while the snapshot is computed with the existing player projection.
+        // The synthetic identity is in-memory only and is never persisted.
+        const snapshot = pov
+          ? store.snapshot({ participantId: '', name: 'Virtual player preview', role: 'player' })
+          : store.snapshot(identity);
         const payload = JSON.stringify({
-          type: 'room:state', roomId: room.id, roomName: room.name, identity, participants,
+          type: 'room:state', roomId: room.id, roomName: room.name, identity, pov, participants,
           maxUploadBytes: config.maxUploadBytes, ...snapshot,
         });
         for (const socket of connections) if (socket.readyState === 1) socket.send(payload);
@@ -551,7 +560,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     const context = withContext(request, reply);
     if (!context) return;
     reply.header('Cache-Control', 'no-store');
-    return { ...context.store.snapshot(context.identity), maxUploadBytes: config.maxUploadBytes };
+    const pov = context.identity.role === 'gm' && Boolean(povSessions.get(context.room.id)?.has(context.sessionId));
+    const snapshot = pov
+      ? context.store.snapshot({ participantId: '', name: 'Virtual player preview', role: 'player' })
+      : context.store.snapshot(context.identity);
+    return { ...snapshot, pov, identity: context.identity, maxUploadBytes: config.maxUploadBytes };
   });
 
   /**
@@ -994,7 +1007,23 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         const input = command as Record<string, unknown>;
         let updatedSheetId: string | undefined;
         let skipStateBroadcast = false;
-        if (input.type === 'soundboard:play') {
+        if (input.type === 'room:pov:set') {
+          if (liveIdentity.role !== 'gm') throw new BoardCommandError('Только ведущий может включить предпросмотр от лица игрока.', { statusCode: 403 });
+          if (Object.keys(input).some((key) => !['type', 'requestId', 'enabled'].includes(key))) {
+            throw new BoardCommandError('Некорректная команда режима предпросмотра.');
+          }
+          if (typeof input.enabled !== 'boolean') throw new BoardCommandError('Укажите состояние режима предпросмотра.');
+          let sessions = povSessions.get(roomId);
+          if (input.enabled) {
+            if (!sessions) { sessions = new Set(); povSessions.set(roomId, sessions); }
+            sessions.add(sessionId);
+          } else {
+            sessions?.delete(sessionId);
+            if (sessions?.size === 0) povSessions.delete(roomId);
+          }
+          sendStateToRoom(roomId);
+          skipStateBroadcast = true;
+        } else if (input.type === 'soundboard:play') {
           const trackId = typeof input.trackId === 'string' ? input.trackId : '';
           const track = trackId ? lease.store.getSoundboardTrack(trackId) : undefined;
           if (!track) throw new BoardCommandError('Выбранный звук не найден.');
@@ -1101,6 +1130,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       connections.delete(socket);
       if (connections.size === 0) {
         map.delete(sessionId);
+        const sessions = povSessions.get(roomId);
+        sessions?.delete(sessionId);
+        if (sessions?.size === 0) povSessions.delete(roomId);
         if (map.size === 0) {
           sockets.delete(roomId);
           if (options.roomManager) options.roomManager.requestClose(roomId);

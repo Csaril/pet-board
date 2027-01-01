@@ -45,11 +45,16 @@ import '../styles/global.css';
         </div>
         <nav id="topbar-groups" class="topbar-groups" aria-label="Основные инструменты">
           <section class="topbar-group" data-topbar-group="view" aria-label="Вид доски">
-            <span class="topbar-group-label">Вид доски</span>
             <div class="topbar-group-actions">
-              <button id="zoom-reset" class="tool-button" type="button" title="Вернуть масштаб к 100%">100%</button>
-              <button id="fit-board" class="tool-button" type="button">Показать всё</button>
-              <label class="board-background-control gm-only" hidden>Фон <select id="board-background"><option value="gray">Серый</option><option value="black">Чёрный</option></select></label>
+              <button id="player-pov-toggle" class="tool-button gm-only" type="button" aria-pressed="false" data-manual-visibility="true" hidden><span aria-hidden="true">◉</span> От лица игрока</button>
+              <div class="menu-anchor">
+                <button id="board-view-toggle" class="tool-button menu-item" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="board-view-menu" data-menu-trigger="board-view-menu"><span class="topbar-nav-icon" aria-hidden="true">▦</span> Вид доски <span class="menu-caret" aria-hidden="true">▾</span></button>
+                <div id="board-view-menu" class="dropdown-menu" role="menu" aria-label="Вид доски" hidden>
+                  <button id="zoom-reset" class="menu-item" type="button" role="menuitem" title="Вернуть масштаб к 100%"><span aria-hidden="true">⟳</span> Масштаб 100%</button>
+                  <button id="fit-board" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">⌗</span> Показать всё</button>
+                  <label class="board-background-control gm-only" role="none" hidden>Фон <select id="board-background"><option value="gray">Серый</option><option value="black">Чёрный</option></select></label>
+                </div>
+              </div>
             </div>
           </section>
           <section class="topbar-group" data-topbar-group="dice" aria-label="Игровые инструменты">
@@ -132,6 +137,11 @@ import '../styles/global.css';
       <div class="workspace-body">
         <section class="canvas-wrap" aria-label="Игровая доска">
           <div id="board-canvas"></div>
+          <div id="player-pov-banner" class="player-pov-banner gm-only" data-manual-visibility="true" role="status" hidden>
+            <span id="player-pov-grab" class="player-pov-banner-grab" aria-hidden="true" title="Перетащить плашку">⠿</span>
+            <span>Вы смотрите на доску от лица игрока</span>
+            <button id="player-pov-exit" type="button">Выйти из режима</button>
+          </div>
           <div id="battle-preview-banner" class="battle-preview-banner gm-only" data-manual-visibility="true" role="status" hidden>Предпросмотр боевой карты · изменения не переключают игроков</div>
           <div class="canvas-hint">Колесо мыши — масштаб · перетаскивайте пустое место — перемещение доски</div>
           <div id="canvas-message" class="canvas-message" role="status" aria-live="polite"></div>

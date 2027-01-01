@@ -114,6 +114,10 @@ const battlePreviewToggle = select<HTMLButtonElement>('#battle-preview-toggle');
 const battleActivate = select<HTMLButtonElement>('#battle-activate');
 const battleDeactivate = select<HTMLButtonElement>('#battle-deactivate');
 const battlePreviewBanner = select<HTMLElement>('#battle-preview-banner');
+const playerPovToggle = select<HTMLButtonElement>('#player-pov-toggle');
+const playerPovBanner = select<HTMLElement>('#player-pov-banner');
+const playerPovGrab = select<HTMLElement>('#player-pov-grab');
+const playerPovExit = select<HTMLButtonElement>('#player-pov-exit');
 const sheetsPanel = select<HTMLElement>('#sheets-panel');
 const sheetsList = select<HTMLUListElement>('#sheets-list');
 const tokensPanel = select<HTMLElement>('#tokens-panel');
@@ -462,6 +466,7 @@ const SHAPE_LABELS: Record<BoardShapeType, string> = {
 
 let identity: AppIdentity | undefined;
 let roomState: RoomMessage | undefined;
+let playerPov = false;
 let socket: WebSocket | undefined;
 let reconnectTimer: number | undefined;
 let reconnectDelay = 500;
@@ -836,6 +841,7 @@ function refreshCreateToggle(): void {
 
 function login(nextIdentity: AppIdentity, nextRoomId?: string) {
   if (nextRoomId) currentRoomId = nextRoomId;
+  playerPov = false;
   // A new session must never inherit a module mounted for the previous room.
   systemActivationKey = undefined;
   systemActivation = undefined;
@@ -848,6 +854,7 @@ function login(nextIdentity: AppIdentity, nextRoomId?: string) {
   loginShell.hidden = true;
   workspace.hidden = false;
   applyGmOnlyVisibility(nextIdentity.role);
+  syncPlayerPovUi();
   if (!stage) setupStage();
   void loadBoardFonts();
   scheduleTopbarLayout();
@@ -947,9 +954,11 @@ function connect() {
     boardRevision.bump();
     roomState = message as unknown as RoomMessage;
     identity = message.identity;
+    playerPov = identity.role === 'gm' && message.pov === true;
     roomName.textContent = typeof message.roomName === 'string' ? message.roomName : 'Игровая комната';
     identityLabel.textContent = `${identity.name} · ${identity.role === 'gm' ? 'Ведущий' : 'Игрок'}`;
     applyGmOnlyVisibility(identity.role);
+    syncPlayerPovUi();
     updateBoard(message as unknown as RoomMessage);
   });
   connection.addEventListener('close', (event) => {
@@ -1528,6 +1537,7 @@ function tokenCoverCrop(asset: BoardAsset | undefined, width: number, height: nu
 
 function canMove(item: BoardImage, layer: BoardLayer): boolean {
   if (layer.locked) return false;
+  if (playerPov) return false;
   return identity?.role === 'gm' || (identity?.role === 'player' && item.allowPlayerMove && layer.audience === 'all-players' && layer.visible);
 }
 
@@ -1579,7 +1589,7 @@ function drawObjects() {
     const objects = objectsByLayer.get(layer.id) ?? [];
     for (const item of objects) {
       const editingCrop = cropMode && selectedObjectId === item.id;
-      const pickable = isImagePickable(identity?.role, layer.id, activeLayerId, item.allowPlayerMove);
+      const pickable = !playerPov && isImagePickable(identity?.role, layer.id, activeLayerId, item.allowPlayerMove);
       const htmlImage = cachedImage(item.assetId);
       const group = new Konva.Group({
         x: item.x, y: item.y, width: item.width, height: item.height,
@@ -1644,9 +1654,9 @@ function drawObjects() {
       renderedObjects.set(item.id, rendered);
     }
     for (const token of tokensByLayer.get(layer.id) ?? []) {
-      const pickable = identity?.role === 'gm'
+      const pickable = !playerPov && (identity?.role === 'gm'
         ? isLayerPickable(identity.role, layer.id, activeLayerId)
-        : layer.audience === 'all-players' && layer.visible;
+        : layer.audience === 'all-players' && layer.visible);
       const draggable = pickable && !layer.locked && (identity?.role === 'gm'
         || (token.ownerId !== null && token.ownerId === identity?.participantId && layer.audience === 'all-players' && layer.visible));
       const group = new Konva.Group({ x: token.x, y: token.y, width: token.width, height: token.height, listening: pickable, draggable, name: `board-token ${token.id}` });
@@ -1820,7 +1830,7 @@ function drawObjects() {
     for (const sticker of stickersByLayer.get(layer.id) ?? []) {
       const colors: Record<BoardSticker['bgColor'], string> = { butter: '#fff1b8', rose: '#ffd6df', sky: '#d7efff', sage: '#d9efdc' };
       const textColors: Record<BoardSticker['textColor'], string> = { black: '#000000', white: '#FFFFFF' };
-      const pickable = isLayerPickable(identity?.role, layer.id, activeLayerId);
+      const pickable = !playerPov && isLayerPickable(identity?.role, layer.id, activeLayerId);
       const group = new Konva.Group({ x: sticker.x, y: sticker.y, width: sticker.width, height: sticker.height, listening: pickable, draggable: pickable && !layer.locked && (identity?.role === 'gm' || sticker.creatorId === identity?.participantId), name: `board-sticker ${sticker.id}` });
       const background = new Konva.Rect({ width: sticker.width, height: sticker.height, fill: colors[sticker.bgColor], cornerRadius: 8, stroke: '#0002', strokeWidth: 1 });
       const text = new Konva.Text({ x: 10, y: 8, width: sticker.width - 20, height: sticker.height - 16, text: sticker.text, fontFamily: canvasFontFamily(sticker.fontFamily), fontSize: sticker.fontSize, fill: textColors[sticker.textColor], wrap: 'word', ellipsis: true, verticalAlign: 'middle', align: 'center', listening: false });
@@ -1833,7 +1843,7 @@ function drawObjects() {
     for (const marker of markersByLayer.get(layer.id) ?? []) {
       const markerWidth = marker.width;
       const markerHeight = marker.height;
-      const pickable = isLayerPickable(identity?.role, layer.id, activeLayerId);
+      const pickable = !playerPov && isLayerPickable(identity?.role, layer.id, activeLayerId);
       const group = new Konva.Group({ x: marker.x, y: marker.y, width: markerWidth, height: markerHeight, listening: pickable, draggable: pickable && identity?.role === 'gm' && !layer.locked && !markerResizeMode, name: `note-marker ${marker.id}` });
       if (marker.type === 'image' && marker.assetId) {
         const image = cachedImage(marker.assetId);
@@ -1876,7 +1886,7 @@ function drawObjects() {
       boardLayer.add(group); renderedMarkers.set(marker.id, { group });
     }
     for (const shape of shapesByLayer.get(layer.id) ?? []) {
-      const pickable = identity?.role === 'gm' && isLayerPickable(identity?.role, layer.id, activeLayerId);
+      const pickable = !playerPov && identity?.role === 'gm' && isLayerPickable(identity?.role, layer.id, activeLayerId);
       const group = new Konva.Group({
         x: shape.x, y: shape.y, width: shape.width, height: shape.height,
         listening: pickable,
@@ -2257,6 +2267,13 @@ function cancelMarkerResize(): void {
 }
 
 function updateSelectionControls() {
+  if (playerPov) {
+    objectTools.hidden = true;
+    stickerTools.hidden = true;
+    markerTools.hidden = true;
+    tokenTools.hidden = true;
+    shapeTools.hidden = true;
+  }
   tokenStatusMenu.hidden = true;
   tokenStatusToggle.setAttribute('aria-expanded', 'false');
   const sticker = sceneView()?.stickers?.find((entry) => entry.id === selectedStickerId);
@@ -2971,6 +2988,7 @@ function updateBoard(state: RoomMessage) {
   }
   knownDiceRollIds = nextIds;
   roomState = state;
+  if (typeof state.pov === 'boolean' && identity?.role === 'gm') playerPov = state.pov;
   if (identity?.role === 'player' && sheetPanelCompact && sheetPanel.classList.contains('is-token-sheet')
     && openSheetId && !state.sheets.some((sheet) => sheet.id === openSheetId)) {
     openSheetId = undefined;
@@ -3032,6 +3050,7 @@ function updateBoard(state: RoomMessage) {
   updateDrawingAvailability();
   scheduleTopbarLayout();
   updateBattleControls();
+  syncPlayerPovUi();
   renderLayers();
   renderAssets();
   renderDicePanel();
@@ -3503,6 +3522,31 @@ function renderInitiativePanel(): void {
 function updateDiceBadge() {
   diceNewCount.hidden = unseenDiceRolls === 0;
   diceNewCount.textContent = unseenDiceRolls > 9 ? '9+' : String(unseenDiceRolls);
+}
+
+function syncPlayerPovUi(): void {
+  const active = identity?.role === 'gm' && playerPov;
+  playerPovToggle.hidden = identity?.role !== 'gm';
+  playerPovToggle.setAttribute('aria-pressed', String(active));
+  playerPovToggle.textContent = active ? '◉ Режим игрока включён' : '◉ От лица игрока';
+  playerPovBanner.hidden = !active;
+  if (!active) {
+    playerPovBanner.style.left = '';
+    playerPovBanner.style.bottom = '';
+    playerPovBanner.style.top = '';
+    playerPovBanner.style.transform = '';
+  }
+  if (active) {
+    selectedObjectId = undefined;
+    selectedStickerId = undefined;
+    selectedMarkerId = undefined;
+    selectedTokenId = undefined;
+    selectedShapeId = undefined;
+    cropMode = false;
+    markerResizeMode = false;
+  }
+  drawObjects();
+  scheduleTopbarLayout();
 }
 
 function updateBattleControls(): void {
@@ -6851,8 +6895,44 @@ systemSave.addEventListener('click', () => {
   if (!module) { showCanvasMessage('Выбранная система недоступна.', true); return; }
   void runCommand('room:system:initialize', { systemId: module.id, version: module.version });
 });
+function setPlayerPov(enabled: boolean): void {
+  if (identity?.role !== 'gm') return;
+  void runCommand('room:pov:set', { enabled }).catch((error) => {
+    showCanvasMessage(error instanceof Error ? error.message : 'Не удалось переключить режим игрока.', true);
+  });
+}
+
+playerPovToggle.addEventListener('click', () => setPlayerPov(!playerPov));
+playerPovExit.addEventListener('click', () => setPlayerPov(false));
+
+let povDrag: { pointerId: number; offsetX: number; offsetY: number } | undefined;
+playerPovGrab.addEventListener('pointerdown', (event) => {
+  if (!playerPov) return;
+  const rect = playerPovBanner.getBoundingClientRect();
+  povDrag = { pointerId: event.pointerId, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top };
+  playerPovGrab.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+playerPovGrab.addEventListener('pointermove', (event) => {
+  if (!povDrag || povDrag.pointerId !== event.pointerId) return;
+  const rect = playerPovBanner.getBoundingClientRect();
+  const maxX = Math.max(0, window.innerWidth - rect.width);
+  const maxY = Math.max(0, window.innerHeight - rect.height);
+  const left = Math.max(0, Math.min(maxX, event.clientX - povDrag.offsetX));
+  const top = Math.max(0, Math.min(maxY, event.clientY - povDrag.offsetY));
+  playerPovBanner.style.left = `${left}px`;
+  playerPovBanner.style.bottom = 'auto';
+  playerPovBanner.style.top = `${top}px`;
+  playerPovBanner.style.transform = 'none';
+});
+const stopPovDrag = (event: PointerEvent) => {
+  if (povDrag?.pointerId === event.pointerId) povDrag = undefined;
+};
+playerPovGrab.addEventListener('pointerup', stopPovDrag);
+playerPovGrab.addEventListener('pointercancel', stopPovDrag);
+
 battlePreviewToggle.addEventListener('click', () => {
-  if (identity?.role !== 'gm' || !roomState?.system.capabilities.battleMap) return;
+  if (identity?.role !== 'gm' || playerPov || !roomState?.system.capabilities.battleMap) return;
   if (roomState.activeScene === 'battle') {
     showCanvasMessage('Боевая карта уже активна.', true);
     return;
@@ -6860,11 +6940,11 @@ battlePreviewToggle.addEventListener('click', () => {
   setViewingBattle(!viewingBattle);
 });
 battleActivate.addEventListener('click', () => {
-  if (identity?.role !== 'gm' || !roomState?.system.capabilities.battleMap) return;
+  if (identity?.role !== 'gm' || playerPov || !roomState?.system.capabilities.battleMap) return;
   void runCommand('room:scene:set', { scene: 'battle' });
 });
 battleDeactivate.addEventListener('click', () => {
-  if (identity?.role !== 'gm' || !roomState?.system.capabilities.battleMap) return;
+  if (identity?.role !== 'gm' || playerPov || !roomState?.system.capabilities.battleMap) return;
   viewingBattle = false;
   void runCommand('room:scene:set', { scene: 'board' });
 });
@@ -6875,7 +6955,7 @@ select<HTMLButtonElement>('#free-roll').addEventListener('click', () => {
 });
 
 boardBackgroundSelect.addEventListener('change', () => {
-  if (identity?.role !== 'gm') { applyBoardBackground(sceneView()?.background); return; }
+  if (identity?.role !== 'gm' || playerPov) { applyBoardBackground(sceneView()?.background); return; }
   const background: BoardBackground = boardBackgroundSelect.value === 'black' ? 'black' : 'gray';
   applyBoardBackground(background);
   void runCommand('room:background:set', { background });

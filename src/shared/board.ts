@@ -928,6 +928,8 @@ export interface BoardStateMessage extends BoardSnapshot {
   type: 'room:state';
   roomName: string;
   identity: { participantId: string; name: string; role: 'gm' | 'player' };
+  /** GM-only local preview flag. The server snapshot is already projected for a player viewer. */
+  pov?: boolean;
   participants?: RoomParticipant[];
   maxUploadBytes?: number;
   diceRolls: DiceRollEntry[];
