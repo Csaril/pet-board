@@ -98,8 +98,19 @@ import '../styles/global.css';
         </nav>
         <div class="topbar-tail">
           <span id="connection" class="status"><i></i><span>Подключение…</span></span>
-          <button id="topbar-more-toggle" class="tool-button topbar-more-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-more-menu" data-menu-trigger="topbar-more-menu" hidden>Ещё <span class="menu-caret" aria-hidden="true">▾</span></button>
-          <div id="topbar-more-menu" class="dropdown-menu topbar-more-menu" role="menu" aria-label="Ещё" hidden>
+          <button id="topbar-tools-toggle" class="tool-button topbar-tools-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-tools-menu" data-menu-trigger="topbar-tools-menu" aria-label="Инструменты" title="Инструменты"><span aria-hidden="true">⋯</span></button>
+          <div id="topbar-tools-menu" class="dropdown-menu topbar-tools-menu" role="menu" aria-label="Инструменты" hidden>
+            <div id="topbar-tools-static" class="topbar-tools-static" role="none">
+              <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
+              <button id="soundboard-toggle" class="menu-item" data-manual-visibility="true" type="button" role="menuitem" aria-controls="soundboard-panel" aria-expanded="false" hidden><span aria-hidden="true">♪</span> Саундборд</button>
+              <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
+              <button id="system-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈</span> Каталог</button>
+              <button id="drawing-toggle" class="menu-item gm-only" data-manual-visibility="true" type="button" role="menuitem" aria-controls="drawing-panel" aria-expanded="false" hidden><span aria-hidden="true">✎</span> Рисование на доске</button>
+            </div>
+          </div>
+          <button id="topbar-settings-toggle" class="tool-button topbar-settings-toggle" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="topbar-settings-menu" data-menu-trigger="topbar-settings-menu" aria-label="Настройки" title="Настройки"><span aria-hidden="true">⚙</span></button>
+          <div id="topbar-settings-menu" class="dropdown-menu topbar-settings-menu" role="dialog" aria-label="Настройки" hidden>
+            <p class="topbar-settings-title">Настройки</p>
             <div id="topbar-theme-control" class="topbar-theme-control" role="none">
               <span class="topbar-group-label">Тема интерфейса</span>
               <div class="theme-toggle" role="group" aria-label="Тема интерфейса">
@@ -113,13 +124,6 @@ import '../styles/global.css';
                 <span id="sound-volume-value" class="topbar-sound-value">70%</span>
               </div>
               <input id="sound-volume-range" class="topbar-sound-range" type="range" min="0" max="100" step="1" value="70" aria-label="Громкость звуков" />
-            </div>
-            <div id="topbar-more-static" class="topbar-more-static" role="none">
-              <button id="notes-toggle" class="menu-item" type="button" role="menuitem"><span aria-hidden="true">◇</span> Заметки</button>
-              <button id="soundboard-toggle" class="menu-item" data-manual-visibility="true" type="button" role="menuitem" aria-controls="soundboard-panel" aria-expanded="false" hidden><span aria-hidden="true">♪</span> Саундборд</button>
-              <button id="library-toggle" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">▦</span> Библиотека</button>
-              <button id="system-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈</span> Каталог</button>
-              <button id="drawing-toggle" class="menu-item gm-only" data-manual-visibility="true" type="button" role="menuitem" aria-controls="drawing-panel" aria-expanded="false" hidden><span aria-hidden="true">✎</span> Рисование на доске</button>
             </div>
           </div>
           <button id="leave" class="tool-button secondary" type="button">Выйти</button>
@@ -207,6 +211,10 @@ import '../styles/global.css';
               <div class="initiative-round-row"><span class="initiative-round-label">Раунд</span><strong id="initiative-round" class="initiative-round">Не начат</strong></div>
               <ol id="initiative-list" class="initiative-list"></ol>
               <p id="initiative-empty" class="initiative-empty">Инициатива ещё не сгенерирована.</p>
+              <section id="initiative-destroyed" class="initiative-destroyed" hidden>
+                <h3 class="initiative-destroyed-title">Уничтоженные</h3>
+                <ol id="initiative-destroyed-list" class="initiative-destroyed-list"></ol>
+              </section>
               <div id="initiative-gm-actions" class="initiative-actions gm-only" hidden>
                 <button id="initiative-next-turn" class="secondary" type="button" hidden>Следующий ход</button>
                 <button id="initiative-generate" class="secondary" type="button">Сгенерировать инициативу</button>
@@ -273,23 +281,33 @@ import '../styles/global.css';
             <p class="eyebrow">Комната</p>
             <h2>Саундборд</h2>
           </div>
+          <button id="soundboard-add-open" class="secondary soundboard-add-btn gm-only" type="button" hidden><span aria-hidden="true">＋</span> Добавить</button>
           <button id="soundboard-close" class="icon-button" type="button" aria-label="Закрыть саундборд" title="Закрыть">×</button>
         </div>
         <div class="soundboard-body">
-          <form id="soundboard-upload-form" class="soundboard-upload-form gm-only" hidden>
-            <input id="soundboard-name-input" type="text" maxlength="60" placeholder="Название звука (необязательно)" />
-            <div class="soundboard-upload-row">
-              <label class="upload-button soundboard-file-label" for="soundboard-file-input">
-                <span id="soundboard-file-name">Выбрать MP3…</span>
-              </label>
-              <input id="soundboard-file-input" type="file" accept="audio/mpeg,.mp3" hidden />
-              <button id="soundboard-upload-btn" type="submit">Добавить</button>
-            </div>
-          </form>
           <p id="soundboard-message" class="message" role="status" aria-live="polite"></p>
           <ul id="soundboard-list" class="soundboard-list"></ul>
         </div>
       </aside>
+
+      <dialog id="soundboard-upload-dialog" class="compact-dialog soundboard-upload-dialog">
+        <div class="note-dialog-heading">
+          <div><p class="eyebrow">Саундборд</p><h2>Добавить звук</h2></div>
+          <button id="soundboard-upload-close" class="icon-button" type="button" aria-label="Закрыть окно добавления звука">×</button>
+        </div>
+        <form id="soundboard-upload-form" class="soundboard-upload-form">
+          <label for="soundboard-name-input">Название</label>
+          <input id="soundboard-name-input" type="text" maxlength="60" placeholder="Название звука (необязательно)" />
+          <label class="soundboard-dialog-label" for="soundboard-file-input">MP3-файл</label>
+          <input id="soundboard-file-input" class="soundboard-dialog-file" type="file" accept="audio/mpeg,.mp3" />
+          <p id="soundboard-file-name" class="soundboard-dialog-filename">Файл не выбран</p>
+          <p id="soundboard-dialog-message" class="message" role="status" aria-live="polite"></p>
+          <div class="note-dialog-actions">
+            <button id="soundboard-upload-cancel" class="secondary" type="button">Отмена</button>
+            <button id="soundboard-upload-btn" type="submit">Добавить</button>
+          </div>
+        </form>
+      </dialog>
 
       <aside id="library-panel" class="library-panel" hidden>
         <div class="panel-heading"><div><p class="eyebrow">Изображения</p><h2>Библиотека ресурсов</h2></div><button id="library-close" class="icon-button" type="button" aria-label="Закрыть библиотеку">×</button></div>

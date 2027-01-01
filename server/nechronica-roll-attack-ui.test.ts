@@ -34,15 +34,16 @@ test('Nechronica opens the existing top-bar roll panel from sheets, mini-sheets 
   contains(app, 'openRollTools: (options) => openSystemRollTools(options?.actorId),', 'сервис модуля открывает общее меню');
   contains(app, 'if (isNechronicaRollToolsAvailable()) headingActions.append(makeRollToolsButton());', 'кнопка в заголовках секций листов');
   contains(app, "systemHost.setRollActorContext(typeof actorId === 'string' && actorId ? actorId : null);", 'каждое открытие меню задаёт свой контекст');
-  contains(app, "actions.append(makeRollToolsButton());", 'карточка листа не выбирает игрока вручную');
-  contains(app, "actions.append(makeRollToolsButton(linkedSheet.id));", 'кнопка в карточке NPC-токена');
+  contains(app, 'actions.append(makeRollToolsButton(ownPlayerSheet ? sheet.id : undefined));', 'карточка своего листа игрока задаёт контекст оплаты AP');
+  assert.doesNotMatch(app, /actions\.append\(makeRollToolsButton\(linkedSheet\.id\)\)/, 'карточка токена открывает лист, а не меню бросков');
   contains(app, 'heading.append(makeRollToolsButton());', 'папка без конкретного NPC открывает меню от ведущего');
   assert.doesNotMatch(app, /rollActorForTokens/, 'контекст NPC не выводится из содержимого папки');
   contains(client, "headerRollToolsButton = el('button', 'nechronica-header-roll-tools');", 'кнопка модуля в заголовке листа и мини-листа');
   contains(client, "const npcContext = identity.role === 'gm' && sheet.kind === 'token';", 'контекст NPC берётся только из листа NPC у ведущего');
-  contains(client, 'services().openRollTools(npcContext ? { actorId: sheet.id } : undefined);', 'общие листы открывают меню без актора NPC');
+  contains(client, 'if (npcContext || ownCharacterContext) services().openRollTools({ actorId: sheet.id });', 'контекст листа передаётся для NPC ведущего и собственного персонажа игрока');
+  contains(client, 'else services().openRollTools(undefined);', 'общие листы открывают меню без актора');
   contains(client, "const allowed = identity.role === 'gm'\n      || Boolean(sheet.assignedPlayerId && sheet.assignedPlayerId === identity.participantId);", 'игрок видит кнопку только на своём листе');
-  contains(app, "if (isGm && isNechronicaRollToolsAvailable() && linkedSheet?.kind === 'token')", 'NPC-кнопки доступны только ведущему');
+  assert.doesNotMatch(app, /isNechronicaRollToolsAvailable\(\) && linkedSheet\?\.kind === 'token'/, 'в карточках токенов нет отдельной кнопки бросков');
   contains(app, "systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';", 'ведущий сохраняет меню бросков в обзоре NPC');
 });
 

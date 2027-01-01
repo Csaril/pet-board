@@ -690,12 +690,12 @@ test('all floating panels share an unclipped layer and dice stay above compact s
   assert.match(client, /function raiseSheetRollPanel\(\): void \{\s*if \(sheetRollPanel\.hidden\) return;[\s\S]*?if \(sheetPanelCompact && !sheetPanel\.hidden\) \{\s*raiseFloatingPanel\(sheetPanel\);\s*\}[\s\S]*?raiseFloatingPanel\(sheetRollPanel\)/);
 });
 
-test('system catalog entry in More is available to GMs for supported system modules', () => {
+test('system catalog entry in Tools is available to GMs for supported system modules', () => {
   const client = readFileSync('src/client/app.ts', 'utf8');
   const page = readFileSync('src/pages/index.astro', 'utf8');
-  const moreStatic = /<div id="topbar-more-static"[^>]*>([\s\S]*?)<\/div>/.exec(page)?.[1] ?? '';
-  assert.match(moreStatic, /<button id="system-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈<\/span> Каталог<\/button>/);
-  assert.doesNotMatch(moreStatic, /Каталог системы/);
+  const toolsStatic = /<div id="topbar-tools-static"[^>]*>([\s\S]*?)<\/div>/.exec(page)?.[1] ?? '';
+  assert.match(toolsStatic, /<button id="system-catalog-open" class="menu-item gm-only" type="button" role="menuitem" hidden><span aria-hidden="true">◈<\/span> Каталог<\/button>/);
+  assert.doesNotMatch(toolsStatic, /Каталог системы/);
   assert.match(client, /const hasSystemCatalog = roomState\?\.system\.fixed === true[\s\S]*?roomState\.system\.id === 'nechronica' \|\| roomState\.system\.id === 'bleach-wtm'[\s\S]*?Boolean\(systemHost\.instance\?\.openCatalog\)/);
   assert.match(client, /const available = identity\?\.role === 'gm' && hasSystemCatalog;\s*button\.hidden = !available;\s*systemCatalogOpen\.hidden = !\(identity\?\.role === 'gm' && hasSystemCatalog\);/);
   assert.match(client, /systemCatalogOpen\.addEventListener\('click',[\s\S]*?if \(identity\?\.role !== 'gm'[\s\S]*?systemHost\.openCatalog\(\);\s*closeMenus\(\);/);

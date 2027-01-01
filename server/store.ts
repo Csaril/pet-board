@@ -405,7 +405,11 @@ function isInitiativeEntry(value: unknown): value is InitiativeEntry {
     && (entry.instanceLabel === null || (typeof entry.instanceLabel === 'number' && Number.isSafeInteger(entry.instanceLabel)))
     && isOptionalNumber(entry.dexterity)
     && isOptionalNumber(entry.topSkill)
-    && (entry.firearmReady === undefined || typeof entry.firearmReady === 'boolean');
+    && (entry.firearmReady === undefined || typeof entry.firearmReady === 'boolean')
+    && (entry.round === undefined || (typeof entry.round === 'number' && Number.isSafeInteger(entry.round) && entry.round >= 0))
+    && (entry.currentAp === undefined || (typeof entry.currentAp === 'number' && Number.isSafeInteger(entry.currentAp)))
+    && (entry.maxAp === undefined || (typeof entry.maxAp === 'number' && Number.isSafeInteger(entry.maxAp)))
+    && (entry.destroyed === undefined || typeof entry.destroyed === 'boolean');
 }
 
 /**
@@ -2085,6 +2089,26 @@ export class RoomStore {
     const now = new Date().toISOString();
     this.db.prepare("UPDATE room_initiative SET round = 0, entries_json = '[]', current_entry_id = NULL, generated_at = NULL, updated_at = ? WHERE id = 1")
       .run(now);
+    return this.getInitiative();
+  }
+  /**
+   * Persists a complete system-managed initiative state in one statement.
+   * Used by Nechronica where each participant has its own round and there is
+   * no manual turn pointer; Bleach and CoC keep their existing helpers.
+   */
+  saveInitiativeState(state: {
+    round: number;
+    entries: readonly InitiativeEntry[];
+    currentEntryId: string | null;
+  }): RoomInitiative {
+    if (!Number.isSafeInteger(state.round) || state.round < 0) throw new Error('Некорректный номер раунда инициативы.');
+    const now = new Date().toISOString();
+    const currentEntryId = state.currentEntryId !== null
+      && state.entries.some((entry) => entry.id === state.currentEntryId)
+      ? state.currentEntryId
+      : null;
+    this.db.prepare('UPDATE room_initiative SET round = ?, entries_json = ?, current_entry_id = ?, updated_at = ? WHERE id = 1')
+      .run(state.round, JSON.stringify(state.entries), currentEntryId, now);
     return this.getInitiative();
   }
   /**

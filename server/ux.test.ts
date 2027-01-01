@@ -401,7 +401,8 @@ test('shared helpers and UI scenarios 23-29', async (t) => {
     assert.match(styleSource, /\.dropdown-menu\s*\{[^}]*padding:\s*12px/s);
     assert.match(indexSource, /id="topbar-groups"/);
     assert.match(indexSource, /id="create-menu"/);
-    assert.match(indexSource, /id="topbar-more-toggle"/);
+    assert.match(indexSource, /id="topbar-tools-toggle"/);
+    assert.match(indexSource, /id="topbar-settings-toggle"/);
     assert.match(indexSource, /id="note-create"/);
     assert.match(indexSource, /id="sticker-create"/);
     assert.match(indexSource, /id="note-font-family"/);
@@ -433,4 +434,51 @@ test('shared helpers and UI scenarios 23-29', async (t) => {
     assert.match(clientSource, /menuIsWithin\(menu, keep\)/);
     assert.match(clientSource, /closeMenus\(menu\);/);
   });
+});
+
+test('hand raise is limited to the player own assigned character sheet', () => {
+  const indexSource = readFileSync('src/pages/index.astro', 'utf8');
+  const clientSource = readFileSync('src/client/app.ts', 'utf8');
+
+  assert.match(clientSource, /const canRaiseHand = identity\.role === 'player'\s*&& sheet\.kind === 'character'\s*&& sheet\.assignedPlayerId === identity\.participantId\s*&& sheet\.systemId !== 'coc-7th';/);
+  assert.match(clientSource, /handRaiseWrap\.hidden = !canRaiseHand;\s*if \(handRaiseWrap\.hidden\) closeHandRaiseMenu\(\);/);
+  assert.doesNotMatch(clientSource, /handRaiseWrap\.hidden = !\(sheet\.systemId !== 'coc-7th' && canEdit\)/);
+
+  // Normal/urgent player actions, menu closing and notifications stay intact.
+  assert.match(indexSource, /id="hand-raise-wrap"[^>]*hidden/);
+  assert.match(indexSource, /id="hand-raise-normal"[^>]*role="menuitem"/);
+  assert.match(indexSource, /id="hand-raise-urgent"[^>]*role="menuitem"/);
+  assert.match(clientSource, /void sendCommand\('sheet:hand:raise', \{ sheetId: openSheetId, urgent \}\)/);
+  assert.match(clientSource, /\(message\.type === 'hand:raised' \|\| message\.type === 'bleach:hand-raised'\)/);
+});
+
+test('soundboard add action stays compact inside the header and list scrolling is preserved', () => {
+  const indexSource = readFileSync('src/pages/index.astro', 'utf8');
+  const clientSource = readFileSync('src/client/app.ts', 'utf8');
+  const styleSource = readFileSync('src/styles/global.css', 'utf8');
+
+  const panelStart = indexSource.indexOf('<aside id="soundboard-panel"');
+  const bodyStart = indexSource.indexOf('<div class="soundboard-body">', panelStart);
+  assert.ok(panelStart >= 0 && bodyStart > panelStart, 'разметка саундборда найдена');
+  const header = indexSource.slice(panelStart, bodyStart);
+  const body = indexSource.slice(bodyStart, indexSource.indexOf('</aside>', bodyStart));
+  const addIndex = header.indexOf('id="soundboard-add-open"');
+  const closeIndex = header.indexOf('id="soundboard-close"');
+  assert.ok(addIndex >= 0 && closeIndex > addIndex, '«Добавить» стоит в шапке перед закрытием');
+  assert.match(header, /id="soundboard-add-open" class="secondary soundboard-add-btn gm-only"/);
+  assert.doesNotMatch(body, /soundboard-add-open/);
+
+  const addRule = /button\.secondary\.soundboard-add-btn\s*\{([^}]*)\}/.exec(styleSource)?.[1] ?? '';
+  assert.match(addRule, /flex:\s*0 0 auto/);
+  assert.match(addRule, /width:\s*auto/);
+  assert.match(addRule, /height:\s*26px/);
+  assert.match(addRule, /white-space:\s*nowrap/);
+  assert.match(styleSource, /button\.secondary\.soundboard-add-btn:hover\s*\{/);
+  assert.match(styleSource, /\.dice-panel-heading\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center/s);
+  assert.match(styleSource, /\.panel-title\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1/s);
+  assert.match(styleSource, /\.soundboard-body\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/s);
+
+  // GM gating and the existing upload dialog wiring are unchanged.
+  assert.match(clientSource, /soundboardAddOpen\.hidden = !isGm;/);
+  assert.match(clientSource, /if \(identity\?\.role !== 'gm'\) return;\s*resetSoundboardUploadForm\(\);\s*showSoundboardDialogMessage\(''\);\s*soundboardUploadDialog\.showModal\(\);/);
 });

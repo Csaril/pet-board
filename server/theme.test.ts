@@ -28,10 +28,10 @@ test('theme: local light/dark interface theme', async (t) => {
     assert.match(dark, /color-scheme:\s*dark/);
   });
 
-  await t.test('2. Theme toggle lives in the More menu with both choices', () => {
-    const moreMenu = sliceBetween(indexSource, '<div id="topbar-more-menu"', '<button id="leave"');
-    assert.match(moreMenu, /id="theme-light"[^>]*aria-pressed="true"/);
-    assert.match(moreMenu, /id="theme-dark"[^>]*aria-pressed="false"/);
+  await t.test('2. Theme toggle lives in the Settings menu with both choices', () => {
+    const settingsMenu = sliceBetween(indexSource, '<div id="topbar-settings-menu"', '<button id="leave"');
+    assert.match(settingsMenu, /id="theme-light"[^>]*aria-pressed="true"/);
+    assert.match(settingsMenu, /id="theme-dark"[^>]*aria-pressed="false"/);
     assert.match(indexSource, /id="topbar-theme-control"/);
     const head = sliceBetween(indexSource, '<head>', '</head>');
     assert.doesNotMatch(head, /id="theme-(light|dark)"/, 'Переключатель темы не должен находиться вне интерфейса участника');

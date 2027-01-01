@@ -73,9 +73,9 @@ export function placePopover(
 
 /**
  * Returns true when `menu` is `container` itself or lives inside it. Menus can
- * be nested when a topbar group with its own dropdown is moved into the "Ещё"
- * overflow menu: opening the nested menu must keep its ancestor open, otherwise
- * the browser renders it inside a `display: none` subtree.
+ * be nested when a topbar group with its own dropdown is moved into the
+ * "Инструменты" overflow menu: opening the nested menu must keep its ancestor
+ * open, otherwise the browser renders it inside a `display: none` subtree.
  */
 export function menuIsWithin(
   container: { contains(node: unknown): boolean } | null | undefined,
@@ -85,9 +85,9 @@ export function menuIsWithin(
 }
 
 /**
- * Decides how many trailing topbar groups must move into the "Ещё" menu.
- * Widths are measured without the "Ещё" trigger, while `available` is the
- * width left for the groups themselves (the trigger sits in a sibling tail).
+ * Decides how many trailing topbar groups must move into the "Инструменты"
+ * menu. Widths are measured without the tools trigger, while `available` is
+ * the width left for the groups themselves (the trigger sits in a sibling tail).
  */
 export function overflowGroupCount(groupWidths: number[], available: number, gap = 0): number {
   let used = 0;

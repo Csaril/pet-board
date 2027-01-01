@@ -90,6 +90,8 @@ const initiativePanel = select<HTMLElement>('#initiative-panel');
 const initiativeToggle = select<HTMLButtonElement>('#initiative-toggle');
 const initiativeRound = select<HTMLElement>('#initiative-round');
 const initiativeList = select<HTMLOListElement>('#initiative-list');
+const initiativeDestroyed = select<HTMLElement>('#initiative-destroyed');
+const initiativeDestroyedList = select<HTMLOListElement>('#initiative-destroyed-list');
 const initiativeEmpty = select<HTMLElement>('#initiative-empty');
 const initiativeGmActions = select<HTMLElement>('#initiative-gm-actions');
 const initiativeMessage = select<HTMLElement>('#initiative-message');
@@ -187,16 +189,20 @@ const topbar = select<HTMLElement>('.topbar');
 const topbarBrand = select<HTMLElement>('.topbar-brand');
 const topbarGroups = select<HTMLElement>('#topbar-groups');
 const topbarTail = select<HTMLElement>('.topbar-tail');
-const topbarMoreToggle = select<HTMLButtonElement>('#topbar-more-toggle');
-const topbarMoreMenu = select<HTMLElement>('#topbar-more-menu');
-const topbarMoreStatic = select<HTMLElement>('#topbar-more-static');
+const topbarToolsToggle = select<HTMLButtonElement>('#topbar-tools-toggle');
+const topbarToolsMenu = select<HTMLElement>('#topbar-tools-menu');
+const topbarToolsStatic = select<HTMLElement>('#topbar-tools-static');
+const topbarSettingsToggle = select<HTMLButtonElement>('#topbar-settings-toggle');
 const systemCatalogOpen = select<HTMLButtonElement>('#system-catalog-open');
 const soundboardPanel = select<HTMLElement>('#soundboard-panel');
 const soundboardToggle = select<HTMLButtonElement>('#soundboard-toggle');
 const soundboardList = select<HTMLUListElement>('#soundboard-list');
+const soundboardAddOpen = select<HTMLButtonElement>('#soundboard-add-open');
+const soundboardUploadDialog = select<HTMLDialogElement>('#soundboard-upload-dialog');
 const soundboardUploadForm = select<HTMLFormElement>('#soundboard-upload-form');
 const soundboardNameInput = select<HTMLInputElement>('#soundboard-name-input');
 const soundboardFileInput = select<HTMLInputElement>('#soundboard-file-input');
+const soundboardDialogMessage = select<HTMLElement>('#soundboard-dialog-message');
 const soundboardMessage = select<HTMLElement>('#soundboard-message');
 const bleachHandToastStack = select<HTMLElement>('#bleach-hand-toast-stack');
 const soundboardFileName = select<HTMLElement>('#soundboard-file-name');
@@ -212,6 +218,18 @@ function closeHandRaiseMenu(): void {
 function showSoundboardMessage(text: string, isError = false): void {
   soundboardMessage.textContent = text;
   soundboardMessage.className = `message${isError ? ' error' : ''}`;
+}
+
+function showSoundboardDialogMessage(text: string, isError = false): void {
+  soundboardDialogMessage.textContent = text;
+  soundboardDialogMessage.className = `message${isError ? ' error' : ''}`;
+}
+
+function resetSoundboardUploadForm(): void {
+  soundboardUploadForm.reset();
+  soundboardFileInput.value = '';
+  soundboardFileName.textContent = 'Файл не выбран';
+  showSoundboardDialogMessage('');
 }
 
 function showBleachHandToast(payload: {
@@ -262,17 +280,19 @@ function renderSoundboard(): void {
   if (!available) {
     soundboardPanel.hidden = true;
     soundboardToggle.setAttribute('aria-expanded', 'false');
+    if (soundboardUploadDialog.open) soundboardUploadDialog.close();
     return;
   }
   const isGm = identity?.role === 'gm';
-  soundboardUploadForm.hidden = !isGm;
+  soundboardAddOpen.hidden = !isGm;
+  if (!isGm && soundboardUploadDialog.open) soundboardUploadDialog.close();
   soundboardList.replaceChildren();
   const tracks = roomState?.soundboard ?? [];
   if (!tracks.length) {
     const empty = document.createElement('li');
     empty.className = 'panel-note';
     empty.textContent = isGm
-      ? 'Звуков пока нет. Загрузите MP3-файл выше.'
+      ? 'Звуков пока нет. Нажмите «Добавить», чтобы загрузить MP3.'
       : 'Ведущий пока не добавил звуки.';
     soundboardList.append(empty);
     return;
@@ -326,7 +346,6 @@ function renderSoundboard(): void {
   }
 }
 
-const themeControl = select<HTMLElement>('#topbar-theme-control');
 const soundVolumeRange = select<HTMLInputElement>('#sound-volume-range');
 const soundVolumeValue = select<HTMLElement>('#sound-volume-value');
 
@@ -346,7 +365,7 @@ const themeDarkButton = select<HTMLButtonElement>('#theme-dark');
 const topbarCreate = select<HTMLElement>('.topbar-create');
 const createToggle = select<HTMLButtonElement>('#create-toggle');
 const topbarGroupElements = Array.from(topbarGroups.querySelectorAll<HTMLElement>(':scope > .topbar-group'));
-const topbarMoreStaticItems = Array.from(topbarMoreStatic.querySelectorAll<HTMLElement>(':scope > .menu-item'));
+const topbarToolsStaticItems = Array.from(topbarToolsStatic.querySelectorAll<HTMLElement>(':scope > .menu-item'));
 const MAX_WORLD_COORDINATE = 10_000_000;
 const MAX_ZOOM = 4;
 const MIN_ZOOM = 0.00001;
@@ -717,7 +736,7 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLElement): void {
   menu.hidden = wasHidden;
   menu.style.visibility = previousVisibility;
   const placement = placePopover(anchor, size, { width: window.innerWidth, height: window.innerHeight }, {
-    align: trigger === topbarMoreToggle ? 'right' : 'auto',
+    align: trigger === topbarToolsToggle || trigger === topbarSettingsToggle ? 'right' : 'auto',
   });
   menu.style.left = `${placement.left}px`;
   menu.style.top = `${placement.top}px`;
@@ -731,7 +750,7 @@ function closeMenus(keep?: HTMLElement): void {
     const menu = document.getElementById(menuId);
     if (!menu) continue;
     // Keep the new menu and its ancestor chain open: a nested dropdown is
-    // moved into "Ещё" on narrow screens and must not hide its own parent.
+    // moved into "Инструменты" on narrow screens and must not hide its own parent.
     if (keep && menuIsWithin(menu, keep)) continue;
     trigger.setAttribute('aria-expanded', 'false');
     menu.hidden = true;
@@ -777,12 +796,11 @@ function refreshTopbarOverflow(): void {
   refreshCreateToggle();
   // "Создать" always stays in the centre, behind the overflow groups.
   for (const group of topbarGroupElements) topbarGroups.insertBefore(group, topbarCreate);
-  const hasStaticItems = topbarMoreStaticItems.some((item) => !item.hidden);
-  topbarMoreStatic.hidden = !hasStaticItems;
-  const hasThemeControl = !themeControl.hidden;
+  const hasStaticItems = topbarToolsStaticItems.some((item) => !item.hidden);
+  topbarToolsStatic.hidden = !hasStaticItems;
   // Reserve the trigger width while measuring, because it lives in the right zone.
-  topbarMoreToggle.hidden = false;
-  topbarMoreToggle.setAttribute('aria-expanded', 'false');
+  topbarToolsToggle.hidden = false;
+  topbarToolsToggle.setAttribute('aria-expanded', 'false');
 
   const barStyle = getComputedStyle(topbar);
   const horizontalPadding = (Number.parseFloat(barStyle.paddingLeft) || 0) + (Number.parseFloat(barStyle.paddingRight) || 0);
@@ -798,9 +816,9 @@ function refreshTopbarOverflow(): void {
   const widths = groups.map((group) => group.getBoundingClientRect().width);
   const availableForGroups = Math.max(0, centerAvailable - createWidth - createGap);
   const count = overflowGroupCount(widths, availableForGroups, groupGap);
-  for (const group of groups.slice(groups.length - count)) topbarMoreMenu.append(group);
+  for (const group of groups.slice(groups.length - count)) topbarToolsMenu.append(group);
 
-  if (count === 0 && !hasStaticItems && !hasThemeControl) topbarMoreToggle.hidden = true;
+  if (count === 0 && !hasStaticItems) topbarToolsToggle.hidden = true;
 }
 
 function scheduleTopbarLayout(): void {
@@ -1771,9 +1789,9 @@ function drawObjects() {
       group.on('click tap', (event) => {
         event.cancelBubble = true;
         if (dragged) { dragged = false; return; }
-        // Any visible token opens its sheet. Selecting (and moving) stays
-        // restricted to the GM and the token's owner for movement; selection
-        // itself is shared so every participant can manage Bleach statuses.
+        // Any visible token opens its mini-sheet on click; the same handler
+        // also selects it for movement. Selection itself is shared so every
+        // participant can manage statuses.
         setSelectedToken(token.id);
         openTokenSheet(token);
       });
@@ -3047,10 +3065,17 @@ function updateBoard(state: RoomMessage) {
   drawObjects();
 }
 
+function isNechronicaInitiativeSystem(): boolean {
+  return roomState?.system.fixed === true
+    && roomState.system.id === 'nechronica'
+    && roomState.system.version === '1.3.0';
+}
+
 function initiativeAvailable(): boolean {
   return Boolean(identity
     && roomState?.system.fixed
-    && (roomState.system.id === 'bleach-wtm' || roomState.system.id === 'coc-7th')
+    && (roomState.system.id === 'bleach-wtm' || roomState.system.id === 'coc-7th'
+      || isNechronicaInitiativeSystem())
     && roomState.system.version);
 }
 
@@ -3097,6 +3122,8 @@ async function runInitiativeCommand(type: string, data: Record<string, unknown> 
       }
     } else if (type === 'initiative:set-current') {
       showInitiativeMessage('Текущий ход изменён.');
+    } else if (type === 'initiative:set-destroyed') {
+      showInitiativeMessage(data.destroyed === true ? 'Участник отмечен уничтоженным.' : 'Участник восстановлен.');
     }
   } catch (error) {
     showInitiativeMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true);
@@ -3114,6 +3141,191 @@ function moveInitiativeEntry(order: readonly string[], from: number, to: number)
   void runInitiativeCommand('initiative:reorder', { order: next });
 }
 
+async function adjustInitiativeAp(sheetId: string, delta: -1 | 1): Promise<void> {
+  if (!isNechronicaInitiativeSystem() || initiativeBusy) return;
+  initiativeBusy = true;
+  renderInitiativePanel();
+  try {
+    // A delta keeps concurrent sheet edits and rapid clicks additive instead
+    // of overwriting a fresher AP value with a stale absolute snapshot.
+    await sendCommandWithResult('sheet:nechronica:ap', { sheetId, currentApDelta: delta });
+  } catch (error) {
+    showInitiativeMessage(error instanceof Error ? error.message : 'Ошибка сервера.', true);
+  } finally {
+    initiativeBusy = false;
+    renderInitiativePanel();
+  }
+}
+
+function canEditInitiativeEntryAp(entry: RoomInitiative['entries'][number]): boolean {
+  if (identity?.role === 'gm') return true;
+  if (!identity) return false;
+  const sheet = roomState?.sheets?.find((candidate) => candidate.id === entry.sheetId);
+  return Boolean(sheet && sheet.assignedPlayerId === identity.participantId);
+}
+
+function renderNechronicaInitiativeEntry(
+  entry: RoomInitiative['entries'][number],
+  entryRound: number,
+  isCurrent: boolean,
+  gm: boolean,
+): HTMLLIElement {
+  const destroyed = entry.destroyed === true;
+  const row = document.createElement('li');
+  row.className = `initiative-entry nechronica-initiative-entry is-${entry.kind}`;
+  row.dataset.entryId = entry.id;
+  row.dataset.round = String(entryRound);
+  if (destroyed) row.classList.add('is-destroyed');
+  if (isCurrent) {
+    row.classList.add('is-current');
+    row.setAttribute('aria-current', 'step');
+  }
+
+  const portrait = makeSheetPortrait(entry.assetId, entry.name, 'initiative-portrait nechronica-initiative-portrait', assetUrl);
+
+  const copy = document.createElement('div');
+  copy.className = 'nechronica-initiative-copy';
+  const nameRow = document.createElement('div');
+  nameRow.className = 'nechronica-initiative-name-row';
+  const name = document.createElement('strong');
+  name.className = 'initiative-name nechronica-initiative-name';
+  name.textContent = entry.instanceLabel === null ? entry.name : `${entry.name} · ${entry.instanceLabel}`;
+  nameRow.append(name);
+  if (isCurrent && !destroyed) {
+    const currentBadge = document.createElement('span');
+    currentBadge.className = 'initiative-current-badge nechronica-initiative-current-badge';
+    currentBadge.textContent = 'Ход';
+    nameRow.append(currentBadge);
+  }
+  copy.append(nameRow);
+
+  const meta = document.createElement('div');
+  meta.className = 'nechronica-initiative-meta';
+  const kind = document.createElement('span');
+  kind.className = `nechronica-initiative-kind is-${entry.kind}`;
+  kind.textContent = entry.kind === 'player' ? 'Игрок' : 'NPC';
+  const roundBadge = document.createElement('span');
+  roundBadge.className = 'nechronica-initiative-round-badge';
+  roundBadge.textContent = `Раунд ${entryRound}`;
+  meta.append(kind, roundBadge);
+  if (gm && !destroyed) {
+    const destroyLabel = document.createElement('label');
+    destroyLabel.className = 'nechronica-initiative-destroy';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = false;
+    checkbox.disabled = initiativeBusy;
+    checkbox.setAttribute('aria-label', `Уничтожить ${entry.name}`);
+    checkbox.addEventListener('change', () => {
+      if (!checkbox.checked) return;
+      void runInitiativeCommand('initiative:set-destroyed', { entryId: entry.id, destroyed: true });
+    });
+    const text = document.createElement('span');
+    text.textContent = 'Уничтожен';
+    destroyLabel.append(checkbox, text);
+    meta.append(destroyLabel);
+  } else if (gm && destroyed) {
+    const restoreLabel = document.createElement('label');
+    restoreLabel.className = 'nechronica-initiative-restore';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = true;
+    checkbox.disabled = initiativeBusy;
+    checkbox.setAttribute('aria-label', `Восстановить ${entry.name}`);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) return;
+      void runInitiativeCommand('initiative:set-destroyed', { entryId: entry.id, destroyed: false });
+    });
+    const text = document.createElement('span');
+    text.textContent = 'Восстановить';
+    restoreLabel.append(checkbox, text);
+    meta.append(restoreLabel);
+  }
+  copy.append(meta);
+
+  const side = document.createElement('div');
+  side.className = 'nechronica-initiative-side';
+  const ap = document.createElement('div');
+  ap.className = 'nechronica-initiative-ap';
+  const current = document.createElement('strong');
+  current.className = 'nechronica-initiative-ap-current';
+  current.textContent = String(entry.currentAp ?? 0);
+  const max = document.createElement('span');
+  max.className = 'nechronica-initiative-ap-max';
+  max.textContent = `/ ${entry.maxAp ?? 0}`;
+  ap.title = `Current AP ${entry.currentAp ?? 0} / Maximum AP ${entry.maxAp ?? 0}`;
+  ap.append(current, max);
+  side.append(ap);
+
+  if (!destroyed && canEditInitiativeEntryAp(entry)) {
+    const controls = document.createElement('div');
+    controls.className = 'nechronica-initiative-ap-controls';
+    const minus = document.createElement('button');
+    minus.type = 'button';
+    minus.className = 'nechronica-initiative-ap-btn';
+    minus.textContent = '−';
+    minus.title = `Уменьшить Current AP: ${entry.name}`;
+    minus.setAttribute('aria-label', `Уменьшить Current AP: ${entry.name}`);
+    minus.disabled = initiativeBusy;
+    minus.addEventListener('click', () => { void adjustInitiativeAp(entry.sheetId, -1); });
+    const plus = document.createElement('button');
+    plus.type = 'button';
+    plus.className = 'nechronica-initiative-ap-btn';
+    plus.textContent = '+';
+    plus.title = `Увеличить Current AP: ${entry.name}`;
+    plus.setAttribute('aria-label', `Увеличить Current AP: ${entry.name}`);
+    plus.disabled = initiativeBusy;
+    plus.addEventListener('click', () => { void adjustInitiativeAp(entry.sheetId, 1); });
+    controls.append(minus, plus);
+    side.append(controls);
+  }
+
+  row.append(portrait, copy, side);
+  return row;
+}
+
+function renderNechronicaInitiativeList(
+  entries: RoomInitiative['entries'],
+  round: number,
+  currentEntryId: string | null,
+  gm: boolean,
+): void {
+  const activeEntries = entries.filter((entry) => entry.destroyed !== true);
+  const destroyedEntries = entries.filter((entry) => entry.destroyed === true);
+  initiativeEmpty.hidden = activeEntries.length > 0;
+  initiativeEmpty.textContent = round > 0
+    ? (destroyedEntries.length > 0 ? 'Нет активных участников.' : 'В инициативе нет участников.')
+    : 'Инициатива ещё не сгенерирована.';
+
+  initiativeList.replaceChildren();
+  let lastRound: number | undefined;
+  for (const entry of activeEntries) {
+    const entryRound = typeof entry.round === 'number' && entry.round > 0 ? entry.round : Math.max(1, round);
+    if (entryRound !== lastRound) {
+      const header = document.createElement('li');
+      header.className = 'nechronica-initiative-round-header';
+      header.dataset.round = String(entryRound);
+      if (entryRound === round) header.classList.add('is-active-round');
+      const title = document.createElement('span');
+      title.className = 'nechronica-initiative-round-title';
+      title.textContent = entryRound === round ? `Раунд ${entryRound} · текущий` : `Раунд ${entryRound}`;
+      header.append(title);
+      initiativeList.append(header);
+      lastRound = entryRound;
+    }
+    const row = renderNechronicaInitiativeEntry(entry, entryRound, entry.id === currentEntryId, gm);
+    if (entryRound === round) row.classList.add('is-active-round');
+    initiativeList.append(row);
+  }
+
+  initiativeDestroyed.hidden = destroyedEntries.length === 0;
+  initiativeDestroyedList.replaceChildren();
+  for (const entry of destroyedEntries) {
+    const entryRound = typeof entry.round === 'number' && entry.round > 0 ? entry.round : Math.max(1, round);
+    initiativeDestroyedList.append(renderNechronicaInitiativeEntry(entry, entryRound, false, gm));
+  }
+}
+
 function renderInitiativePanel(): void {
   const initiative = roomState?.initiative;
   const entries = initiative?.entries ?? [];
@@ -3121,6 +3333,7 @@ function renderInitiativePanel(): void {
   const currentEntryId = initiative?.currentEntryId ?? null;
   const gm = identity?.role === 'gm';
   const coc = roomState?.system.id === 'coc-7th';
+  const nechronica = isNechronicaInitiativeSystem();
   const available = initiativeAvailable();
   initiativeToggle.hidden = !available;
   if (!available) {
@@ -3128,14 +3341,30 @@ function renderInitiativePanel(): void {
     return;
   }
 
+  initiativePanel.classList.toggle('initiative-nechronica', nechronica);
   initiativeRound.textContent = round > 0 ? String(round) : 'Не начат';
   initiativeRound.classList.toggle('is-empty', round <= 0);
+  initiativeGmActions.hidden = !gm;
+  initiativeDestroyed.hidden = true;
+  initiativeDestroyedList.replaceChildren();
+  if (nechronica) {
+    // AP rounds advance automatically and there is no manual turn pointer.
+    initiativeNextTurn.hidden = true;
+    initiativeEndRound.hidden = true;
+    renderNechronicaInitiativeList(entries, round, currentEntryId, gm);
+    initiativeGenerate.disabled = initiativeBusy;
+    initiativeClear.disabled = initiativeBusy || entries.length === 0;
+    initiativeEndRound.disabled = true;
+    initiativeNextTurn.disabled = true;
+    return;
+  }
+
   initiativeEmpty.hidden = entries.length > 0;
   initiativeEmpty.textContent = round > 0
     ? 'В инициативе нет участников.'
     : 'Инициатива ещё не сгенерирована.';
-  initiativeGmActions.hidden = !gm;
   initiativeNextTurn.hidden = !coc;
+  initiativeEndRound.hidden = false;
   const isCocEntry = (entry: RoomInitiative['entries'][number]): boolean => coc && typeof entry.dexterity === 'number';
 
   const order = entries.map((entry) => entry.id);
@@ -3923,9 +4152,15 @@ function renderSheetCatalogCard(sheet: CharacterSheet, assign: boolean): HTMLLIE
   actions.append(open);
   if (isNechronicaRollToolsAvailable()
     && (identity?.role === 'gm' || sheet.assignedPlayerId === identity?.participantId)) {
+    // A player's own character sheet is a concrete AP-paying context; for the
+    // GM a character sheet stays a generic roll because the GM is not its
+    // assigned player and cannot pay its AP.
+    const ownPlayerSheet = identity?.role === 'player'
+      && sheet.kind === 'character'
+      && sheet.assignedPlayerId === identity.participantId;
     // Character sheets are not NPC context, so the menu opens for the GM
     // (or the player rolls as themselves); no assigned player is preselected.
-    actions.append(makeRollToolsButton());
+    actions.append(makeRollToolsButton(ownPlayerSheet ? sheet.id : undefined));
   }
   if (!sheet.assignedPlayerId && identity?.role === 'gm') {
     const remove = document.createElement('button');
@@ -4349,15 +4584,12 @@ function renderTokensLibrary(): void {
       void openSheetById(token.sheetId, false, 'overview');
     });
     actions.append(open);
-    if (isGm && isNechronicaRollToolsAvailable() && linkedSheet?.kind === 'token') {
-      actions.append(makeRollToolsButton(linkedSheet.id));
-    }
 
     if (isGm) {
       const visibility = document.createElement('button');
       visibility.type = 'button';
       visibility.className = 'sheet-catalog-action';
-      visibility.textContent = token.visibleToPlayers ? 'Скрыть' : 'Открыть';
+      visibility.textContent = token.visibleToPlayers ? 'Скрыть' : 'Показать';
       visibility.title = token.visibleToPlayers ? 'Скрыть токен от игроков' : 'Показать токен игрокам';
       visibility.setAttribute('aria-pressed', String(token.visibleToPlayers));
       visibility.addEventListener('click', () => {
@@ -5108,7 +5340,13 @@ function renderSheetPanel() {
   const focus = pendingSheetFocus?.sheetId === sheet.id ? pendingSheetFocus : undefined;
   const readOnlyTokenOverview = isReadOnlyTokenOverview(sheetPresentationMode, sheet);
   const canEdit = !readOnlyTokenOverview && canEditSheet(sheet);
-  handRaiseWrap.hidden = !(sheet.systemId !== 'coc-7th' && canEdit);
+  // Only a player may raise a hand, and only from their own assigned character
+  // sheet: NPC/token sheets and GM-managed views never expose the control.
+  const canRaiseHand = identity.role === 'player'
+    && sheet.kind === 'character'
+    && sheet.assignedPlayerId === identity.participantId
+    && sheet.systemId !== 'coc-7th';
+  handRaiseWrap.hidden = !canRaiseHand;
   if (handRaiseWrap.hidden) closeHandRaiseMenu();
   systemRollControlsHome.hidden = sheet.systemId === 'nechronica' && readOnlyTokenOverview && identity.role !== 'gm';
   if (!canEdit) sheetDialogMode = DEFAULT_SHEET_PANEL_MODE;
@@ -6500,38 +6738,59 @@ select<HTMLButtonElement>('#soundboard-close').addEventListener('click', () => {
   soundboardPanel.hidden = true;
   soundboardToggle.setAttribute('aria-expanded', 'false');
 });
+soundboardAddOpen.addEventListener('click', () => {
+  if (identity?.role !== 'gm') return;
+  resetSoundboardUploadForm();
+  showSoundboardDialogMessage('');
+  soundboardUploadDialog.showModal();
+  soundboardNameInput.focus();
+});
+select<HTMLButtonElement>('#soundboard-upload-close').addEventListener('click', () => soundboardUploadDialog.close());
+select<HTMLButtonElement>('#soundboard-upload-cancel').addEventListener('click', () => soundboardUploadDialog.close());
+soundboardUploadDialog.addEventListener('close', () => showSoundboardDialogMessage(''));
 soundboardUploadForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const file = soundboardFileInput.files?.[0];
   if (!file) {
-    showSoundboardMessage('Выберите MP3-файл.', true);
+    showSoundboardDialogMessage('Выберите MP3-файл.', true);
+    soundboardFileInput.focus();
     return;
   }
+  const submit = select<HTMLButtonElement>('#soundboard-upload-btn');
+  const cancel = select<HTMLButtonElement>('#soundboard-upload-cancel');
   const formData = new FormData();
   if (soundboardNameInput.value.trim()) formData.append('name', soundboardNameInput.value.trim());
   formData.append('audio', file);
-  showSoundboardMessage('Загрузка…');
+  submit.disabled = true;
+  cancel.disabled = true;
+  showSoundboardDialogMessage('Загрузка…');
   void (async () => {
-    const response = await fetch(apiUrl('/api/soundboard'), {
-      method: 'POST',
-      body: formData,
-    });
-    const payload = await response.json().catch(() => ({})) as { error?: string };
-    if (!response.ok) {
-      showSoundboardMessage(payload.error || 'Не удалось загрузить звук.', true);
-      return;
+    try {
+      const response = await fetch(apiUrl('/api/soundboard'), {
+        method: 'POST',
+        body: formData,
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) {
+        showSoundboardDialogMessage(payload.error || 'Не удалось загрузить звук.', true);
+        return;
+      }
+      resetSoundboardUploadForm();
+      soundboardUploadDialog.close();
+      showSoundboardMessage('Звук добавлен.');
+      void refreshBoard();
+    } catch (error) {
+      showSoundboardDialogMessage(error instanceof Error ? error.message : 'Не удалось загрузить звук.', true);
+    } finally {
+      submit.disabled = false;
+      cancel.disabled = false;
     }
-    soundboardNameInput.value = '';
-    soundboardFileInput.value = '';
-    soundboardFileName.textContent = 'Выбрать MP3…';
-    showSoundboardMessage('Звук добавлен.');
-    void refreshBoard();
   })();
 });
 
 soundboardFileInput.addEventListener('change', () => {
   const file = soundboardFileInput.files?.[0];
-  soundboardFileName.textContent = file ? file.name : 'Выбрать MP3…';
+  soundboardFileName.textContent = file ? file.name : 'Файл не выбран';
 });
 
 const sendRaiseHand = (urgent: boolean): void => {

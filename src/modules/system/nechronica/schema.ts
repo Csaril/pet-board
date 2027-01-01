@@ -439,7 +439,9 @@ export function migrateNechronicaSheetData(value: unknown): NechronicaSheetData 
 
   const parsedProfile: NechronicaProfile = {
     maxAp: nonNegativeInteger(profile.maxAp, defaults.profile.maxAp),
-    currentAp: nonNegativeInteger(profile.currentAp, defaults.profile.currentAp),
+    // Current AP may go negative during a round; the overspend is carried into
+    // the next round by the dynamic initiative instead of being clamped here.
+    currentAp: integer(profile.currentAp, defaults.profile.currentAp),
     deployment: isNechronicaDeployment(profile.deployment) ? profile.deployment : null,
     approval: nonNegativeInteger(profile.approval, defaults.profile.approval),
   };

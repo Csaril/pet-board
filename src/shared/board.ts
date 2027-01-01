@@ -404,6 +404,15 @@ export interface InitiativeEntry {
   topSkill?: number;
   /** CoC-7th «Огнестрел на изготовке»: only the initiative bonus, not real DEX. */
   firearmReady?: boolean;
+  /**
+   * Nechronica dynamic AP initiative. All fields are optional so Bleach and
+   * CoC entries remain byte-compatible. The sheet profile stays the single
+   * source of truth for AP; these mirror it for ordering and display.
+   */
+  round?: number;
+  currentAp?: number;
+  maxAp?: number;
+  destroyed?: boolean;
 }
 
 export interface RoomInitiative {

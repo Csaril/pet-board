@@ -51,6 +51,11 @@ import type {
 import { takeRandomMemoryFragment } from './memory-fragments.js';
 import { resolveCatalogAdditions } from '../../nechronica-catalog.js';
 import {
+  commitNechronicaRoll,
+  executeNechronicaInitiativeCommand,
+  reconcileNechronicaInitiative,
+} from './initiative.js';
+import {
   processedRandomMemory,
   randomMemoryRequestKey,
   referenceForMemory,
@@ -473,10 +478,22 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
   const data = readData(sheet);
   switch (command.type) {
     case 'sheet:nechronica:ap': {
-      assertKeys(command, ['maxAp', 'currentAp']);
-      if (!owns(command, 'maxAp') && !owns(command, 'currentAp')) throw new BoardCommandError('Укажите Maximum AP или Current AP.');
+      assertKeys(command, ['maxAp', 'currentAp', 'currentApDelta']);
+      if (!owns(command, 'maxAp') && !owns(command, 'currentAp') && !owns(command, 'currentApDelta')) {
+        throw new BoardCommandError('Укажите Maximum AP или Current AP.');
+      }
+      if (owns(command, 'currentAp') && owns(command, 'currentApDelta')) {
+        throw new BoardCommandError('Укажите либо Current AP, либо изменение Current AP.');
+      }
       if (owns(command, 'maxAp')) data.profile.maxAp = integer(command.maxAp, 'Maximum AP', 0, MAX_VALUE);
-      if (owns(command, 'currentAp')) data.profile.currentAp = integer(command.currentAp, 'Current AP', 0, MAX_VALUE);
+      if (owns(command, 'currentApDelta')) {
+        const delta = integer(command.currentApDelta, 'Изменение Current AP', -MAX_VALUE, MAX_VALUE);
+        data.profile.currentAp = Math.max(-MAX_VALUE, Math.min(MAX_VALUE, data.profile.currentAp + delta));
+      } else if (owns(command, 'currentAp')) {
+        // AP may go below zero inside a round; reconciliation carries the
+        // negative overspend into the following round automatically.
+        data.profile.currentAp = integer(command.currentAp, 'Current AP', -MAX_VALUE, MAX_VALUE);
+      }
       saveData(context, data);
       return true;
     }
@@ -868,16 +885,32 @@ function verifyRoomSheets(context: SystemRoomVerificationContext): string[] {
  * A reroll deliberately does not touch the sheet: paying the Madness cost is a
  * manual player decision in "Узы и безумие".
  */
+function readRollRequestId(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !value || value.length > 96) {
+    throw new BoardCommandError('Некорректный идентификатор запроса.');
+  }
+  return value;
+}
+
 function createRoll(context: SystemRollContext): DiceRollEntry {
   const { store, identity, command, activeSystem, randomInt } = context;
   if (activeSystem.id !== SYSTEM_ID || activeSystem.version !== SYSTEM_VERSION) {
     throw new BoardCommandError('Бросок 1d10 доступен только в комнате Nechronica 1.3.0.', { code: SYSTEM_MISMATCH, statusCode: 409 });
   }
 
+  const requestId = readRollRequestId(command.requestId);
+  if (requestId) {
+    const existing = store.findDiceRollByRequestId(requestId);
+    if (existing) return existing;
+  }
+
   let original: DiceRollEntry | undefined;
   let bonus: unknown;
   let actor: Identity;
   let rollType: NechronicaRollType = 'normal';
+  let payerSheetId: string | null = null;
+  let apCost = 0;
 
   if (command.type === 'dice:reroll') {
     if (Object.keys(command).some((key) => !['type', 'requestId', 'rollId'].includes(key))
@@ -902,12 +935,17 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     // switch the character and a player cannot claim someone else's result.
     actor = { participantId: original.actorId, name: original.actorName, role: 'player' };
   } else if (command.type === 'dice:nechronica') {
-    if (Object.keys(command).some((key) => !['type', 'requestId', 'bonus', 'actorId', 'rollType'].includes(key))) {
+    if (Object.keys(command).some((key) => !['type', 'requestId', 'bonus', 'actorId', 'sheetId', 'rollType', 'apCost'].includes(key))) {
       throw new BoardCommandError('Некорректная команда броска Nechronica.');
     }
     if (command.rollType !== undefined && command.rollType !== 'normal' && command.rollType !== 'attack') {
       throw new BoardCommandError('Некорректный тип броска Nechronica.');
     }
+    const rawApCost = command.apCost === undefined ? 0 : command.apCost;
+    if (typeof rawApCost !== 'number' || !Number.isSafeInteger(rawApCost) || rawApCost < 0 || rawApCost > MAX_VALUE) {
+      throw new BoardCommandError('Стоимость AP должна быть целым неотрицательным числом.');
+    }
+    apCost = rawApCost;
     bonus = command.bonus;
     rollType = command.rollType === 'attack' ? 'attack' : 'normal';
     if (identity.role === 'gm') {
@@ -925,12 +963,30 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
           throw new BoardCommandError('Выберите NPC-лист для броска.');
         }
         actor = { participantId: npc.id, name: npc.characterName || 'NPC', role: 'player' };
+        payerSheetId = npc.id;
+      }
+      if (command.sheetId !== undefined) {
+        throw new BoardCommandError('Некорректная команда броска Nechronica.');
       }
     } else {
-      if (command.actorId !== undefined && command.actorId !== identity.participantId) {
+      if (command.actorId !== undefined && command.actorId !== null && command.actorId !== identity.participantId) {
         throw new BoardCommandError('Игрок может совершать бросок только за себя.');
       }
       actor = identity;
+      if (command.sheetId !== undefined) {
+        if (typeof command.sheetId !== 'string' || !command.sheetId) {
+          throw new BoardCommandError('Выберите свой лист для оплаты AP.');
+        }
+        const payer = store.getSheet(command.sheetId);
+        if (!payer || payer.systemId !== activeSystem.id || payer.systemVersion !== activeSystem.version
+          || payer.kind !== 'character' || payer.assignedPlayerId !== identity.participantId) {
+          throw new BoardCommandError('Оплата AP доступна только с собственного листа персонажа.');
+        }
+        payerSheetId = payer.id;
+      }
+    }
+    if (apCost > 0 && !payerSheetId) {
+      throw new BoardCommandError('Стоимость AP доступна только при броске от конкретного листа.');
     }
   } else {
     throw new BoardCommandError('Неизвестная команда броска Nechronica.');
@@ -958,7 +1014,7 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     nechronicaRoll = { rollType: 'attack', attack };
   }
 
-  return {
+  const entry: DiceRollEntry = {
     id: randomUUID(),
     authorId: identity.participantId,
     authorName: identity.name,
@@ -992,7 +1048,9 @@ function createRoll(context: SystemRollContext): DiceRollEntry {
     abilityFontFamily: null,
     reference: null,
     nechronicaRoll,
+    requestId: requestId ?? null,
   };
+  return commitNechronicaRoll(store, entry, payerSheetId, apCost);
 }
 
 const serverModule: SystemServerModule = {
@@ -1062,6 +1120,10 @@ const serverModule: SystemServerModule = {
 
   applySheetChanges,
   executeSheetCommand,
+  executeInitiativeCommand: executeNechronicaInitiativeCommand,
+  reconcileInitiative(context) {
+    return reconcileNechronicaInitiative(context.store);
+  },
   migrateRoomSheets,
   verifyRoomSheets,
   handlesRollCommand(type) {

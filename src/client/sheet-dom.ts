@@ -24,6 +24,7 @@ export function makeRowButton(label: string, title: string, action: () => void, 
 export function makeStepper(
   value: number, min: number, max: number, label: string,
   onChange: (value: number) => void,
+  options?: { onStep?: (delta: -1 | 1, next: number) => void },
 ): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'sheet-stepper';
@@ -50,8 +51,15 @@ export function makeStepper(
     const parsed = Number(inputElement.value);
     return Number.isFinite(parsed) ? parsed : fallback;
   };
-  minus.addEventListener('click', () => emit(numberFromInput(input, value) - 1));
-  plus.addEventListener('click', () => emit(numberFromInput(input, value) + 1));
+  const step = (delta: -1 | 1) => {
+    const next = numberFromInput(input, value) + delta;
+    const bounded = Math.max(min, Math.min(max, Math.round(next)));
+    input.value = String(bounded);
+    if (options?.onStep) options.onStep(delta, bounded);
+    else onChange(bounded);
+  };
+  minus.addEventListener('click', () => step(-1));
+  plus.addEventListener('click', () => step(1));
   input.addEventListener('change', () => emit(numberFromInput(input, value)));
   wrap.append(minus, input, plus);
   return wrap;

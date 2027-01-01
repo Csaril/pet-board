@@ -121,3 +121,25 @@ test('roll-history images open a centered lightbox without changing the history 
   assert.match(image, /object-fit:\s*contain/);
   assert.match(css, /@media \(max-width: 640px\) \{[\s\S]*?\.image-lightbox-image \{[\s\S]*?max-width:\s*calc\(100vw - 24px\);[\s\S]*?max-height:\s*calc\(100vh - 88px\);/);
 });
+
+test('Nechronica board tokens open their mini-sheet and the library opens the linked full sheet', () => {
+  // The regression was the Nechronica-only guard around openTokenSheet in the
+  // board token click handler; the click must select and open the mini-sheet.
+  assert.match(app, /setSelectedToken\(token\.id\);\s*openTokenSheet\(token\);/);
+  assert.doesNotMatch(app, /if \(!isNechronicaTokenSystem\(\)\) openTokenSheet\(token\)/);
+  contains(app, "openSheetById(libraryToken?.sheetId ?? token.sheetId ?? undefined, true, 'mini')", 'нажатие на токен открывает мини-лист связанного листа');
+
+  // The token-library card always offers «Лист», opening the linked sheet in
+  // the existing full overview instead of the mini-sheet or a roll menu.
+  assert.match(app, /open\.type = 'button'; open\.className = 'sheet-catalog-action'; open\.textContent = 'Лист';\s*open\.addEventListener\('click', \(\) => \{\s*void openSheetById\(token\.sheetId, false, 'overview'\);\s*\}\);\s*actions\.append\(open\);/);
+  assert.doesNotMatch(app, /if \(!isNechronicaTokenSystem\(\)\)/);
+  assert.doesNotMatch(app, /actions\.append\(makeRollToolsButton\(linkedSheet\.id\)\)/);
+  contains(app, "visibility.textContent = token.visibleToPlayers ? 'Скрыть' : 'Показать';", 'кнопка видимости сохраняет прежнее назначение');
+  contains(app, "place.textContent = placed ? 'Показать' : 'На доску';", 'кнопка размещения/фокуса не подменяет мини-лист');
+
+  // The standalone mini-sheet expand button was removed; only sheet closing,
+  // dragging and editing stay in compact character/NPC sheets.
+  assert.doesNotMatch(index, /sheet-expand/);
+  assert.doesNotMatch(app, /sheetExpand/);
+  assert.doesNotMatch(css, /#sheet-expand/);
+});

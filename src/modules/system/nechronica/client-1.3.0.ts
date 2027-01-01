@@ -103,6 +103,8 @@ export function createClientModule(): SystemClientModule {
   let controls: HTMLElement | undefined;
   let rollTypeSelect: HTMLSelectElement | undefined;
   let rollButton: HTMLButtonElement | undefined;
+  let rollApCostField: HTMLElement | undefined;
+  let rollApCostInput: HTMLInputElement | undefined;
   let currentSheet: CharacterSheet | undefined;
   let currentOptions: SystemSheetRenderOptions | undefined;
   let activeTab: Tab = 'Способности';
@@ -115,7 +117,11 @@ export function createClientModule(): SystemClientModule {
   let previousMemoryIds: Set<string> | undefined;
   let headerGalleryButton: HTMLButtonElement | undefined;
   let headerRollToolsButton: HTMLButtonElement | undefined;
-  /** NPC sheet id bound to the current roll-menu opening; null means the GM rolls as themselves. */
+  /**
+   * Sheet id bound to the current roll-menu opening: an NPC token sheet for
+   * the GM or the player's own character sheet. Null means a generic opening
+   * where the GM rolls as themselves and AP cost is unavailable.
+   */
   let rollContextActorId: string | null = null;
 
   const services = () => context!.services;
@@ -407,7 +413,11 @@ export function createClientModule(): SystemClientModule {
     headerRollToolsButton.setAttribute('aria-label', headerRollToolsButton.title);
     headerRollToolsButton.onclick = () => {
       const npcContext = identity.role === 'gm' && sheet.kind === 'token';
-      services().openRollTools(npcContext ? { actorId: sheet.id } : undefined);
+      const ownCharacterContext = identity.role === 'player'
+        && sheet.kind === 'character'
+        && sheet.assignedPlayerId === identity.participantId;
+      if (npcContext || ownCharacterContext) services().openRollTools({ actorId: sheet.id });
+      else services().openRollTools(undefined);
     };
   }
 
@@ -782,9 +792,21 @@ export function createClientModule(): SystemClientModule {
       const box = el('div', 'nechronica-stat');
       box.append(el('span', 'nechronica-stat-label', label));
       if (options.canEdit) {
-        box.append(makeStepper(value, 0, 1_000_000_000, label, (next) => {
+        const min = key === 'currentAp' ? -1_000_000_000 : 0;
+        box.append(makeStepper(value, min, 1_000_000_000, label, (next) => {
           void sendOptimistic('sheet:nechronica:ap', { [key]: next }, (draft) => { draft.profile[key] = next; });
-        }));
+        }, key === 'currentAp'
+          ? {
+            // ± sends a delta so two clients (or the initiative panel) never
+            // overwrite each other's concurrent Current AP change with a stale
+            // absolute value; manual input still sets the exact value.
+            onStep: (delta) => {
+              void sendOptimistic('sheet:nechronica:ap', { currentApDelta: delta }, (draft) => {
+                draft.profile.currentAp = Math.max(-1_000_000_000, Math.min(1_000_000_000, draft.profile.currentAp + delta));
+              });
+            },
+          }
+          : undefined));
       }
       else box.append(el('strong', 'nechronica-stat-value', String(value)));
       return box;
@@ -1313,6 +1335,21 @@ export function createClientModule(): SystemClientModule {
     bonus.className = 'pbta-bonus';
     section.append(labeled('Бонус / штраф', bonus));
 
+    // The AP cost is only usable from a concrete sheet context (GM NPC token
+    // or the player's own character sheet); the server rejects it otherwise.
+    const apCost = el('input', 'nechronica-ap-cost');
+    apCost.type = 'number';
+    apCost.min = '0';
+    apCost.max = '1000000000';
+    apCost.step = '1';
+    apCost.value = '0';
+    const apCostField = labeled('Стоимость AP', apCost);
+    apCostField.classList.add('nechronica-ap-cost-field');
+    apCostField.hidden = true;
+    section.append(apCostField);
+    rollApCostField = apCostField;
+    rollApCostInput = apCost;
+
     const roll = el('button', '', 'Бросить 1d10');
     roll.type = 'button';
     rollButton = roll;
@@ -1332,10 +1369,22 @@ export function createClientModule(): SystemClientModule {
       // captured when this menu was opened; otherwise the server uses the GM.
       const actorId = identity.role === 'gm' ? rollContextActorId : null;
       const rollType = rollTypeSelect?.value === 'attack' ? 'attack' : 'normal';
+      let apCostValue = 0;
+      if (rollContextActorId && rollApCostInput) {
+        const raw = rollApCostInput.value.trim();
+        apCostValue = raw === '' ? 0 : Number(raw);
+        if (!Number.isSafeInteger(apCostValue) || apCostValue < 0 || apCostValue > 1_000_000_000) {
+          context.services.message('Стоимость AP должна быть целым неотрицательным числом.', true);
+          return;
+        }
+      }
+      const rollSheetId = identity.role === 'player' ? rollContextActorId : null;
       void context.services.command('dice:nechronica', {
         bonus: value,
         ...(actorId ? { actorId } : {}),
         ...(rollType === 'attack' ? { rollType: 'attack' } : {}),
+        ...(apCostValue > 0 ? { apCost: apCostValue } : {}),
+        ...(apCostValue > 0 && rollSheetId ? { sheetId: rollSheetId } : {}),
       });
     });
     section.append(roll);
@@ -1363,6 +1412,8 @@ export function createClientModule(): SystemClientModule {
       controls = undefined;
       rollTypeSelect = undefined;
       rollButton = undefined;
+      rollApCostField = undefined;
+      rollApCostInput = undefined;
       rollContextActorId = null;
       context = undefined;
       currentSheet = undefined;
@@ -1376,10 +1427,14 @@ export function createClientModule(): SystemClientModule {
       if (rollButton && rollTypeSelect) {
         rollButton.textContent = rollTypeSelect.value === 'attack' ? 'Бросить атаку' : 'Бросить 1d10';
       }
+      const hasContext = Boolean(rollContextActorId);
+      if (rollApCostField) rollApCostField.hidden = !hasContext;
+      if (!hasContext && rollApCostInput) rollApCostInput.value = '0';
     },
 
     setRollActorContext(actorId) {
       rollContextActorId = typeof actorId === 'string' && actorId ? actorId : null;
+      if (rollApCostInput) rollApCostInput.value = '0';
     },
 
     renderSheet(sheet, options) {

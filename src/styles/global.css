@@ -230,28 +230,30 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 }
 .dropdown-menu .menu-item:hover { background: var(--hover); color: var(--accent-text); }
 .dropdown-menu .menu-item > span { width: 14px; color: var(--text-secondary); text-align: center; }
-.topbar-more-menu { width: 250px; }
-.topbar-more-static { display: grid; gap: 4px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle); }
-.topbar-more-static[hidden] { display: none; }
-.topbar-more-static + .topbar-group { border-top: 0; }
-.topbar-more-menu .topbar-group { display: grid; gap: 5px; width: 100%; padding: 8px 4px; border-left: 0; border-top: 1px solid var(--border-subtle); }
-.topbar-more-menu .topbar-group:first-child { border-top: 0; }
-.topbar-more-menu .topbar-group-actions { flex-wrap: wrap; gap: 5px; }
-.topbar-more-menu .board-background-control { width: 100%; }
-/* Tool entries inside «Ещё» reuse the compact navigation-item look of «Заметки»/«Библиотека». */
+.topbar-tools-menu,
+.topbar-settings-menu { width: 250px; }
+.topbar-tools-static { display: grid; gap: 4px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle); }
+.topbar-tools-static[hidden] { display: none; }
+.topbar-tools-static + .topbar-group { border-top: 0; }
+.topbar-tools-menu .topbar-group { display: grid; gap: 5px; width: 100%; padding: 8px 4px; border-left: 0; border-top: 1px solid var(--border-subtle); }
+.topbar-tools-menu .topbar-group:first-child { border-top: 0; }
+.topbar-tools-menu .topbar-group-actions { flex-wrap: wrap; gap: 5px; }
+.topbar-tools-menu .board-background-control { width: 100%; }
+/* Tool entries inside «Инструменты» reuse the compact navigation-item look of «Заметки»/«Библиотека». */
 .topbar-nav-icon { display: none; }
-.topbar-more-menu [data-topbar-group="battle"],
-.topbar-more-menu [data-topbar-group="sheets"],
-.topbar-more-menu [data-topbar-group="tokens"] { display: block; width: 100%; padding: 0; }
-.topbar-more-menu [data-topbar-group="battle"] > .topbar-group-label,
-.topbar-more-menu [data-topbar-group="sheets"] > .topbar-group-label,
-.topbar-more-menu [data-topbar-group="tokens"] > .topbar-group-label { display: none; }
-.topbar-more-menu [data-topbar-group="battle"] > .topbar-group-actions,
-.topbar-more-menu [data-topbar-group="sheets"] > .topbar-group-actions,
-.topbar-more-menu [data-topbar-group="tokens"] > .topbar-group-actions { display: block; }
-.topbar-more-menu [data-topbar-group="battle"] .menu-anchor { display: block; width: 100%; }
-.topbar-more-menu .topbar-nav-icon { display: inline-block; }
-.topbar-more-menu .menu-item .menu-caret { margin-left: auto; }
+.topbar-tools-menu [data-topbar-group="battle"],
+.topbar-tools-menu [data-topbar-group="sheets"],
+.topbar-tools-menu [data-topbar-group="tokens"] { display: block; width: 100%; padding: 0; }
+.topbar-tools-menu [data-topbar-group="battle"] > .topbar-group-label,
+.topbar-tools-menu [data-topbar-group="sheets"] > .topbar-group-label,
+.topbar-tools-menu [data-topbar-group="tokens"] > .topbar-group-label { display: none; }
+.topbar-tools-menu [data-topbar-group="battle"] > .topbar-group-actions,
+.topbar-tools-menu [data-topbar-group="sheets"] > .topbar-group-actions,
+.topbar-tools-menu [data-topbar-group="tokens"] > .topbar-group-actions { display: block; }
+.topbar-tools-menu [data-topbar-group="battle"] .menu-anchor { display: block; width: 100%; }
+.topbar-tools-menu .topbar-nav-icon { display: inline-block; }
+.topbar-tools-menu .menu-item .menu-caret { margin-left: auto; }
+.topbar-settings-title { margin: 0 0 4px; padding: 2px 4px 7px; border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); font-size: 13px; font-weight: 700; }
 .topbar-theme-control { display: grid; gap: 5px; padding: 8px 4px; border-bottom: 1px solid var(--border-subtle); }
 .theme-toggle { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-secondary); }
 .theme-toggle button { height: 30px; flex: 1 1 0; margin: 0; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 600; white-space: nowrap; }
@@ -510,6 +512,48 @@ body:has(.workspace:not([hidden])) { min-width: 320px; overflow: hidden; backgro
 .initiative-panel .message { min-height: 0; margin: 0; padding: 0 11px 9px; font-size: 11px; }
 .initiative-panel .message:not(.error) { color: var(--text-secondary); }
 .initiative-panel .message:empty { display: none; }
+
+/* Nechronica dynamic AP initiative: compact vertical ladder grouped by round. */
+.initiative-panel.initiative-nechronica { width: min(338px, calc(100vw - 24px)); }
+.initiative-panel.initiative-nechronica .initiative-list { gap: 3px; padding: 6px 8px 8px; }
+.nechronica-initiative-round-header { display: flex; align-items: center; gap: 6px; margin: 6px 0 1px; padding: 2px 4px 3px; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .07em; list-style: none; text-transform: uppercase; }
+.nechronica-initiative-round-header:first-child { margin-top: 0; }
+.nechronica-initiative-round-header.is-active-round { border-bottom-color: var(--accent-border); color: var(--accent-text); }
+.nechronica-initiative-round-title { line-height: 1.2; }
+.initiative-entry.nechronica-initiative-entry { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 6px; padding: 4px 6px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--border); border-radius: 7px; background: var(--surface); }
+.initiative-entry.nechronica-initiative-entry.is-player { border-left-color: var(--accent-border); }
+.initiative-entry.nechronica-initiative-entry.is-npc { border-left-color: var(--border-strong); }
+.initiative-entry.nechronica-initiative-entry.is-active-round { border-color: var(--border); }
+.initiative-entry.nechronica-initiative-entry.is-current { border-color: var(--accent-border); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.nechronica-initiative-portrait { width: 30px; height: 30px; border-radius: 7px; font-size: 12px; }
+.nechronica-initiative-copy { display: grid; min-width: 0; gap: 2px; }
+.nechronica-initiative-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.nechronica-initiative-name { min-width: 0; overflow: hidden; color: var(--text-primary); font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.nechronica-initiative-current-badge { flex: 0 0 auto; padding: 1px 5px; font-size: 7.5px; }
+.nechronica-initiative-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; color: var(--text-secondary); font-size: 9px; }
+.nechronica-initiative-kind { padding: 1px 4px; border-radius: 4px; background: var(--surface-secondary); color: var(--text-secondary); font-size: 8px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
+.nechronica-initiative-kind.is-player { background: var(--accent-soft); color: var(--accent-text); }
+.nechronica-initiative-round-badge { color: var(--text-tertiary); font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nechronica-initiative-destroy,
+.nechronica-initiative-restore { display: inline-flex; align-items: center; gap: 3px; color: var(--text-secondary); font-size: 8.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.nechronica-initiative-destroy input,
+.nechronica-initiative-restore input { width: 12px; height: 12px; margin: 0; accent-color: var(--danger); }
+.nechronica-initiative-restore { color: var(--accent-text); }
+.nechronica-initiative-restore input { accent-color: var(--accent); }
+.nechronica-initiative-side { display: grid; justify-items: end; gap: 2px; min-width: 58px; }
+.nechronica-initiative-ap { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 2px; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.nechronica-initiative-ap-current { color: var(--accent-text); font-size: 17px; font-weight: 800; }
+.nechronica-initiative-ap-max { color: var(--text-tertiary); font-size: 9.5px; font-weight: 600; }
+.nechronica-initiative-ap-controls { display: inline-flex; gap: 3px; }
+.nechronica-initiative-ap-btn { width: 22px; height: 20px; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text-primary); font-size: 12px; font-weight: 700; line-height: 1; }
+.nechronica-initiative-ap-btn:hover:not(:disabled) { border-color: var(--accent-border); background: var(--hover); color: var(--accent-text); }
+.nechronica-initiative-ap-btn:disabled { background: var(--disabled); color: var(--disabled-text); cursor: default; }
+.initiative-destroyed { display: grid; flex: 0 0 auto; gap: 4px; max-height: 150px; padding: 6px 8px 8px; overflow-y: auto; border-top: 1px solid var(--border-subtle); background: var(--surface-secondary); }
+.initiative-destroyed-title { margin: 0; color: var(--text-secondary); font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.initiative-destroyed-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.initiative-entry.nechronica-initiative-entry.is-destroyed { border-left-color: var(--danger); background: var(--surface); }
+.initiative-entry.nechronica-initiative-entry.is-destroyed .nechronica-initiative-name { color: var(--text-secondary); }
+.initiative-entry.nechronica-initiative-entry.is-destroyed .nechronica-initiative-ap-current { color: var(--danger); }
 .sheets-panel { width: min(468px, 92vw); }
 .sheets-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .sheet-catalog-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0 1px; list-style: none; }
@@ -1987,7 +2031,8 @@ select.nechronica-roll-type { width: 100%; height: 32px; padding: 0 8px; font-si
   .topbar-create-label { display: none; }
   #create-toggle { padding: 0 9px; }
 }
-.topbar-more-menu .topbar-group-label { display: block; }
+.topbar-tools-menu .topbar-group-label,
+.topbar-settings-menu .topbar-group-label { display: block; }
 
 /* ---------- Nechronica catalog ---------- */
 .nechronica-catalog-overlay {
@@ -7622,7 +7667,6 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   display: grid;
   gap: 5px;
   padding: 6px 8px 8px;
-  border-bottom: 1px solid var(--border-subtle);
 }
 .topbar-sound-head {
   display: flex;
@@ -7760,26 +7804,74 @@ a.coc-attack-weapon:hover { text-decoration: underline; }
   padding: 10px 12px 14px;
   align-content: start;
 }
+/* Override button.secondary (width:100%) at equal-or-higher specificity so
+   the action stays a compact header item instead of pushing the title/close. */
+button.secondary.soundboard-add-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+button.secondary.soundboard-add-btn:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.soundboard-upload-dialog { width: min(380px, calc(100vw - 28px)); }
 .soundboard-upload-form {
   display: grid;
-  gap: 7px;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-secondary);
+  gap: 8px;
+}
+.soundboard-upload-form > label {
+  margin: 4px 0 0;
+  color: var(--text-label);
+  font-size: 11px;
+  font-weight: 600;
 }
 .soundboard-upload-form input[type="text"] {
   width: 100%;
-  height: 30px;
+  height: 34px;
   margin: 0;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 1px solid var(--input-border);
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--input-background);
   color: var(--text-primary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
 }
+.soundboard-dialog-file {
+  width: 100%;
+  margin: 0;
+  padding: 6px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+}
+.soundboard-dialog-filename {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.soundboard-upload-dialog .message { margin: 0; min-height: 0; }
+.soundboard-upload-dialog .message:empty { display: none; }
 .soundboard-upload-row {
   display: flex;
   align-items: center;
