@@ -20,6 +20,7 @@ import {
   type NechronicaSheetData,
 } from './schema.js';
 import { createNechronicaCatalogUi } from './catalog-ui.js';
+import { attachNechronicaApplicationMenu } from './application-menu.js';
 
 const ZONES: readonly NechronicaBodyZone[] = ['head', 'arms', 'torso', 'legs'];
 const ZONE_LABELS: Record<NechronicaBodyZone, string> = { head: 'Голова', arms: 'Руки', torso: 'Торс', legs: 'Ноги' };
@@ -492,6 +493,27 @@ export function createClientModule(): SystemClientModule {
     return button;
   }
 
+  function applicationReferenceButton(
+    text: string,
+    kind: 'ability' | 'body',
+    id: string,
+    entry: NechronicaAbility | NechronicaBodyPart,
+    zone?: NechronicaBodyZone,
+  ): HTMLButtonElement {
+    const button = el('button', 'nechronica-reference-link', text || 'Без названия');
+    button.type = 'button';
+    button.title = 'Открыть действия записи';
+    if (!currentSheet) return button;
+    attachNechronicaApplicationMenu({
+      button, entry, sheetId: currentSheet.id, collection: kind === 'ability' ? 'abilities' : 'body', itemId: id, zone, services: services(),
+      openRoll: () => services().openRollTools({
+        actorId: currentSheet?.kind === 'token' || context?.identity.role === 'player' ? currentSheet?.id : null,
+      }),
+      link: () => void send('sheet:nechronica:reference', { kind, id, ...(zone ? { zone } : {}) }),
+    });
+    return button;
+  }
+
   async function copyMemoryLink(memoryId: string): Promise<void> {
     if (!currentSheet) return;
     const link = services().memoryLink(currentSheet.id, memoryId);
@@ -561,7 +583,7 @@ export function createClientModule(): SystemClientModule {
       const row = el('tr', ability.used ? 'is-used' : undefined);
       row.append(imageCell(ability.imageAssetId));
       const nameCell = el('td', 'nechronica-name-cell');
-      const nameButton = referenceButton(ability.name, 'ability', ability.id);
+      const nameButton = applicationReferenceButton(ability.name, 'ability', ability.id, ability);
       services().applyFont(nameButton, ability.nameFontFamily);
       nameCell.append(nameButton);
       row.append(nameCell);
@@ -608,7 +630,7 @@ export function createClientModule(): SystemClientModule {
           const row = el('tr', rowClass || undefined);
           row.append(imageCell(part.imageAssetId));
           const nameCell = el('td', 'nechronica-name-cell');
-          const nameButton = referenceButton(part.name, 'body', part.id, zone);
+          const nameButton = applicationReferenceButton(part.name, 'body', part.id, part, zone);
           services().applyFont(nameButton, part.nameFontFamily);
           nameCell.append(nameButton);
           row.append(nameCell);

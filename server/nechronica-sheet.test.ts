@@ -1056,6 +1056,36 @@ test('55. the 1.3.0 sheet and history expose the reviewed layout and roll UI', (
   assert.match(css, /\.dice-entry-nechronica\.is-critical-success/);
 });
 
+test('Nechronica name application menu and server apply command are wired', () => {
+  for (const file of [
+    'src/modules/system/nechronica/client-1.1.0.ts',
+    'src/modules/system/nechronica/client-1.2.0.ts',
+    'src/modules/system/nechronica/client-1.3.0.ts',
+  ]) {
+    const source = readFileSync(file, 'utf8');
+    assert.match(source, /applicationReferenceButton/);
+    assert.match(source, /application-menu/);
+  }
+  const helper = readFileSync('src/modules/system/nechronica/application-menu.ts', 'utf8');
+  assert.match(helper, /Линк/);
+  assert.match(helper, /Применить/);
+  assert.match(helper, /sheet:nechronica:apply/);
+  assert.match(helper, /link\(\)/);
+  assert.match(helper, /closeApplicationMenu/);
+  const css = readFileSync('src/styles/global.css', 'utf8');
+  assert.match(css, /\.nechronica-application-menu\s*\{[^}]*position:\s*fixed/s);
+  assert.match(css, /\.nechronica-application-menu\s*\{[^}]*z-index:\s*120/s);
+  for (const file of [
+    'server/modules/nechronica/server-1.1.0.ts',
+    'server/modules/nechronica/server-1.2.0.ts',
+    'server/modules/nechronica/server-1.3.0.ts',
+  ]) {
+    const server = readFileSync(file, 'utf8');
+    assert.match(server, /case 'sheet:nechronica:apply'/);
+    assert.match(server, /nechronicaNumericCost/);
+  }
+});
+
 test('56. compact three-line descriptions, centered memory and Madness reroll controls are wired', () => {
   const css = readFileSync('src/styles/global.css', 'utf8');
   const app = readFileSync('src/client/app.ts', 'utf8');

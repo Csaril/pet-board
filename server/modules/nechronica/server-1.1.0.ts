@@ -419,6 +419,14 @@ function revealTokenEntry(sheet: CharacterSheet, entry: { hidden?: boolean }): b
   return true;
 }
 
+function nechronicaNumericCost(cost: unknown): number {
+  if (typeof cost !== 'string') return 0;
+  const text = cost.trim();
+  if (!/^\d+$/.test(text)) return 0;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_VALUE ? value : 0;
+}
+
 function executeSheetCommand(context: SystemSheetCommandContext): boolean {
   const { store, identity, command, sheet } = context;
   rejectTokenSheetCommand(sheet, command);
@@ -456,6 +464,39 @@ function executeSheetCommand(context: SystemSheetCommandContext): boolean {
       if (owns(changes, 'notes')) data.info.notes = text(changes.notes, 'Заметки персонажа', NECHRONICA_LIMITS.notes);
       saveData(context, data);
       return true;
+    }
+    case 'sheet:nechronica:apply': {
+      assertKeys(command, ['sheetId', 'collection', 'zone', 'id']);
+      const collection = collectionValue(command.collection);
+      if (collection === 'body') {
+        const part = requireBodyPart(data, zoneValue(command.zone), command.id);
+        if (part.used) { context.result = { applied: false, timing: part.timing, apCost: 0, used: true }; return true; }
+        const timing = part.timing.trim();
+        const apCost = nechronicaNumericCost(part.cost);
+        const action = /^Action$/i.test(timing);
+        const auto = /^Auto$/i.test(timing);
+        if (!action) part.used = true;
+        if (!auto) data.profile.currentAp = Math.max(-MAX_VALUE, Math.min(MAX_VALUE, data.profile.currentAp - apCost));
+        if (part.used) revealTokenEntry(sheet, part);
+        saveData(context, data);
+        context.result = { applied: true, timing, apCost, used: part.used };
+        return true;
+      }
+      if (collection === 'abilities') {
+        const ability = requireAbility(data, command.id);
+        if (ability.used) { context.result = { applied: false, timing: ability.timing, apCost: 0, used: true }; return true; }
+        const timing = ability.timing.trim();
+        const apCost = nechronicaNumericCost(ability.cost);
+        const action = /^Action$/i.test(timing);
+        const auto = /^Auto$/i.test(timing);
+        if (!action) ability.used = true;
+        if (!auto) data.profile.currentAp = Math.max(-MAX_VALUE, Math.min(MAX_VALUE, data.profile.currentAp - apCost));
+        if (ability.used) revealTokenEntry(sheet, ability);
+        saveData(context, data);
+        context.result = { applied: true, timing, apCost, used: ability.used };
+        return true;
+      }
+      throw new BoardCommandError('Применение доступно только для способностей и частей тела.');
     }
     case 'sheet:nechronica:used': {
       assertKeys(command, ['collection', 'zone', 'id', 'used']);
