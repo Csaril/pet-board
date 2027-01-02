@@ -70,11 +70,36 @@ test('layer folder UI and server commands are wired', () => {
   assert.match(app, /layer-folder:delete/);
   assert.match(app, /layer:move/);
   assert.match(app, /event\.stopPropagation\(\)/);
+  assert.match(app, /dataset\.collapsed = String\(collapsed\.includes\(folder\.id\)\)/);
+  assert.match(app, /collapsed\.includes\(folderId\)/);
   assert.match(board, /case 'layer-folder:create'/);
   assert.match(board, /case 'layer-folder:update'/);
   assert.match(board, /case 'layer-folder:move'/);
   assert.match(board, /case 'layer-folder:delete'/);
   assert.match(board, /case 'layer:move'/);
+});
+
+test('root free-space and mixed root folder positions stay atomic', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'tabletop-layer-root-drop-'));
+  try {
+    const store = new RoomStore(dataDir, 'Board');
+    const a = store.createLayer('A');
+    const folderOne = store.createLayerFolder('Папка 1');
+    store.createLayer('B');
+    const folderTwo = store.createLayerFolder('Папка 2');
+    store.createLayer('C');
+    const child = store.createLayer('Дочерний', 'all-players', 'board', folderTwo.id);
+
+    store.moveLayer(child.id, null, { targetId: a.id, position: 'before' });
+    assert.equal(store.getLayer(child.id)?.folderId, null);
+
+    store.moveLayerFolder(folderTwo.id, { targetId: folderOne.id, position: 'before' });
+    const root = store.getLayers().filter((layer) => layer.folderId === null);
+    assert.equal(root.some((layer) => layer.id === child.id), true);
+    assert.equal(store.getLayerFolder(folderTwo.id)?.name, 'Папка 2');
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });
 
 test('same-folder before and after positions stay atomic', () => {

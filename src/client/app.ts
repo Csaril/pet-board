@@ -6296,12 +6296,52 @@ function renderLayerFolders(): void {
   const view = sceneView();
   if (!view) return;
   const folders = view.folders ?? [];
+  const collapsedKey = `tabletop-layer-folders:${roomStorageScope()}:${location.host}:${currentScene()}`;
+  let collapsed: string[] = [];
+  try { collapsed = JSON.parse(localStorage.getItem(collapsedKey) ?? '[]') as string[]; } catch { collapsed = []; }
   const clearLayerDropHighlights = (): void => {
     layersList.querySelectorAll('.drop-before, .drop-after, .is-root-drop-target, .is-folder-drop-target')
       .forEach((element) => element.classList.remove('drop-before', 'drop-after', 'is-root-drop-target', 'is-folder-drop-target'));
   };
   if (layersList.dataset.unifiedDropBound !== 'true') {
     layersList.dataset.unifiedDropBound = 'true';
+    const resolveRootDrop = (
+      event: DragEvent,
+      elements: readonly HTMLElement[],
+    ): { insideList: boolean; element?: HTMLElement; position?: 'before' | 'after' } => {
+      const listRect = layersList.getBoundingClientRect();
+      if (event.clientX < listRect.left || event.clientX > listRect.right
+        || event.clientY < listRect.top || event.clientY > listRect.bottom) {
+        return { insideList: false };
+      }
+      if (!elements.length) return { insideList: true };
+
+      if (event.clientY <= elements[0]!.getBoundingClientRect().top) {
+        return { insideList: true, element: elements[0], position: 'before' };
+      }
+      for (let index = 0; index < elements.length - 1; index += 1) {
+        const upper = elements[index]!.getBoundingClientRect();
+        const lower = elements[index + 1]!.getBoundingClientRect();
+        if (event.clientY >= upper.bottom && event.clientY <= lower.top) {
+          return { insideList: true, element: elements[index + 1], position: 'before' };
+        }
+      }
+      const last = elements[elements.length - 1]!;
+      if (event.clientY >= last.getBoundingClientRect().bottom) {
+        return { insideList: true, element: last, position: 'after' };
+      }
+      for (const element of elements) {
+        const rect = element.getBoundingClientRect();
+        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          return {
+            insideList: true,
+            element,
+            position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after',
+          };
+        }
+      }
+      return { insideList: true };
+    };
     const resolveDrop = (event: DragEvent): { kind: 'none' } | { kind: 'layer'; folderId: string | null; targetId?: string; position?: 'before' | 'after' }
       | { kind: 'folder'; targetId?: string; position?: 'before' | 'after' } => {
       clearLayerDropHighlights();
@@ -6310,30 +6350,17 @@ function renderLayerFolders(): void {
       const draggedId = payload.slice(payload.indexOf(':') + 1);
       if (!draggedId) return { kind: 'none' };
       if (payload.startsWith('folder:')) {
-        const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'));
-        let target: HTMLElement | undefined;
-        let position: 'before' | 'after' | undefined;
-        for (const element of rootItems) {
-          if ((element.dataset.folderId === draggedId) || (element.dataset.layerId === draggedId)) continue;
-          const rect = element.getBoundingClientRect();
-          if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-            target = element;
-            position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-            break;
-          }
+        const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'))
+          .filter((element) => element.dataset.folderId !== draggedId);
+        const rootDrop = resolveRootDrop(event, rootItems);
+        if (rootDrop.element) rootDrop.element.classList.add(rootDrop.position === 'before' ? 'drop-before' : 'drop-after');
+        else if (rootDrop.insideList) layersList.classList.add('is-root-drop-target');
+        if (!rootDrop.insideList) return { kind: 'none' };
+        if (rootDrop.element) {
+          const targetId = rootDrop.element.dataset.folderId || rootDrop.element.dataset.layerId;
+          return targetId ? { kind: 'folder', targetId, position: rootDrop.position } : { kind: 'folder' };
         }
-        if (target) {
-          target.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
-          const targetFolderId = target.dataset.folderId;
-          const targetId = targetFolderId ?? target.dataset.layerId;
-          return targetId ? { kind: 'folder', targetId, position } : { kind: 'none' };
-        }
-        if (event.clientX >= layersList.getBoundingClientRect().left && event.clientX <= layersList.getBoundingClientRect().right
-          && event.clientY >= layersList.getBoundingClientRect().top && event.clientY <= layersList.getBoundingClientRect().bottom) {
-          layersList.classList.add('is-root-drop-target');
-          return { kind: 'folder' };
-        }
-        return { kind: 'none' };
+        return { kind: 'folder' };
       }
 
       for (const folderElement of Array.from(layersList.querySelectorAll<HTMLElement>('.layer-folder-item'))) {
@@ -6342,6 +6369,7 @@ function renderLayerFolders(): void {
           || event.clientY < folderRect.top || event.clientY > folderRect.bottom) continue;
         const folderId = folderElement.dataset.folderId;
         if (!folderId) continue;
+        if (folderElement.dataset.collapsed === 'true' || collapsed.includes(folderId)) continue;
         const children = Array.from(folderElement.querySelectorAll<HTMLElement>(':scope > .layer-folder-children > .layer-item'));
         let target: HTMLElement | undefined;
         let position: 'before' | 'after' | undefined;
@@ -6363,30 +6391,19 @@ function renderLayerFolders(): void {
         return { kind: 'layer', folderId, ...(targetId ? { targetId, position } : {}) };
       }
 
-      const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'));
-      let target: HTMLElement | undefined;
-      let position: 'before' | 'after' | undefined;
-      for (const element of rootItems) {
-        const rect = element.getBoundingClientRect();
-        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-          target = element;
-          position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-          break;
-        }
+      const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'))
+        .filter((element) => element.dataset.layerId !== draggedId && element.dataset.folderId !== draggedId);
+      const rootDrop = resolveRootDrop(event, rootItems);
+      if (rootDrop.element) rootDrop.element.classList.add(rootDrop.position === 'before' ? 'drop-before' : 'drop-after');
+      else if (rootDrop.insideList) layersList.classList.add('is-root-drop-target');
+      if (!rootDrop.insideList) return { kind: 'none' };
+      if (rootDrop.element) {
+        const targetId = rootDrop.element.dataset.folderId || rootDrop.element.dataset.layerId;
+        return targetId
+          ? { kind: 'layer', folderId: null, targetId, position: rootDrop.position }
+          : { kind: 'none' };
       }
-      if (target) {
-        target.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
-        const targetFolderId = target.dataset.folderId;
-        const targetId = targetFolderId ?? target.dataset.layerId;
-        return targetId ? { kind: 'layer', folderId: null, targetId, position } : { kind: 'none' };
-      }
-      const listRect = layersList.getBoundingClientRect();
-      if (event.clientX >= listRect.left && event.clientX <= listRect.right
-        && event.clientY >= listRect.top && event.clientY <= listRect.bottom) {
-        layersList.classList.add('is-root-drop-target');
-        return { kind: 'layer', folderId: null };
-      }
-      return { kind: 'none' };
+      return { kind: 'layer', folderId: null };
     };
     layersList.addEventListener('dragover', (event) => {
       if (!activeLayerDragPayload && !event.dataTransfer?.getData('text/plain')) return;
@@ -6425,10 +6442,6 @@ function renderLayerFolders(): void {
       activeLayerDragPayload = undefined;
     });
   }
-  const collapsedKey = `tabletop-layer-folders:${roomStorageScope()}:${location.host}:${currentScene()}`;
-  let collapsed: string[] = [];
-  try { collapsed = JSON.parse(localStorage.getItem(collapsedKey) ?? '[]') as string[]; } catch { collapsed = []; }
-
   const appendLayer = (layer: BoardSnapshot['layers'][number], container: HTMLElement, inFolder: boolean): void => {
     const item = document.createElement('li');
     item.className = `layer-item${inFolder ? ' layer-item-in-folder' : ''}${layer.id === activeLayerId ? ' active' : ''}`;
@@ -6536,6 +6549,7 @@ function renderLayerFolders(): void {
     const folderItem = document.createElement('li');
     folderItem.className = 'layer-folder-item';
     folderItem.dataset.folderId = folder.id;
+    folderItem.dataset.collapsed = String(collapsed.includes(folder.id));
     folderItem.draggable = true;
     folderItem.addEventListener('dragstart', (event) => {
       event.stopPropagation();
