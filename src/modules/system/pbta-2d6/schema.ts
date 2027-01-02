@@ -1,4 +1,4 @@
-import type { SheetCharacteristicKey } from '../../../shared/board.js';
+import type { PbtACharacteristicKey, SheetCharacteristicKey, SheetCharacteristics } from '../../../shared/board.js';
 
 /**
  * Persisted PbtA sheet shape. The client and the server module share this
@@ -17,12 +17,12 @@ export const pbtaSheetSchema = {
   characteristics: ReadonlyArray<{ key: SheetCharacteristicKey; name: string }>;
 };
 
-export function defaultPbtACharacteristics(): Record<SheetCharacteristicKey, number> {
-  return { might: 0, insight: 0, glory: 0, will: 0 };
+export function defaultPbtACharacteristics(): SheetCharacteristics {
+  return { might: 0, insight: 0, glory: 0, will: 0, magic: 0 };
 }
 
-export function isPbtACharacteristicKey(value: unknown): value is SheetCharacteristicKey {
-  return typeof value === 'string' && pbtaSheetSchema.characteristics.some((entry) => entry.key === value);
+export function isPbtACharacteristicKey(value: unknown): value is PbtACharacteristicKey {
+  return value === 'might' || value === 'insight' || value === 'glory' || value === 'will' || value === 'magic';
 }
 
 export type PbtAHackId = 'cosmoopera' | 'potteriana';
@@ -30,7 +30,7 @@ export type PbtAHackId = 'cosmoopera' | 'potteriana';
 export interface PbtAHackConfig {
   id: PbtAHackId;
   name: string;
-  characteristicNames: Record<SheetCharacteristicKey, string>;
+  characteristicNames: Partial<Record<PbtACharacteristicKey, string>>;
   abilityLabel: string;
   specialLabel: string;
   specialSectionLabel: string;
@@ -50,7 +50,7 @@ export const PBTA_HACKS: readonly PbtAHackConfig[] = [
   {
     id: 'potteriana',
     name: 'Поттериана',
-    characteristicNames: { might: 'Храбрость', insight: 'Хитрость', glory: 'Разумность', will: 'Верность' },
+    characteristicNames: { might: 'Храбрость', insight: 'Хитрость', glory: 'Разумность', will: 'Верность', magic: 'Магия' },
     abilityLabel: 'Способности',
     specialLabel: 'Заклинания/Артефакты',
     specialSectionLabel: 'Заклинания/Артефакты',

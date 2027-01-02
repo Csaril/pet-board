@@ -3,7 +3,7 @@ import type { CharacterSheet, DiceRollEntry } from '../../../src/shared/board.js
 import type { ImageCrop } from '../../../src/shared/board.js';
 import { abilityEventSummary } from '../../../src/shared/ability-history.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../../../src/shared/fonts.js';
-import type { BoardFontFamily, SheetCharacteristicKey } from '../../../src/shared/board.js';
+import type { BoardFontFamily, SheetCharacteristics } from '../../../src/shared/board.js';
 import { defaultPbtACharacteristics, getPbtAHackConfig, isPbtACharacteristicKey, pbtaSheetSchema } from '../../../src/modules/system/pbta-2d6/schema.js';
 import { calculatePbtARoll, type SituationalModifier } from '../../../src/modules/system/pbta-2d6/roll.js';
 import { BoardCommandError, SYSTEM_MISMATCH } from '../../board.js';
@@ -108,10 +108,10 @@ function requirePbtASheet(sheet: CharacterSheet): void {
   }
 }
 
-function characteristicsFrom(value: unknown, current: Record<SheetCharacteristicKey, number>): Record<SheetCharacteristicKey, number> {
+function characteristicsFrom(value: unknown, current: SheetCharacteristics): SheetCharacteristics {
   const input = objectValue(value, 'Характеристики');
   if (Object.keys(input).some((key) => !isPbtACharacteristicKey(key))) throw new BoardCommandError('Характеристики содержат неизвестное поле.');
-  const result: Record<SheetCharacteristicKey, number> = { ...current };
+  const result: SheetCharacteristics = { ...current };
   for (const [key, raw] of Object.entries(input)) {
     if (!isPbtACharacteristicKey(key)) continue;
     result[key] = integer(raw, `характеристики «${key}»`, -CHARACTERISTIC_LIMIT, CHARACTERISTIC_LIMIT);

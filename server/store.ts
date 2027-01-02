@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import type { SoundboardTrack } from '../src/shared/board.js';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaRollDetails, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristicKey, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaRollDetails, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristics, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
 import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
@@ -42,7 +42,7 @@ export interface NoteMarkerInput { id: string; noteId: string; layerId: string; 
 export interface SheetInput {
   id: string; creatorId: string; creatorName: string; assignedPlayerId: string | null; assignedPlayerName: string | null;
   systemId: string; systemVersion: string; schemaVersion: number;
-  characterName: string; portraitAssetId: string | null; tokenAssetId?: string | null; characteristics: Record<SheetCharacteristicKey, number>; fate: number; fontFamily?: BoardFontFamily;
+  characterName: string; portraitAssetId: string | null; tokenAssetId?: string | null; characteristics: SheetCharacteristics; fate: number; fontFamily?: BoardFontFamily;
   /** Defaults to `character`; token sheets are created together with a token entity. */
   kind?: CharacterSheetKind;
   /** Opaque system-owned payload; PbtA leaves it undefined. */
@@ -56,7 +56,7 @@ export interface BoardTokenInput {
   statuses?: BleachTokenStatus[];
 }
 export interface BoardTokenPatch { x?: number; y?: number; width?: number; height?: number; layerId?: string; orderIndex?: number; statuses?: BleachTokenStatus[] }
-export interface SheetPatch { characterName?: string; portraitAssetId?: string | null; tokenAssetId?: string | null; characteristics?: Record<SheetCharacteristicKey, number>; fate?: number; fontFamily?: BoardFontFamily; systemData?: unknown }
+export interface SheetPatch { characterName?: string; portraitAssetId?: string | null; tokenAssetId?: string | null; characteristics?: SheetCharacteristics; fate?: number; fontFamily?: BoardFontFamily; systemData?: unknown }
 export interface SheetSystemMigration {
   schemaVersion: number;
   systemData: unknown;
@@ -2481,7 +2481,9 @@ export class RoomStore {
     if (sheet.systemId === 'bleach-wtm') return sheet;
     return {
       ...sheet,
-      characteristics: { might: 0, insight: 0, glory: 0, will: 0 },
+      characteristics: sheet.systemId === 'pbta-2d6'
+        ? { might: 0, insight: 0, glory: 0, will: 0, magic: 0 }
+        : { might: 0, insight: 0, glory: 0, will: 0 },
       fate: 0,
       counters: [],
       abilities: [],
@@ -2534,13 +2536,13 @@ export class RoomStore {
     return row;
   }
   private hydrateSheet(row: SheetRow, related?: SheetRelatedRows): CharacterSheet {
-    let characteristics: Record<SheetCharacteristicKey, number>;
+    let characteristics: SheetCharacteristics;
     if (row.system_id === (findLatestSystemMetadata('pbta-2d6')?.id ?? 'pbta-2d6')) {
-      characteristics = { might: 0, insight: 0, glory: 0, will: 0 };
+      characteristics = { might: 0, insight: 0, glory: 0, will: 0, magic: 0 };
       try {
-        const parsed = JSON.parse(row.characteristics_json) as Partial<Record<SheetCharacteristicKey, unknown>>;
+        const parsed = JSON.parse(row.characteristics_json) as Partial<SheetCharacteristics>;
         if (parsed && typeof parsed === 'object') {
-          for (const key of ['might', 'insight', 'glory', 'will'] as const) {
+          for (const key of ['might', 'insight', 'glory', 'will', 'magic'] as const) {
             const value = parsed[key];
             if (typeof value === 'number' && Number.isSafeInteger(value)) characteristics[key] = value;
           }
@@ -2553,7 +2555,7 @@ export class RoomStore {
         const value = JSON.parse(row.characteristics_json) as unknown;
         if (value && typeof value === 'object' && !Array.isArray(value)) parsed = value as Record<string, unknown>;
       } catch { /* Invalid legacy values fall back to an empty object. */ }
-      characteristics = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'number' && Number.isSafeInteger(value))) as Record<SheetCharacteristicKey, number>;
+      characteristics = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'number' && Number.isSafeInteger(value))) as SheetCharacteristics;
     }
     const counters = (related
       ? related.counters

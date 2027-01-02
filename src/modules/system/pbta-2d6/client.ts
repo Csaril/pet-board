@@ -4,6 +4,7 @@ import { formatSigned, readCollapsedAbilities, setAbilityCollapsed } from '../..
 import type { SystemClientContext, SystemClientModule, SystemSheetRenderOptions } from '../../client-contract.js';
 import { makeRowButton, makeSheetPortrait, makeStepper, moveIds, sheetSection } from '../../../client/sheet-dom.js';
 import { getPbtAHackConfig, parsePbtASheetData, pbtaSheetSchema } from './schema.js';
+import type { PbtACharacteristicKey } from '../../../shared/board.js';
 
 /**
  * PbtA client implementation.
@@ -477,18 +478,25 @@ export function createClientModule(): SystemClientModule {
       const characteristicGrid = document.createElement('div');
       characteristicGrid.className = 'sheet-characteristics';
       const characteristicHack = getPbtAHackConfig(context!.services.getState().system.config?.hack);
-      for (const definition of pbtaSheetSchema.characteristics) {
+      const definitions: readonly { key: PbtACharacteristicKey; name: string }[] = [
+        ...pbtaSheetSchema.characteristics,
+        ...(characteristicHack.id === 'potteriana'
+          ? [{ key: 'magic' as const, name: 'Магия' }]
+          : []),
+      ];
+      for (const definition of definitions) {
         const card = document.createElement('div');
         card.className = 'sheet-characteristic';
         const name = document.createElement('button');
         name.type = 'button';
         name.className = 'sheet-characteristic-name';
-        name.textContent = characteristicHack.characteristicNames[definition.key];
-        if (options.canRoll) {
+        name.textContent = characteristicHack.characteristicNames[definition.key] ?? definition.name;
+        if (options.canRoll && definition.key !== 'magic') {
           name.title = 'Подготовить бросок по этой характеристике';
           name.addEventListener('click', () => {
+            if (definition.key === 'magic') return;
             if (bonusInput) bonusInput.value = String(sheet.characteristics[definition.key]);
-            services.openRoll(sheet, definition.key, characteristicHack.characteristicNames[definition.key]);
+            services.openRoll(sheet, definition.key, characteristicHack.characteristicNames[definition.key] ?? definition.name);
             const pending = services.getPendingRoll();
             if (pending && actorSelect && services.getIdentity().role === 'gm') {
               actorSelect.value = pending.characterOwnerId;
@@ -500,13 +508,13 @@ export function createClientModule(): SystemClientModule {
         }
         card.append(name);
         if (options.editing) {
-          card.append(makeStepper(sheet.characteristics[definition.key], -1000, 1000, characteristicHack.characteristicNames[definition.key], (value) => {
+          card.append(makeStepper(sheet.characteristics[definition.key] ?? 0, -1000, 1000, characteristicHack.characteristicNames[definition.key] ?? definition.name, (value) => {
             void services.command('sheet:update', { id: sheet.id, changes: { characteristics: { [definition.key]: value } } });
           }));
         } else {
           const value = document.createElement('span');
           value.className = 'sheet-characteristic-value';
-          value.textContent = formatSigned(sheet.characteristics[definition.key]);
+          value.textContent = formatSigned(sheet.characteristics[definition.key] ?? 0);
           card.append(value);
         }
         characteristicGrid.append(card);

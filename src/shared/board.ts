@@ -251,6 +251,8 @@ export interface PersonalNoteListItem {
 }
 
 export type SheetCharacteristicKey = 'might' | 'insight' | 'glory' | 'will';
+export type PbtACharacteristicKey = SheetCharacteristicKey | 'magic';
+export type SheetCharacteristics = Record<SheetCharacteristicKey, number> & Partial<Record<'magic', number>>;
 
 export interface CharacterSheetCounter {
   id: string;
@@ -292,7 +294,7 @@ export interface CharacterSheet {
    * Null means the placement falls back to the portrait.
    */
   tokenAssetId: string | null;
-  characteristics: Record<SheetCharacteristicKey, number>;
+  characteristics: SheetCharacteristics;
   fate: number;
   fontFamily: BoardFontFamily;
   counters: CharacterSheetCounter[];
