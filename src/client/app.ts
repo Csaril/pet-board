@@ -6369,7 +6369,7 @@ function renderLayerFolders(): void {
           || event.clientY < folderRect.top || event.clientY > folderRect.bottom) continue;
         const folderId = folderElement.dataset.folderId;
         if (!folderId) continue;
-        if (folderElement.dataset.collapsed === 'true' || collapsed.includes(folderId)) continue;
+        if (folderElement.dataset.collapsed === 'true') continue;
         const children = Array.from(folderElement.querySelectorAll<HTMLElement>(':scope > .layer-folder-children > .layer-item'));
         let target: HTMLElement | undefined;
         let position: 'before' | 'after' | undefined;
