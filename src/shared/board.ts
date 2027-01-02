@@ -24,10 +24,22 @@ export const BLEACH_TOKEN_STATUS_LABELS: Record<BleachTokenStatus, string> = {
 export interface BoardLayer {
   id: string;
   name: string;
+  /** Order inside the root list or inside the containing folder. */
   orderIndex: number;
   visible: boolean;
   locked: boolean;
   audience: LayerAudience;
+  scene: BoardScene;
+  /** Null means the root level; folders cannot be nested. */
+  folderId: string | null;
+}
+
+export interface BoardLayerFolder {
+  id: string;
+  name: string;
+  /** Order among root-level layers and folders. */
+  orderIndex: number;
+  visible: boolean;
   scene: BoardScene;
 }
 
@@ -334,6 +346,7 @@ export interface BoardSnapshot {
   activeScene: BoardScene;
   background: BoardBackground;
   layers: BoardLayer[];
+  folders: BoardLayerFolder[];
   objects: BoardImage[];
   boardTokens: BoardToken[];
   stickers: BoardSticker[];
@@ -370,6 +383,7 @@ export interface BoardSnapshot {
 export interface BoardSceneSnapshot {
   background: BoardBackground;
   layers: BoardLayer[];
+  folders: BoardLayerFolder[];
   objects: BoardImage[];
   boardTokens: BoardToken[];
   stickers: BoardSticker[];

@@ -49,6 +49,7 @@ const canvasWrap = select<HTMLElement>('.canvas-wrap');
 const boardBackgroundSelect = select<HTMLSelectElement>('#board-background');
 const canvasMessage = select<HTMLElement>('#canvas-message');
 const layersList = select<HTMLUListElement>('#layers-list');
+const layerFolderCreate = select<HTMLButtonElement>('#layer-folder-create');
 const libraryPanel = select<HTMLElement>('#library-panel');
 const assetsList = select<HTMLUListElement>('#assets-list');
 const uploadInput = select<HTMLInputElement>('#image-upload');
@@ -468,6 +469,7 @@ const SHAPE_LABELS: Record<BoardShapeType, string> = {
 
 let identity: AppIdentity | undefined;
 let roomState: RoomMessage | undefined;
+let activeLayerDragPayload: string | undefined;
 let playerPov = false;
 let socket: WebSocket | undefined;
 let reconnectTimer: number | undefined;
@@ -663,6 +665,7 @@ function sceneView(): BoardSceneSnapshot | undefined {
   return {
     background: roomState.background,
     layers: roomState.layers,
+    folders: roomState.folders ?? [],
     objects: roomState.objects,
     boardTokens: roomState.boardTokens,
     stickers: roomState.stickers,
@@ -1472,7 +1475,7 @@ window.addEventListener('keydown', (event) => {
 function fitAllObjects() {
   const view = sceneView();
   if (!stage || !roomState || !view) return;
-  const visibleIds = new Set(view.layers.filter((layer) => layer.visible).map((layer) => layer.id));
+  const visibleIds = new Set(view.layers.filter((layer) => layerIsEffectivelyVisible(view, layer)).map((layer) => layer.id));
   const objects = view.objects.filter((item) => visibleIds.has(item.layerId));
   const boundsRects: Rect[] = objects.map((item) => {
     const rect = cropToDisplayRect(item.crop, item.width, item.height, item.flipX, item.flipY);
@@ -1538,8 +1541,16 @@ function tokenCoverCrop(asset: BoardAsset | undefined, width: number, height: nu
   };
 }
 
+function layerIsEffectivelyVisible(view: BoardSceneSnapshot, layer: BoardLayer): boolean {
+  if (!layer.visible) return false;
+  if (!layer.folderId) return true;
+  return (view.folders ?? []).find((folder) => folder.id === layer.folderId)?.visible !== false;
+}
+
 function canMove(item: BoardImage, layer: BoardLayer): boolean {
   if (layer.locked) return false;
+  const view = sceneView();
+  if (view && !layerIsEffectivelyVisible(view, layer)) return false;
   if (playerPov) return false;
   return identity?.role === 'gm' || (identity?.role === 'player' && item.allowPlayerMove && layer.audience === 'all-players' && layer.visible);
 }
@@ -1581,7 +1592,10 @@ function drawObjects() {
   shapeTransformer?.nodes([]);
   renderedObjects.clear();
   renderedStickers.clear(); renderedMarkers.clear(); renderedTokens.clear(); renderedShapes.clear();
-  const visibleLayers = view.layers.filter((layer) => layer.visible).sort((a, b) => a.orderIndex - b.orderIndex);
+  // view.layers is already flattened in global bottom-to-top paint order,
+  // including folder contents. Do not sort it again by local orderIndex:
+  // that would place folder children below unrelated root layers.
+  const visibleLayers = view.layers.filter((layer) => layerIsEffectivelyVisible(view, layer));
   const visibleLayerIds = new Set(visibleLayers.map((layer) => layer.id));
   const objectsByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.objects);
   const tokensByLayer = groupItemsByVisibleLayer(visibleLayerIds, view.boardTokens || []);
@@ -2175,6 +2189,19 @@ function deleteSelectedShape(): void {
 
 /** Drop a selection that the current role may no longer pick. */
 function clearSelectionOutsideActiveLayer(): void {
+  const view = sceneView();
+  if (view) {
+    if (selectedObjectId) {
+      const object = view.objects.find((entry) => entry.id === selectedObjectId);
+      const layer = object && view.layers.find((entry) => entry.id === object.layerId);
+      if (!object || !layer || !layerIsEffectivelyVisible(view, layer)) selectedObjectId = undefined;
+    }
+    if (selectedTokenId) {
+      const token = view.boardTokens?.find((entry) => entry.id === selectedTokenId);
+      const layer = token && view.layers.find((entry) => entry.id === token.layerId);
+      if (!token || !layer || !layerIsEffectivelyVisible(view, layer)) selectedTokenId = undefined;
+    }
+  }
   const object = sceneView()?.objects.find((entry) => entry.id === selectedObjectId);
   const objectLayer = object && sceneView()?.layers.find((entry) => entry.id === object.layerId);
   if (object && objectLayer && !isImagePickable(identity?.role, objectLayer.id, activeLayerId, object.allowPlayerMove)) selectedObjectId = undefined;
@@ -6265,67 +6292,320 @@ function setActiveLayer(layerId: string): void {
   drawObjects();
 }
 
-function renderLayers() {
-  layersList.replaceChildren();
-  if (!roomState || identity?.role !== 'gm') return;
-  const topFirst = [...(sceneView()?.layers ?? [])].sort((a, b) => b.orderIndex - a.orderIndex);
-  for (const layer of topFirst) {
-    const item = document.createElement('li');
-    item.className = `layer-item${layer.id === activeLayerId ? ' active' : ''}`;
-    item.draggable = true;
-    item.dataset.layerId = layer.id;
-    item.addEventListener('dragstart', (event) => { item.classList.add('dragging'); event.dataTransfer?.setData('text/plain', layer.id); });
-    item.addEventListener('dragend', () => item.classList.remove('dragging'));
-    item.addEventListener('dragover', (event) => event.preventDefault());
-    item.addEventListener('drop', (event) => {
-      event.preventDefault();
-      const draggedId = event.dataTransfer?.getData('text/plain');
-      if (!draggedId || draggedId === layer.id) return;
-      const reordered = [...topFirst];
-      const from = reordered.findIndex((entry) => entry.id === draggedId);
-      const to = reordered.findIndex((entry) => entry.id === layer.id);
-      if (from < 0 || to < 0) return;
-      const [moving] = reordered.splice(from, 1);
-      reordered.splice(to, 0, moving!);
-      void runCommand('layer:reorder', { ids: reordered.reverse().map((entry) => entry.id) });
-    });
+function renderLayerFolders(): void {
+  const view = sceneView();
+  if (!view) return;
+  const folders = view.folders ?? [];
+  const clearLayerDropHighlights = (): void => {
+    layersList.querySelectorAll('.drop-before, .drop-after, .is-root-drop-target, .is-folder-drop-target')
+      .forEach((element) => element.classList.remove('drop-before', 'drop-after', 'is-root-drop-target', 'is-folder-drop-target'));
+  };
+  if (layersList.dataset.unifiedDropBound !== 'true') {
+    layersList.dataset.unifiedDropBound = 'true';
+    const resolveDrop = (event: DragEvent): { kind: 'none' } | { kind: 'layer'; folderId: string | null; targetId?: string; position?: 'before' | 'after' }
+      | { kind: 'folder'; targetId?: string; position?: 'before' | 'after' } => {
+      clearLayerDropHighlights();
+      const payload = activeLayerDragPayload ?? event.dataTransfer?.getData('text/plain') ?? '';
+      if (!payload.startsWith('layer:') && !payload.startsWith('folder:')) return { kind: 'none' };
+      const draggedId = payload.slice(payload.indexOf(':') + 1);
+      if (!draggedId) return { kind: 'none' };
+      if (payload.startsWith('folder:')) {
+        const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'));
+        let target: HTMLElement | undefined;
+        let position: 'before' | 'after' | undefined;
+        for (const element of rootItems) {
+          if ((element.dataset.folderId === draggedId) || (element.dataset.layerId === draggedId)) continue;
+          const rect = element.getBoundingClientRect();
+          if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+            target = element;
+            position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+            break;
+          }
+        }
+        if (target) {
+          target.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
+          const targetFolderId = target.dataset.folderId;
+          const targetId = targetFolderId ?? target.dataset.layerId;
+          return targetId ? { kind: 'folder', targetId, position } : { kind: 'none' };
+        }
+        if (event.clientX >= layersList.getBoundingClientRect().left && event.clientX <= layersList.getBoundingClientRect().right
+          && event.clientY >= layersList.getBoundingClientRect().top && event.clientY <= layersList.getBoundingClientRect().bottom) {
+          layersList.classList.add('is-root-drop-target');
+          return { kind: 'folder' };
+        }
+        return { kind: 'none' };
+      }
 
-    const main = document.createElement('div'); main.className = 'layer-main';
-    const choose = document.createElement('button'); choose.type = 'button'; choose.className = 'layer-select'; choose.textContent = layer.name;
+      for (const folderElement of Array.from(layersList.querySelectorAll<HTMLElement>('.layer-folder-item'))) {
+        const folderRect = folderElement.getBoundingClientRect();
+        if (event.clientX < folderRect.left || event.clientX > folderRect.right
+          || event.clientY < folderRect.top || event.clientY > folderRect.bottom) continue;
+        const folderId = folderElement.dataset.folderId;
+        if (!folderId) continue;
+        const children = Array.from(folderElement.querySelectorAll<HTMLElement>(':scope > .layer-folder-children > .layer-item'));
+        let target: HTMLElement | undefined;
+        let position: 'before' | 'after' | undefined;
+        for (const child of children) {
+          if (child.dataset.layerId === draggedId) continue;
+          const rect = child.getBoundingClientRect();
+          if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+            target = child;
+            position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+            break;
+          }
+        }
+        if (target) {
+          target.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
+        } else {
+          folderElement.classList.add('is-folder-drop-target');
+        }
+        const targetId = target?.dataset.layerId;
+        return { kind: 'layer', folderId, ...(targetId ? { targetId, position } : {}) };
+      }
+
+      const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'));
+      let target: HTMLElement | undefined;
+      let position: 'before' | 'after' | undefined;
+      for (const element of rootItems) {
+        const rect = element.getBoundingClientRect();
+        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          target = element;
+          position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+          break;
+        }
+      }
+      if (target) {
+        target.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
+        const targetFolderId = target.dataset.folderId;
+        const targetId = targetFolderId ?? target.dataset.layerId;
+        return targetId ? { kind: 'layer', folderId: null, targetId, position } : { kind: 'none' };
+      }
+      const listRect = layersList.getBoundingClientRect();
+      if (event.clientX >= listRect.left && event.clientX <= listRect.right
+        && event.clientY >= listRect.top && event.clientY <= listRect.bottom) {
+        layersList.classList.add('is-root-drop-target');
+        return { kind: 'layer', folderId: null };
+      }
+      return { kind: 'none' };
+    };
+    layersList.addEventListener('dragover', (event) => {
+      if (!activeLayerDragPayload && !event.dataTransfer?.getData('text/plain')) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      resolveDrop(event);
+    });
+    layersList.addEventListener('drop', (event) => {
+      const target = resolveDrop(event);
+      if (target.kind === 'none') { clearLayerDropHighlights(); activeLayerDragPayload = undefined; return; }
+      event.preventDefault();
+      event.stopPropagation();
+      clearLayerDropHighlights();
+      const payload = activeLayerDragPayload ?? event.dataTransfer?.getData('text/plain') ?? '';
+      if (target.kind === 'folder') {
+        const draggedId = payload.startsWith('folder:') ? payload.slice(7) : '';
+        if (draggedId) void runCommand('layer-folder:move', {
+          id: draggedId,
+          ...(target.targetId ? { targetId: target.targetId } : {}),
+          ...(target.position ? { position: target.position } : {}),
+        });
+      } else {
+        const draggedId = payload.startsWith('layer:') ? payload.slice(6) : '';
+        if (draggedId) void runCommand('layer:move', {
+          id: draggedId,
+          folderId: target.folderId,
+          ...(target.targetId ? { targetId: target.targetId } : {}),
+          ...(target.position ? { position: target.position } : {}),
+        });
+      }
+      activeLayerDragPayload = undefined;
+    });
+    window.addEventListener('dragend', clearLayerDropHighlights);
+    window.addEventListener('drop', () => {
+      clearLayerDropHighlights();
+      activeLayerDragPayload = undefined;
+    });
+  }
+  const collapsedKey = `tabletop-layer-folders:${roomStorageScope()}:${location.host}:${currentScene()}`;
+  let collapsed: string[] = [];
+  try { collapsed = JSON.parse(localStorage.getItem(collapsedKey) ?? '[]') as string[]; } catch { collapsed = []; }
+
+  const appendLayer = (layer: BoardSnapshot['layers'][number], container: HTMLElement, inFolder: boolean): void => {
+    const item = document.createElement('li');
+    item.className = `layer-item${inFolder ? ' layer-item-in-folder' : ''}${layer.id === activeLayerId ? ' active' : ''}`;
+    item.dataset.layerId = layer.id;
+    item.dataset.folderId = layer.folderId ?? '';
+    item.draggable = true;
+    item.addEventListener('dragstart', (event) => {
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+      item.classList.add('dragging');
+      activeLayerDragPayload = `layer:${layer.id}`;
+      event.dataTransfer?.setData('text/plain', `layer:${layer.id}`);
+    });
+    item.addEventListener('dragend', () => {
+      activeLayerDragPayload = undefined;
+      item.classList.remove('dragging', 'drop-before', 'drop-after');
+      layersList.querySelectorAll('.drop-before, .drop-after, .is-root-drop-target, .is-folder-drop-target')
+        .forEach((element) => element.classList.remove('drop-before', 'drop-after', 'is-root-drop-target', 'is-folder-drop-target'));
+    });
+    const main = document.createElement('div');
+    main.className = 'layer-main';
+    const choose = document.createElement('button');
+    choose.type = 'button';
+    choose.className = 'layer-select';
+    choose.textContent = layer.name;
     choose.title = layer.name;
     choose.addEventListener('click', () => setActiveLayer(layer.id));
-    const visible = document.createElement('button'); visible.type = 'button'; visible.className = 'layer-action'; visible.textContent = layer.visible ? '◉' : '○'; visible.title = layer.visible ? 'Скрыть слой' : 'Показать слой';
+    const visible = document.createElement('button');
+    visible.type = 'button';
+    visible.className = 'layer-action';
+    visible.textContent = layer.visible ? '◉' : '○';
+    visible.title = layer.visible ? 'Скрыть слой' : 'Показать слой';
     visible.addEventListener('click', () => void runCommand('layer:update', { id: layer.id, changes: { visible: !layer.visible } }));
-    const locked = document.createElement('button'); locked.type = 'button'; locked.className = `layer-action layer-lock${layer.locked ? ' is-locked' : ''}`; locked.textContent = layer.locked ? '🔒' : '🔓'; locked.title = layer.locked ? 'Разблокировать слой' : 'Заблокировать слой'; locked.setAttribute('aria-label', locked.title); locked.setAttribute('aria-pressed', String(layer.locked));
+    const locked = document.createElement('button');
+    locked.type = 'button';
+    locked.className = `layer-action layer-lock${layer.locked ? ' is-locked' : ''}`;
+    locked.textContent = layer.locked ? '🔒' : '🔓';
+    locked.title = layer.locked ? 'Разблокировать слой' : 'Заблокировать слой';
     locked.addEventListener('click', () => void runCommand('layer:update', { id: layer.id, changes: { locked: !layer.locked } }));
     main.append(choose, visible, locked);
-    const meta = document.createElement('div'); meta.className = 'layer-meta';
-    const access = document.createElement('select'); access.setAttribute('aria-label', `Доступ к слою ${layer.name}`);
+
+    const meta = document.createElement('div');
+    meta.className = 'layer-meta';
+    const access = document.createElement('select');
+    access.setAttribute('aria-label', `Доступ к слою ${layer.name}`);
     for (const [value, label] of [['all-players', 'Виден игрокам'], ['gm-only', 'Только ведущий']] as const) {
-      const option = document.createElement('option'); option.value = value; option.textContent = label; access.append(option);
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      access.append(option);
     }
     access.value = layer.audience;
     access.addEventListener('change', () => void runCommand('layer:update', { id: layer.id, changes: { audience: access.value } }));
-    const rename = document.createElement('button'); rename.type = 'button'; rename.className = 'layer-action'; rename.textContent = '✎'; rename.title = 'Переименовать';
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'layer-action';
+    rename.textContent = '✎';
+    rename.title = 'Переименовать';
     rename.addEventListener('click', () => {
       const name = window.prompt('Название слоя', layer.name);
       if (name?.trim()) void runCommand('layer:update', { id: layer.id, changes: { name: name.trim() } });
     });
-    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'layer-action'; remove.textContent = '×'; remove.title = 'Удалить слой';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'layer-action';
+    remove.textContent = '×';
+    remove.title = 'Удалить слой';
     remove.addEventListener('click', () => {
-      const objectCount = (sceneView()?.objects.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.stickers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.noteMarkers.filter((object) => object.layerId === layer.id).length || 0) + (sceneView()?.shapes.filter((object) => object.layerId === layer.id).length || 0);
-      const objectWord = russianCountWord(objectCount, 'объект', 'объекта', 'объектов');
-      const deleteObjects = objectCount > 0 && window.confirm(`В слое ${objectCount} ${objectWord}. Удалить слой вместе с объектами?`);
-      if (objectCount > 0 && !deleteObjects) return;
+      const count = (view.objects ?? []).filter((object) => object.layerId === layer.id).length
+        + (view.stickers ?? []).filter((object) => object.layerId === layer.id).length
+        + (view.noteMarkers ?? []).filter((object) => object.layerId === layer.id).length
+        + (view.shapes ?? []).filter((object) => object.layerId === layer.id).length;
+      const word = russianCountWord(count, 'объект', 'объекта', 'объектов');
+      const deleteObjects = count > 0 && window.confirm(`В слое ${count} ${word}. Удалить слой вместе с объектами?`);
+      if (count > 0 && !deleteObjects) return;
       void runCommand('layer:delete', { id: layer.id, deleteObjects });
     });
     meta.append(access, rename, remove);
-    const state = document.createElement('div'); state.className = 'layer-state';
-    const layerCount = (sceneView()?.objects ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.stickers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.noteMarkers ?? []).filter((object) => object.layerId === layer.id).length + (sceneView()?.shapes ?? []).filter((object) => object.layerId === layer.id).length;
-    state.textContent = `${layerCount} ${russianCountWord(layerCount, 'объект', 'объекта', 'объектов')}`;
+    const state = document.createElement('div');
+    state.className = 'layer-state';
+    const count = (view.objects ?? []).filter((object) => object.layerId === layer.id).length
+      + (view.stickers ?? []).filter((object) => object.layerId === layer.id).length
+      + (view.noteMarkers ?? []).filter((object) => object.layerId === layer.id).length
+      + (view.shapes ?? []).filter((object) => object.layerId === layer.id).length;
+    state.textContent = `${count} ${russianCountWord(count, 'объект', 'объекта', 'объектов')}`;
     item.append(main, meta, state);
-    layersList.append(item);
+    container.append(item);
+  };
+
+  const rootLayers = [...view.layers].filter((layer) => !layer.folderId).sort((a, b) => b.orderIndex - a.orderIndex);
+  const rootFolders = [...folders].sort((a, b) => b.orderIndex - a.orderIndex);
+  const rootItems: Array<{ kind: 'layer' | 'folder'; id: string; orderIndex: number }> = [
+    ...rootLayers.map((layer) => ({ kind: 'layer' as const, id: layer.id, orderIndex: layer.orderIndex })),
+    ...rootFolders.map((folder) => ({ kind: 'folder' as const, id: folder.id, orderIndex: folder.orderIndex })),
+  ].sort((a, b) => b.orderIndex - a.orderIndex);
+
+  for (const root of rootItems) {
+    if (root.kind === 'layer') {
+      const layer = view.layers.find((entry) => entry.id === root.id);
+      if (layer) appendLayer(layer, layersList, false);
+      continue;
+    }
+    const folder = folders.find((entry) => entry.id === root.id);
+    if (!folder) continue;
+    const folderItem = document.createElement('li');
+    folderItem.className = 'layer-folder-item';
+    folderItem.dataset.folderId = folder.id;
+    folderItem.draggable = true;
+    folderItem.addEventListener('dragstart', (event) => {
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+      folderItem.classList.add('dragging');
+      activeLayerDragPayload = `folder:${folder.id}`;
+      event.dataTransfer?.setData('text/plain', `folder:${folder.id}`);
+    });
+    folderItem.addEventListener('dragend', () => {
+      activeLayerDragPayload = undefined;
+      folderItem.classList.remove('dragging', 'drop-before', 'drop-after');
+      layersList.querySelectorAll('.drop-before, .drop-after, .is-root-drop-target, .is-folder-drop-target')
+        .forEach((element) => element.classList.remove('drop-before', 'drop-after', 'is-root-drop-target', 'is-folder-drop-target'));
+    });
+    const header = document.createElement('div');
+    header.className = 'layer-folder-header';
+    const isCollapsed = collapsed.includes(folder.id);
+    const arrow = document.createElement('button');
+    arrow.type = 'button';
+    arrow.className = 'layer-action layer-folder-arrow';
+    arrow.textContent = isCollapsed ? '▸' : '▾';
+    arrow.title = isCollapsed ? 'Развернуть папку' : 'Свернуть папку';
+    arrow.addEventListener('click', () => {
+      const next = collapsed.includes(folder.id) ? collapsed.filter((id) => id !== folder.id) : [...collapsed, folder.id];
+      localStorage.setItem(collapsedKey, JSON.stringify(next));
+      renderLayers();
+    });
+    const folderIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    folderIcon.setAttribute('viewBox', '0 0 24 24');
+    folderIcon.setAttribute('aria-hidden', 'true');
+    folderIcon.classList.add('layer-folder-icon');
+    folderIcon.innerHTML = '<path d="M3 7.5h6l1.8-2h10.2v13H3z"/><path d="M3 9.5h18"/>';
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'layer-folder-name';
+    name.textContent = folder.name;
+    name.title = folder.name;
+    name.addEventListener('click', () => {
+      const next = window.prompt('Название папки слоёв', folder.name);
+      if (next?.trim()) void runCommand('layer-folder:update', { id: folder.id, changes: { name: next.trim() } });
+    });
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.className = 'layer-action';
+    eye.textContent = folder.visible ? '◉' : '○';
+    eye.title = folder.visible ? 'Скрыть папку' : 'Показать папку';
+    eye.addEventListener('click', () => void runCommand('layer-folder:update', { id: folder.id, changes: { visible: !folder.visible } }));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'layer-action';
+    remove.textContent = '×';
+    remove.title = 'Удалить папку';
+    remove.addEventListener('click', () => void runCommand('layer-folder:delete', { id: folder.id }));
+    header.append(arrow, folderIcon, name, eye, remove);
+    folderItem.append(header);
+    const children = document.createElement('ul');
+    children.className = 'layer-folder-children';
+    children.hidden = isCollapsed;
+    for (const layer of [...view.layers].filter((entry) => entry.folderId === folder.id).sort((a, b) => b.orderIndex - a.orderIndex)) {
+      appendLayer(layer, children, true);
+    }
+    folderItem.append(children);
+    layersList.append(folderItem);
   }
+}
+
+function renderLayers() {
+  layersList.replaceChildren();
+  if (!roomState || identity?.role !== 'gm') return;
+  renderLayerFolders();
 }
 
 /** Only fields displayed by the asset list and the "add" availability. */
@@ -7059,6 +7339,10 @@ select<HTMLSelectElement>('#sticker-font-size').addEventListener('change', (even
 select<HTMLSelectElement>('#sticker-font-family').addEventListener('change', (event) => selectedStickerId && void runCommand('sticker:update', { id: selectedStickerId, changes: { fontFamily: (event.currentTarget as HTMLSelectElement).value } }));
 select<HTMLButtonElement>('#sticker-duplicate').addEventListener('click', () => selectedStickerId && void runCommand('sticker:duplicate', { id: selectedStickerId }));
 select<HTMLButtonElement>('#sticker-delete').addEventListener('click', () => selectedStickerId && void runCommand('sticker:delete', { id: selectedStickerId }));
+layerFolderCreate.addEventListener('click', () => {
+  const name = window.prompt('Название папки слоёв', 'Новая папка');
+  if (name?.trim()) void runCommand('layer-folder:create', { name: name.trim() });
+});
 select<HTMLButtonElement>('#layer-create').addEventListener('click', () => {
   const name = window.prompt('Название слоя');
   if (name?.trim()) void runCommand('layer:create', { name: name.trim(), audience: 'all-players' });

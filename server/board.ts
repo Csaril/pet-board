@@ -146,7 +146,78 @@ export function executeBoardCommand(store: RoomStore, identity: Identity, raw: u
     case 'layer:create': {
       gmOnly(identity);
       const scene = commandScene(store, identity, command);
-      store.createLayer(text(command.name, 'Название слоя', 80), command.audience === undefined ? 'all-players' : audience(command.audience), scene);
+      const folderId = command.folderId === undefined || command.folderId === null
+        ? null
+        : text(command.folderId, 'ID папки слоёв', 64);
+      store.createLayer(text(command.name, 'Название слоя', 80), command.audience === undefined ? 'all-players' : audience(command.audience), scene, folderId);
+      return;
+    }
+    case 'layer-folder:create': {
+      gmOnly(identity);
+      const scene = commandScene(store, identity, command);
+      store.createLayerFolder(text(command.name, 'Название папки слоёв', 80), scene);
+      return;
+    }
+    case 'layer-folder:update': {
+      gmOnly(identity);
+      const scene = commandScene(store, identity, command);
+      const id = text(command.id, 'ID папки слоёв', 64);
+      const folder = store.getLayerFolder(id);
+      if (!folder || folder.scene !== scene) throw new BoardCommandError('Папка слоёв не найдена.');
+      const changes = objectValue(command.changes, 'Изменения папки слоёв');
+      const allowed = new Set(['name', 'visible']);
+      if (Object.keys(changes).some((key) => !allowed.has(key))) throw new BoardCommandError('Папка содержит неизвестные поля.');
+      const patch = {
+        ...(owns(changes, 'name') ? { name: text(changes.name, 'Название папки слоёв', 80) } : {}),
+        ...(owns(changes, 'visible') ? { visible: boolean(changes.visible, 'visible') } : {}),
+      };
+      if (Object.keys(patch).length === 0) throw new BoardCommandError('Нет изменений папки слоёв.');
+      store.updateLayerFolder(id, patch);
+      return;
+    }
+    case 'layer-folder:move': {
+      gmOnly(identity);
+      const scene = commandScene(store, identity, command);
+      const id = text(command.id, 'ID папки слоёв', 64);
+      const folder = store.getLayerFolder(id);
+      if (!folder || folder.scene !== scene) throw new BoardCommandError('Папка слоёв не найдена.');
+      const options: { targetId?: string; position?: 'before' | 'after'; direction?: 'up' | 'down' } = {};
+      if (command.targetId !== undefined) options.targetId = text(command.targetId, 'ID элемента', 64);
+      if (command.position !== undefined) {
+        if (command.position !== 'before' && command.position !== 'after') throw new BoardCommandError('Недопустимое положение папки.');
+        options.position = command.position;
+      }
+      if (command.direction !== undefined) {
+        if (command.direction !== 'up' && command.direction !== 'down') throw new BoardCommandError('Недопустимое направление папки.');
+        options.direction = command.direction;
+      }
+      store.moveLayerFolder(id, options);
+      return;
+    }
+    case 'layer-folder:delete': {
+      gmOnly(identity);
+      const scene = commandScene(store, identity, command);
+      const id = text(command.id, 'ID папки слоёв', 64);
+      const folder = store.getLayerFolder(id);
+      if (!folder || folder.scene !== scene) throw new BoardCommandError('Папка слоёв не найдена.');
+      store.deleteLayerFolder(id);
+      return;
+    }
+    case 'layer:move': {
+      gmOnly(identity);
+      const scene = commandScene(store, identity, command);
+      const id = text(command.id, 'ID слоя', 64);
+      layerInScene(store, id, scene);
+      const targetFolderId = command.folderId === undefined || command.folderId === null
+        ? null
+        : text(command.folderId, 'ID папки слоёв', 64);
+      let anchor: { targetId: string; position: 'before' | 'after' } | undefined;
+      if (command.targetId !== undefined) {
+        const targetId = text(command.targetId, 'ID целевого слоя', 64);
+        if (command.position !== 'before' && command.position !== 'after') throw new BoardCommandError('Недопустимое положение слоя.');
+        anchor = { targetId, position: command.position };
+      }
+      store.moveLayer(id, targetFolderId, anchor);
       return;
     }
     case 'layer:update': {

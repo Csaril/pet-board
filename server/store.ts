@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import type { SoundboardTrack } from '../src/shared/board.js';
-import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaRollDetails, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristics, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
+import type { BleachAttackSnapshot, BleachReactionSnapshot, BleachRollDetails, BoardAsset, BoardAssetUsage, BoardAssetUsageKind, BoardBackground, BoardFontFamily, BoardImage, BoardLayer, BoardLayerFolder, BoardScene, BoardSceneSnapshot, BoardShape, BoardShapeColor, BoardShapeType, BoardSnapshot, BoardSticker, BoardToken, CharacterSheet, CharacterSheetAbility, CharacterSheetCounter, CharacterSheetKind, CocRollDetails, CropRect, DiceRollEntry, InitiativeEntry, LayerAudience, NechronicaRollDetails, NechronicaToken, NoteAccess, NoteListItem, NoteMarker, NoteRecord, NoteType, PersonalNoteListItem, RoomCapabilities, RoomInitiative, RoomSystemState, SheetCharacteristics, SheetReferenceSnapshot, StickerBackground, StickerTextColor, TokenFolder } from '../src/shared/board.js';
 import { BLEACH_TOKEN_STATUSES, type BleachTokenStatus } from '../src/shared/board.js';
+import { isLayerEffectivelyVisible, orderSceneLayers } from '../src/shared/board-layers.js';
+import { BoardCommandError } from './errors.js';
 import { DEFAULT_BOARD_FONT, isBoardFontFamily } from '../src/shared/fonts.js';
 import { findLatestSystemMetadata, findSystemMetadata } from '../src/modules/manifest.js';
 import { hideSheetReveals, projectSheetForViewer } from './nechronica-visibility.js';
@@ -25,6 +27,9 @@ export interface Identity { participantId: string; name: string; role: Role }
 export type NewIdentity = Omit<Identity, 'participantId'>;
 export interface AssetInput { id: string; sha256: string; mimeType: BoardAsset['mimeType']; originalName: string; size: number; width: number; height: number }
 export interface LayerPatch { name?: string; visible?: boolean; locked?: boolean; audience?: LayerAudience }
+export interface LayerFolderPatch { name?: string; visible?: boolean }
+export type LayerMovePosition = 'before' | 'after';
+export interface LayerMoveAnchor { targetId: string; position: LayerMovePosition }
 export interface ObjectPatch {
   x?: number; y?: number; width?: number; height?: number; layerId?: string;
   flipX?: boolean; flipY?: boolean; crop?: CropRect | null; allowPlayerMove?: boolean; freeStretch?: boolean; orderIndex?: number;
@@ -81,7 +86,9 @@ export interface CounterPatch { name?: string; value?: number }
 export interface AbilityInput { id: string; name: string; description: string; assetId: string | null; counterEnabled: boolean; counterName: string; counterValue: number; checkboxEnabled: boolean; checkboxLabel: string; checked: boolean; fontFamily?: BoardFontFamily }
 export interface AbilityPatch { name?: string; description?: string; assetId?: string | null; counterEnabled?: boolean; counterName?: string; counterValue?: number; checkboxEnabled?: boolean; checkboxLabel?: string; checked?: boolean; fontFamily?: BoardFontFamily; orderIndex?: number }
 
-type LayerRow = { id: string; name: string; order_index: number; visible: number; locked: number; audience: LayerAudience; scene: BoardScene };
+type LayerRow = { id: string; name: string; order_index: number; visible: number; locked: number; audience: LayerAudience; scene: BoardScene; folder_id: string | null };
+type LayerFolderRow = { id: string; name: string; order_index: number; visible: number; scene: BoardScene };
+type RootItem = { kind: 'layer' | 'folder'; id: string; orderIndex: number };
 type ObjectRow = {
   id: string; asset_id: string; layer_id: string; x: number; y: number; width: number; height: number;
   order_index: number; flip_x: number; flip_y: number; crop_json: string | null; allow_player_move: number; free_stretch: number;
@@ -124,7 +131,17 @@ interface SheetRelatedRows {
 }
 
 function toLayer(row: LayerRow): BoardLayer {
-  return { id: row.id, name: row.name, orderIndex: row.order_index, visible: row.visible === 1, locked: row.locked === 1, audience: row.audience, scene: row.scene };
+  return {
+    id: row.id, name: row.name, orderIndex: row.order_index,
+    visible: row.visible === 1, locked: row.locked === 1, audience: row.audience,
+    scene: row.scene, folderId: row.folder_id ?? null,
+  };
+}
+function toLayerFolder(row: LayerFolderRow): BoardLayerFolder {
+  return {
+    id: row.id, name: row.name, orderIndex: row.order_index,
+    visible: row.visible === 1, scene: row.scene,
+  };
 }
 function toObject(row: ObjectRow): BoardImage {
   return {
@@ -507,6 +524,14 @@ export class RoomStore {
         reaction_attack_id TEXT
       );
       CREATE INDEX IF NOT EXISTS dice_rolls_created ON dice_rolls(created_at DESC, id DESC);
+      CREATE TABLE IF NOT EXISTS board_layer_folders (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scene TEXT NOT NULL DEFAULT 'board' CHECK (scene IN ('board', 'battle')),
+        visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+        order_index INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS board_layer_folders_scene_order ON board_layer_folders(scene, order_index);
       CREATE TABLE IF NOT EXISTS board_layers (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -514,7 +539,8 @@ export class RoomStore {
         visible INTEGER NOT NULL CHECK (visible IN (0, 1)),
         locked INTEGER NOT NULL CHECK (locked IN (0, 1)),
         audience TEXT NOT NULL CHECK (audience IN ('gm-only', 'all-players')),
-        scene TEXT NOT NULL DEFAULT 'board' CHECK (scene IN ('board', 'battle'))
+        scene TEXT NOT NULL DEFAULT 'board' CHECK (scene IN ('board', 'battle')),
+        folder_id TEXT REFERENCES board_layer_folders(id) ON DELETE SET NULL
       );
       CREATE TABLE IF NOT EXISTS assets (
         id TEXT PRIMARY KEY,
@@ -836,11 +862,23 @@ export class RoomStore {
     if (!roomColumns.some((column) => column.name === 'active_scene')) {
       this.db.exec("ALTER TABLE room ADD COLUMN active_scene TEXT NOT NULL DEFAULT 'board' CHECK (active_scene IN ('board', 'battle'))");
     }
+    this.db.exec(`CREATE TABLE IF NOT EXISTS board_layer_folders (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      scene TEXT NOT NULL DEFAULT 'board' CHECK (scene IN ('board', 'battle')),
+      visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+      order_index INTEGER NOT NULL
+    )`);
+    this.db.exec('CREATE INDEX IF NOT EXISTS board_layer_folders_scene_order ON board_layer_folders(scene, order_index)');
     const layerColumns = this.db.pragma('table_info(board_layers)') as Array<{ name: string }>;
     if (!layerColumns.some((column) => column.name === 'scene')) {
       this.db.exec("ALTER TABLE board_layers ADD COLUMN scene TEXT NOT NULL DEFAULT 'board' CHECK (scene IN ('board', 'battle'))");
     }
+    if (!layerColumns.some((column) => column.name === 'folder_id')) {
+      this.db.exec('ALTER TABLE board_layers ADD COLUMN folder_id TEXT REFERENCES board_layer_folders(id) ON DELETE SET NULL');
+    }
     this.db.exec('CREATE INDEX IF NOT EXISTS board_layers_scene_order ON board_layers(scene, order_index)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS board_layers_folder_order ON board_layers(folder_id, order_index)');
     const noteColumns = this.db.pragma('table_info(notes)') as Array<{ name: string }>;
     if (!noteColumns.some((column) => column.name === 'marker_type')) this.db.exec("ALTER TABLE notes ADD COLUMN marker_type TEXT NOT NULL DEFAULT 'text' CHECK (marker_type IN ('text', 'image'))");
     if (!noteColumns.some((column) => column.name === 'marker_text')) this.db.exec('ALTER TABLE notes ADD COLUMN marker_text TEXT');
@@ -1442,18 +1480,90 @@ export class RoomStore {
 
   deleteSession(sessionId: string): void { this.db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId); }
 
+  private rootItems(scene: BoardScene): RootItem[] {
+    const layers = this.db.prepare('SELECT id, order_index FROM board_layers WHERE scene = ? AND folder_id IS NULL ORDER BY order_index ASC, rowid ASC')
+      .all(scene) as Array<{ id: string; order_index: number }>;
+    const folders = this.db.prepare('SELECT id, order_index FROM board_layer_folders WHERE scene = ? ORDER BY order_index ASC, rowid ASC')
+      .all(scene) as Array<{ id: string; order_index: number }>;
+    const items: RootItem[] = [
+      ...layers.map((row): RootItem => ({ kind: 'layer', id: row.id, orderIndex: row.order_index })),
+      ...folders.map((row): RootItem => ({ kind: 'folder', id: row.id, orderIndex: row.order_index })),
+    ];
+    items.sort((left, right) => {
+      if (left.orderIndex !== right.orderIndex) return left.orderIndex - right.orderIndex;
+      if (left.kind === right.kind) return 0;
+      return left.kind === 'layer' ? -1 : 1;
+    });
+    return items;
+  }
+  private folderLayerIds(folderId: string): string[] {
+    return (this.db.prepare('SELECT id FROM board_layers WHERE folder_id = ? ORDER BY order_index ASC, rowid ASC').all(folderId) as Array<{ id: string }>)
+      .map((row) => row.id);
+  }
+  private nextRootOrder(scene: BoardScene): number {
+    const layers = this.db.prepare('SELECT COALESCE(MAX(order_index), -1) AS max FROM board_layers WHERE scene = ? AND folder_id IS NULL')
+      .get(scene) as { max: number };
+    const folders = this.db.prepare('SELECT COALESCE(MAX(order_index), -1) AS max FROM board_layer_folders WHERE scene = ?')
+      .get(scene) as { max: number };
+    return Math.max(layers.max, folders.max) + 1;
+  }
+  private writeRootItems(scene: BoardScene, items: readonly RootItem[]): void {
+    const updateLayer = this.db.prepare('UPDATE board_layers SET order_index = ? WHERE id = ? AND scene = ? AND folder_id IS NULL');
+    const updateFolder = this.db.prepare('UPDATE board_layer_folders SET order_index = ? WHERE id = ? AND scene = ?');
+    items.forEach((item, index) => {
+      if (item.kind === 'layer') updateLayer.run(index, item.id, scene);
+      else updateFolder.run(index, item.id, scene);
+    });
+  }
+  private writeFolderLayerIds(layerIds: readonly string[]): void {
+    const update = this.db.prepare('UPDATE board_layers SET order_index = ? WHERE id = ?');
+    layerIds.forEach((id, index) => update.run(index, id));
+  }
+  private normalizeFolderOrder(folderId: string): void {
+    this.writeFolderLayerIds(this.folderLayerIds(folderId));
+  }
+  private normalizeRootOrder(scene: BoardScene): void {
+    this.writeRootItems(scene, this.rootItems(scene));
+  }
+
+  getLayerFolders(scene: BoardScene = 'board'): BoardLayerFolder[] {
+    return (this.db.prepare('SELECT * FROM board_layer_folders WHERE scene = ? ORDER BY order_index ASC, rowid ASC').all(scene) as LayerFolderRow[])
+      .map(toLayerFolder);
+  }
+  getLayerFolder(id: string): BoardLayerFolder | undefined {
+    const row = this.db.prepare('SELECT * FROM board_layer_folders WHERE id = ?').get(id) as LayerFolderRow | undefined;
+    return row ? toLayerFolder(row) : undefined;
+  }
+  getLayerFoldersForScene(scene: BoardScene = 'board'): BoardLayerFolder[] {
+    return this.getLayerFolders(scene);
+  }
   getLayers(scene: BoardScene = 'board'): BoardLayer[] {
-    return (this.db.prepare('SELECT * FROM board_layers WHERE scene = ? ORDER BY order_index ASC').all(scene) as LayerRow[]).map(toLayer);
+    const rows = this.db.prepare('SELECT * FROM board_layers WHERE scene = ? ORDER BY order_index ASC, rowid ASC').all(scene) as LayerRow[];
+    return orderSceneLayers(rows.map(toLayer), this.getLayerFolders(scene));
   }
   getLayer(id: string): BoardLayer | undefined {
     const row = this.db.prepare('SELECT * FROM board_layers WHERE id = ?').get(id) as LayerRow | undefined;
     return row ? toLayer(row) : undefined;
   }
-  createLayer(name: string, audience: LayerAudience = 'all-players', scene: BoardScene = 'board'): BoardLayer {
+  /** Effective layer visibility includes its folder's eye, without mutating the layer. */
+  isLayerEffectivelyVisible(layer: BoardLayer): boolean {
+    if (!layer.visible) return false;
+    if (!layer.folderId) return true;
+    return this.getLayerFolder(layer.folderId)?.visible === true;
+  }
+  createLayer(name: string, audience: LayerAudience = 'all-players', scene: BoardScene = 'board', folderId: string | null = null): BoardLayer {
     const id = randomUUID();
-    const orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_layers WHERE scene = ?').get(scene) as { next: number }).next;
-    this.db.prepare('INSERT INTO board_layers (id, name, order_index, visible, locked, audience, scene) VALUES (?, ?, ?, 1, 0, ?, ?)')
-      .run(id, name, orderIndex, audience, scene);
+    let orderIndex: number;
+    if (folderId) {
+      const folder = this.getLayerFolder(folderId);
+      if (!folder || folder.scene !== scene) throw new BoardCommandError('Папка слоёв не найдена.');
+      orderIndex = (this.db.prepare('SELECT COALESCE(MAX(order_index), -1) + 1 AS next FROM board_layers WHERE folder_id = ?')
+        .get(folderId) as { next: number }).next;
+    } else {
+      orderIndex = this.nextRootOrder(scene);
+    }
+    this.db.prepare('INSERT INTO board_layers (id, name, order_index, visible, locked, audience, scene, folder_id) VALUES (?, ?, ?, 1, 0, ?, ?, ?)')
+      .run(id, name, orderIndex, audience, scene, folderId);
     return this.getLayer(id)!;
   }
   updateLayer(id: string, patch: LayerPatch): void {
@@ -1463,7 +1573,120 @@ export class RoomStore {
     this.db.prepare(`UPDATE board_layers SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')} WHERE id = @id`)
       .run({ id, ...Object.fromEntries(entries.map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value])) });
   }
+  createLayerFolder(name: string, scene: BoardScene = 'board'): BoardLayerFolder {
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO board_layer_folders (id, name, scene, visible, order_index) VALUES (?, ?, ?, 1, ?)')
+      .run(id, name, scene, this.nextRootOrder(scene));
+    return this.getLayerFolder(id)!;
+  }
+  updateLayerFolder(id: string, patch: LayerFolderPatch): void {
+    const folder = this.getLayerFolder(id);
+    if (!folder) throw new BoardCommandError('Папка слоёв не найдена.');
+    const columns: Record<keyof LayerFolderPatch, string> = { name: 'name', visible: 'visible' };
+    const entries = Object.entries(patch) as Array<[keyof LayerFolderPatch, LayerFolderPatch[keyof LayerFolderPatch]]>;
+    if (entries.length === 0) return;
+    this.db.prepare(`UPDATE board_layer_folders SET ${entries.map(([key]) => `${columns[key]} = @${key}`).join(', ')} WHERE id = @id`)
+      .run({ id, ...Object.fromEntries(entries.map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value])) });
+  }
+  /**
+   * Atomic relative move for a layer. `position` is expressed in the panel's
+   * visual order: `before` means above the target, `after` means below it.
+   * Without an anchor the layer becomes the top item of the target container.
+   */
+  moveLayer(id: string, targetFolderId: string | null, anchor?: LayerMoveAnchor): void {
+    const row = this.db.prepare('SELECT * FROM board_layers WHERE id = ?').get(id) as LayerRow | undefined;
+    if (!row) throw new BoardCommandError('Слой не найден.');
+    const layer = toLayer(row);
+    if (targetFolderId !== null) {
+      const folder = this.getLayerFolder(targetFolderId);
+      if (!folder || folder.scene !== layer.scene) throw new BoardCommandError('Папка слоёв не найдена.');
+    }
+    if (anchor?.targetId === id) throw new BoardCommandError('Нельзя переместить элемент относительно самого себя.');
+    const transaction = this.db.transaction(() => {
+      if (targetFolderId === null) {
+        const root = this.rootItems(layer.scene)
+          .filter((item) => !(item.kind === 'layer' && item.id === id));
+        let insertIndex = root.length;
+        if (anchor) {
+          const targetIndex = root.findIndex((item) => item.id === anchor.targetId);
+          if (targetIndex < 0) throw new BoardCommandError('Элемент для перемещения не найден.');
+          insertIndex = anchor.position === 'before' ? targetIndex + 1 : targetIndex;
+        }
+        root.splice(insertIndex, 0, { kind: 'layer', id, orderIndex: 0 });
+        this.db.prepare('UPDATE board_layers SET folder_id = NULL WHERE id = ?').run(id);
+        this.writeRootItems(layer.scene, root);
+        if (layer.folderId) this.normalizeFolderOrder(layer.folderId);
+        return;
+      }
+      const sourceRoot = layer.folderId === null
+        ? this.rootItems(layer.scene).filter((item) => !(item.kind === 'layer' && item.id === id))
+        : null;
+      const sourceFolderIds = layer.folderId ? this.folderLayerIds(layer.folderId).filter((entry) => entry !== id) : null;
+      const targetIds = layer.folderId === targetFolderId
+        ? [...(sourceFolderIds ?? [])]
+        : this.folderLayerIds(targetFolderId);
+      let insertIndex = targetIds.length;
+      if (anchor) {
+        const targetIndex = targetIds.indexOf(anchor.targetId);
+        if (targetIndex < 0) throw new BoardCommandError('Целевой слой не найден в выбранной папке.');
+        insertIndex = anchor.position === 'before' ? targetIndex + 1 : targetIndex;
+      }
+      targetIds.splice(insertIndex, 0, id);
+      this.db.prepare('UPDATE board_layers SET folder_id = ? WHERE id = ?').run(targetFolderId, id);
+      this.writeFolderLayerIds(targetIds);
+      if (sourceFolderIds && layer.folderId !== targetFolderId) this.writeFolderLayerIds(sourceFolderIds);
+      if (sourceRoot) this.writeRootItems(layer.scene, sourceRoot);
+    });
+    transaction();
+  }
+  /** Atomic relative move for a folder among root-level layers and folders. */
+  moveLayerFolder(id: string, options: { targetId?: string; position?: LayerMovePosition; direction?: 'up' | 'down' } = {}): void {
+    const folder = this.getLayerFolder(id);
+    if (!folder) throw new BoardCommandError('Папка слоёв не найдена.');
+    if (options.targetId === id) throw new BoardCommandError('Нельзя переместить элемент относительно самого себя.');
+    const transaction = this.db.transaction(() => {
+      const items = this.rootItems(folder.scene);
+      const currentIndex = items.findIndex((item) => item.kind === 'folder' && item.id === id);
+      if (currentIndex < 0) throw new BoardCommandError('Папка слоёв не найдена.');
+      if (options.direction) {
+        const nextIndex = options.direction === 'up' ? currentIndex + 1 : currentIndex - 1;
+        if (nextIndex < 0 || nextIndex >= items.length) return;
+        [items[currentIndex], items[nextIndex]] = [items[nextIndex]!, items[currentIndex]!];
+        this.writeRootItems(folder.scene, items);
+        return;
+      }
+      const remaining = items.filter((item) => !(item.kind === 'folder' && item.id === id));
+      let insertIndex = remaining.length;
+      if (options.targetId) {
+        const targetIndex = remaining.findIndex((item) => item.id === options.targetId);
+        if (targetIndex < 0) throw new BoardCommandError('Элемент для перемещения не найден.');
+        const position = options.position ?? 'after';
+        insertIndex = position === 'before' ? targetIndex + 1 : targetIndex;
+      }
+      remaining.splice(insertIndex, 0, { kind: 'folder', id, orderIndex: 0 });
+      this.writeRootItems(folder.scene, remaining);
+    });
+    transaction();
+  }
+  /** Removes only the folder; its layers are re-parented to its root slot in order. */
+  deleteLayerFolder(id: string): void {
+    const folder = this.getLayerFolder(id);
+    if (!folder) throw new BoardCommandError('Папка слоёв не найдена.');
+    const transaction = this.db.transaction(() => {
+      const items = this.rootItems(folder.scene);
+      const folderIndex = items.findIndex((item) => item.kind === 'folder' && item.id === id);
+      if (folderIndex < 0) throw new BoardCommandError('Папка слоёв не найдена.');
+      const childIds = this.folderLayerIds(id);
+      items.splice(folderIndex, 1);
+      this.db.prepare('UPDATE board_layers SET folder_id = NULL WHERE folder_id = ?').run(id);
+      items.splice(folderIndex, 0, ...childIds.map((childId): RootItem => ({ kind: 'layer', id: childId, orderIndex: 0 })));
+      this.db.prepare('DELETE FROM board_layer_folders WHERE id = ?').run(id);
+      this.writeRootItems(folder.scene, items);
+    });
+    transaction();
+  }
   reorderLayers(ids: string[], scene: BoardScene = 'board'): void {
+    if (this.getLayerFolders(scene).length > 0) throw new BoardCommandError('Порядок слоёв с папками меняется атомарными командами перемещения.');
     const update = this.db.prepare('UPDATE board_layers SET order_index = ? WHERE id = ? AND scene = ?');
     const transaction = this.db.transaction((layerIds: string[]) => layerIds.forEach((id, index) => update.run(index, id, scene)));
     transaction(ids);
@@ -1477,7 +1700,9 @@ export class RoomStore {
       (SELECT COUNT(*) FROM board_tokens WHERE layer_id = ?) AS count`).get(layerId, layerId, layerId, layerId, layerId) as { count: number }).count;
   }
   deleteLayer(id: string, targetLayerId?: string, deleteObjects = false): void {
-    const scene = this.getLayer(id)?.scene ?? 'board';
+    const deletedLayer = this.getLayer(id);
+    const scene = deletedLayer?.scene ?? 'board';
+    const sourceFolderId = deletedLayer?.folderId ?? null;
     const transaction = this.db.transaction(() => {
       if (targetLayerId) {
         this.db.prepare('UPDATE board_objects SET layer_id = ? WHERE layer_id = ?').run(targetLayerId, id);
@@ -1493,9 +1718,8 @@ export class RoomStore {
         this.db.prepare('DELETE FROM board_tokens WHERE layer_id = ?').run(id);
       }
       this.db.prepare('DELETE FROM board_layers WHERE id = ?').run(id);
-      const rows = this.db.prepare('SELECT id FROM board_layers WHERE scene = ? ORDER BY order_index ASC').all(scene) as Array<{ id: string }>;
-      const update = this.db.prepare('UPDATE board_layers SET order_index = ? WHERE id = ?');
-      rows.forEach((row, index) => update.run(index, row.id));
+      if (sourceFolderId) this.normalizeFolderOrder(sourceFolderId);
+      else this.normalizeRootOrder(scene);
     });
     transaction();
   }
@@ -2040,11 +2264,17 @@ export class RoomStore {
       ORDER BY token.order_index ASC`).all(sheetId) as BoardTokenJoinedRow[]).map(toBoardToken);
   }
   getVisibleBoardTokens(scene: BoardScene = 'board'): BoardToken[] {
+    const folders = this.getLayerFolders(scene);
     return (this.db.prepare(`${this.boardTokenQuery()}
       JOIN board_layers AS layer ON layer.id = token.layer_id
-      WHERE layer.scene = ? AND layer.audience = 'all-players' AND layer.visible = 1
+      WHERE layer.scene = ? AND layer.audience = 'all-players'
         AND (token.token_id IS NULL OR source.visible_to_players = 1)
-      ORDER BY token.order_index ASC`).all(scene) as BoardTokenJoinedRow[]).map(toBoardToken);
+      ORDER BY token.order_index ASC`).all(scene) as BoardTokenJoinedRow[])
+      .map(toBoardToken)
+      .filter((token) => {
+        const layer = this.getLayer(token.layerId);
+        return Boolean(layer && isLayerEffectivelyVisible(layer, folders));
+      });
   }
   findBoardTokenByTokenId(tokenId: string): BoardToken | undefined {
     const row = this.db.prepare(`${this.boardTokenQuery()} WHERE token.token_id = ?`).get(tokenId) as BoardTokenJoinedRow | undefined;
@@ -2771,10 +3001,12 @@ export class RoomStore {
 
   private sceneSnapshot(scene: BoardScene, identity: Identity): BoardSceneSnapshot {
     const allLayers = this.getLayers(scene);
+    const folders = this.getLayerFolders(scene);
     if (identity.role === 'gm') {
       return {
         background: this.backgroundFor(scene),
         layers: allLayers,
+        folders,
         objects: this.getObjects(scene),
         boardTokens: this.getBoardTokens(scene),
         stickers: this.getStickers(scene),
@@ -2782,11 +3014,14 @@ export class RoomStore {
         shapes: this.getShapes(scene),
       };
     }
-    const layers = allLayers.filter((layer) => layer.audience === 'all-players' && layer.visible);
+    const layers = allLayers.filter((layer) =>
+      layer.audience === 'all-players'
+      && isLayerEffectivelyVisible(layer, folders));
     const visibleIds = new Set(layers.map((layer) => layer.id));
     return {
       background: this.backgroundFor(scene),
       layers,
+      folders,
       objects: this.getObjects(scene).filter((object) => visibleIds.has(object.layerId)),
       boardTokens: this.getVisibleBoardTokens(scene),
       stickers: this.getStickers(scene).filter((sticker) => visibleIds.has(sticker.layerId)),
