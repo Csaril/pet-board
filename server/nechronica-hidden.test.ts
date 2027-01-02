@@ -74,7 +74,8 @@ async function addBodyPart(store: RoomStore, sheetId: string, name: string): Pro
 }
 
 test('players receive stubs instead of hidden NPC abilities and body parts', () => withStore('projection', async (store) => {
-  const { sheetId } = await createPlacedToken(store);
+  const { tokenId, sheetId } = await createPlacedToken(store);
+  await executeTokenCommand(store, gm, { type: 'token:visibility:set', tokenId, visibleToPlayers: true });
   await addAbility(store, sheetId, 'Claw');
   await addBodyPart(store, sheetId, 'Bone Arm');
 

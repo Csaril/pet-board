@@ -641,7 +641,7 @@ test('token UI keeps a round dialog preview and an interactive board hit area', 
   assert.match(client, /sheetTokenPlace\.textContent = ownTokenPlacement \? 'Показать токен' : 'Создать токен'/);
 });
 
-test('system-specific token overviews keep Bleach GM editing and player view restrictions', () => {
+test('system-specific token overviews keep GM editing and player view restrictions', () => {
   const client = readFileSync('src/client/app.ts', 'utf8');
   const nechronica = readFileSync('src/modules/system/nechronica/client-1.3.0.ts', 'utf8');
   const bleach = readFileSync('src/modules/system/bleach-wtm/client-1.3.0.ts', 'utf8');
@@ -653,7 +653,7 @@ test('system-specific token overviews keep Bleach GM editing and player view res
   assert.match(client, /function openSheet\(sheet: CharacterSheet, compact = false, presentation: SheetPresentationMode = 'standard'\)/);
   assert.match(client, /open\.addEventListener\('click', \(\) => openSheet\(sheet\)\)/);
   assert.match(client, /preview === 'mini' \? 'token-mini' : 'standard'/);
-  assert.match(client, /function isReadOnlyTokenOverview\(mode: SheetPresentationMode, sheet: CharacterSheet\): boolean \{\s*const isOverview = mode === 'token-overview' \|\| mode === 'player-token-overview';\s*return isOverview && !\(sheet\.systemId === 'bleach-wtm' && identity\?\.role === 'gm'\);/);
+  assert.match(client, /function isReadOnlyTokenOverview\(mode: SheetPresentationMode, sheet: CharacterSheet\): boolean \{\s*const isOverview = mode === 'token-overview' \|\| mode === 'player-token-overview';\s*const gmManagedOverview = identity\?\.role === 'gm'\s*&& \(sheet\.systemId === 'bleach-wtm' \|\| sheet\.systemId === 'nechronica'\);\s*return isOverview && !gmManagedOverview;/);
   assert.match(client, /const canEdit = !readOnlyTokenOverview && canEditSheet\(sheet\)/);
   assert.match(client, /canRoll: readOnlyTokenOverview\s*\? false\s*:/);
   assert.match(client, /sheet\.systemId === 'bleach-wtm' \? canEdit : canPrepareSheetRoll\(sheet\)/);
@@ -661,7 +661,7 @@ test('system-specific token overviews keep Bleach GM editing and player view res
   assert.match(client, /identity\?\.role === 'player' && \(preview \|\| !sheet\)/);
   assert.match(client, /preview === 'overview' \? '\?view=overview' : ''/);
   assert.match(nechronica, /input\.disabled = !currentOptions\?\.canEdit/);
-  assert.match(nechronica, /send\('sheet:nechronica:used'/);
+  assert.match(nechronica, /sendOptimistic\('sheet:nechronica:used'/);
   assert.match(nechronica, /context\.services\.command\('dice:nechronica'/);
   assert.match(bleach, /rollButton\.disabled = !check\.ok \|\| !options\.canRoll/);
   assert.match(bleach, /if \(options\.canEdit\)/);

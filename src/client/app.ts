@@ -5190,7 +5190,9 @@ function restoreFloatingSheetGeometry(): void {
 
 function isReadOnlyTokenOverview(mode: SheetPresentationMode, sheet: CharacterSheet): boolean {
   const isOverview = mode === 'token-overview' || mode === 'player-token-overview';
-  return isOverview && !(sheet.systemId === 'bleach-wtm' && identity?.role === 'gm');
+  const gmManagedOverview = identity?.role === 'gm'
+    && (sheet.systemId === 'bleach-wtm' || sheet.systemId === 'nechronica');
+  return isOverview && !gmManagedOverview;
 }
 
 function openSheet(sheet: CharacterSheet, compact = false, presentation: SheetPresentationMode = 'standard') {
@@ -6305,6 +6307,73 @@ function renderLayerFolders(): void {
   };
   if (layersList.dataset.unifiedDropBound !== 'true') {
     layersList.dataset.unifiedDropBound = 'true';
+    let activeDropKey: string | undefined;
+    let activeRowElement: HTMLElement | undefined;
+    let activeRowPosition: 'before' | 'after' | undefined;
+    let activeFolderElement: HTMLElement | undefined;
+    let activeFolderZone: 'before' | 'inside' | 'after' | undefined;
+    let dragScrollY: number | undefined;
+    let dragScrollX: number | undefined;
+    let dragScrollFrame: number | undefined;
+
+    const clearLayerDropHighlights = (resetTarget = true): void => {
+      layersList.querySelectorAll('.drop-before, .drop-after, .is-root-drop-target, .is-folder-drop-target')
+        .forEach((element) => element.classList.remove('drop-before', 'drop-after', 'is-root-drop-target', 'is-folder-drop-target'));
+      if (resetTarget) {
+        activeDropKey = undefined;
+        activeRowElement = undefined;
+        activeRowPosition = undefined;
+        activeFolderElement = undefined;
+        activeFolderZone = undefined;
+      }
+    };
+
+    const applyDropHighlight = (key: string, element: HTMLElement, position?: 'before' | 'after', inside = false): void => {
+      if (activeDropKey === key) {
+        if (inside) element.classList.add('is-folder-drop-target');
+        else if (position) element.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
+        return;
+      }
+      clearLayerDropHighlights(false);
+      activeDropKey = key;
+      if (inside) element.classList.add('is-folder-drop-target');
+      else if (position) element.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
+    };
+
+    const stabilizeRowPosition = (
+      element: HTMLElement,
+      clientY: number,
+      position: 'before' | 'after',
+    ): 'before' | 'after' => {
+      const rect = element.getBoundingClientRect();
+      const middle = rect.top + rect.height / 2;
+      if (activeRowElement === element && activeRowPosition && Math.abs(clientY - middle) <= 4) {
+        return activeRowPosition;
+      }
+      activeRowElement = element;
+      activeRowPosition = position;
+      return position;
+    };
+
+    const stabilizeFolderZone = (
+      element: HTMLElement,
+      zone: 'before' | 'inside' | 'after',
+      clientY: number,
+    ): 'before' | 'inside' | 'after' => {
+      const rect = element.getBoundingClientRect();
+      const beforeBoundary = rect.top + rect.height / 3;
+      const afterBoundary = rect.top + (rect.height * 2) / 3;
+      if (activeFolderElement === element && activeFolderZone
+        && ((activeFolderZone === 'before' && clientY <= beforeBoundary + 4)
+          || (activeFolderZone === 'inside' && clientY >= beforeBoundary - 4 && clientY <= afterBoundary + 4)
+          || (activeFolderZone === 'after' && clientY >= afterBoundary - 4))) {
+        return activeFolderZone;
+      }
+      activeFolderElement = element;
+      activeFolderZone = zone;
+      return zone;
+    };
+
     const resolveRootDrop = (
       event: DragEvent,
       elements: readonly HTMLElement[],
@@ -6333,10 +6402,12 @@ function renderLayerFolders(): void {
       for (const element of elements) {
         const rect = element.getBoundingClientRect();
         if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          const rawPosition = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+          const position = stabilizeRowPosition(element, event.clientY, rawPosition);
           return {
             insideList: true,
             element,
-            position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after',
+            position,
           };
         }
       }
@@ -6344,18 +6415,31 @@ function renderLayerFolders(): void {
     };
     const resolveDrop = (event: DragEvent): { kind: 'none' } | { kind: 'layer'; folderId: string | null; targetId?: string; position?: 'before' | 'after' }
       | { kind: 'folder'; targetId?: string; position?: 'before' | 'after' } => {
-      clearLayerDropHighlights();
       const payload = activeLayerDragPayload ?? event.dataTransfer?.getData('text/plain') ?? '';
-      if (!payload.startsWith('layer:') && !payload.startsWith('folder:')) return { kind: 'none' };
+      if (!payload.startsWith('layer:') && !payload.startsWith('folder:')) {
+        clearLayerDropHighlights();
+        return { kind: 'none' };
+      }
       const draggedId = payload.slice(payload.indexOf(':') + 1);
-      if (!draggedId) return { kind: 'none' };
+      if (!draggedId) {
+        clearLayerDropHighlights();
+        return { kind: 'none' };
+      }
       if (payload.startsWith('folder:')) {
         const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'))
           .filter((element) => element.dataset.folderId !== draggedId);
         const rootDrop = resolveRootDrop(event, rootItems);
-        if (rootDrop.element) rootDrop.element.classList.add(rootDrop.position === 'before' ? 'drop-before' : 'drop-after');
-        else if (rootDrop.insideList) layersList.classList.add('is-root-drop-target');
-        if (!rootDrop.insideList) return { kind: 'none' };
+        if (!rootDrop.insideList) {
+          clearLayerDropHighlights();
+          return { kind: 'none' };
+        }
+        if (rootDrop.element) {
+          const key = `folder-root:${rootDrop.element.dataset.folderId || rootDrop.element.dataset.layerId}:${rootDrop.position}`;
+          applyDropHighlight(key, rootDrop.element, rootDrop.position);
+        } else {
+          applyDropHighlight('folder-root:end', layersList, undefined, false);
+          layersList.classList.add('is-root-drop-target');
+        }
         if (rootDrop.element) {
           const targetId = rootDrop.element.dataset.folderId || rootDrop.element.dataset.layerId;
           return targetId ? { kind: 'folder', targetId, position: rootDrop.position } : { kind: 'folder' };
@@ -6369,54 +6453,178 @@ function renderLayerFolders(): void {
           || event.clientY < folderRect.top || event.clientY > folderRect.bottom) continue;
         const folderId = folderElement.dataset.folderId;
         if (!folderId) continue;
+        const header = folderElement.querySelector<HTMLElement>(':scope > .layer-folder-header');
+        const headerRect = header?.getBoundingClientRect();
+        if (headerRect && event.clientY >= headerRect.top && event.clientY <= headerRect.bottom) {
+          const rawZone: 'before' | 'inside' | 'after' = event.clientY < headerRect.top + headerRect.height / 3
+            ? 'before'
+            : event.clientY > headerRect.top + (headerRect.height * 2) / 3
+              ? 'after'
+              : 'inside';
+          const zone = stabilizeFolderZone(header, rawZone, event.clientY);
+          if (zone === 'before') {
+            applyDropHighlight(`folder-header:${folderId}:before`, header, 'before');
+            return { kind: 'layer', folderId: null, targetId: folderId, position: 'before' };
+          }
+          if (zone === 'after') {
+            applyDropHighlight(`folder-header:${folderId}:after`, header, 'after');
+            return { kind: 'layer', folderId: null, targetId: folderId, position: 'after' };
+          }
+          if (folderElement.dataset.collapsed === 'true') {
+            clearLayerDropHighlights();
+            return { kind: 'none' };
+          }
+          applyDropHighlight(`folder-header:${folderId}:inside`, header, undefined, true);
+          return { kind: 'layer', folderId };
+        }
+
         if (folderElement.dataset.collapsed === 'true') continue;
-        const children = Array.from(folderElement.querySelectorAll<HTMLElement>(':scope > .layer-folder-children > .layer-item'));
-        let target: HTMLElement | undefined;
-        let position: 'before' | 'after' | undefined;
+        const childrenHost = folderElement.querySelector<HTMLElement>(':scope > .layer-folder-children');
+        const children = childrenHost
+          ? Array.from(childrenHost.querySelectorAll<HTMLElement>(':scope > .layer-item')).filter((child) => child.dataset.layerId !== draggedId)
+          : [];
         for (const child of children) {
-          if (child.dataset.layerId === draggedId) continue;
           const rect = child.getBoundingClientRect();
           if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-            target = child;
-            position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-            break;
+            const rawPosition = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+            const position = stabilizeRowPosition(child, event.clientY, rawPosition);
+            applyDropHighlight(`folder-child:${folderId}:${child.dataset.layerId}:${position}`, child, position);
+            return { kind: 'layer', folderId, targetId: child.dataset.layerId, position };
           }
         }
-        if (target) {
-          target.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
-        } else {
-          folderElement.classList.add('is-folder-drop-target');
+
+        if (childrenHost) {
+          const hostRect = childrenHost.getBoundingClientRect();
+          if (event.clientY >= hostRect.top && event.clientY <= hostRect.bottom) {
+            const first = children[0];
+            if (!first) {
+              applyDropHighlight(`folder-end:${folderId}:empty`, folderElement, undefined, true);
+              return { kind: 'layer', folderId };
+            }
+            if (event.clientY <= first.getBoundingClientRect().top) {
+              applyDropHighlight(`folder-child:${folderId}:${first.dataset.layerId}:before`, first, 'before');
+              return { kind: 'layer', folderId, targetId: first.dataset.layerId, position: 'before' };
+            }
+            for (let index = 1; index < children.length; index += 1) {
+              const previous = children[index - 1]!;
+              const next = children[index]!;
+              if (event.clientY >= previous.getBoundingClientRect().bottom
+                && event.clientY <= next.getBoundingClientRect().top) {
+                applyDropHighlight(`folder-child:${folderId}:${next.dataset.layerId}:before`, next, 'before');
+                return { kind: 'layer', folderId, targetId: next.dataset.layerId, position: 'before' };
+              }
+            }
+            const last = children[children.length - 1];
+            if (last) {
+              applyDropHighlight(`folder-end:${folderId}:${last.dataset.layerId}`, last, 'after');
+              return { kind: 'layer', folderId, targetId: last.dataset.layerId, position: 'after' };
+            }
+          }
         }
-        const targetId = target?.dataset.layerId;
-        return { kind: 'layer', folderId, ...(targetId ? { targetId, position } : {}) };
+        if (children.length === 0) {
+          const bottom = headerRect?.bottom ?? folderRect.top;
+          if (headerRect && event.clientY >= bottom && event.clientY <= folderRect.bottom) {
+            applyDropHighlight(`folder-end:${folderId}:empty`, folderElement, undefined, true);
+            return { kind: 'layer', folderId };
+          }
+        } else {
+          const last = children[children.length - 1];
+          if (last && event.clientY >= last.getBoundingClientRect().bottom
+            && event.clientY <= folderRect.bottom) {
+            applyDropHighlight(`folder-end:${folderId}:${last.dataset.layerId}`, last, 'after');
+            return { kind: 'layer', folderId, targetId: last.dataset.layerId, position: 'after' };
+          }
+        }
       }
 
       const rootItems = Array.from(layersList.querySelectorAll<HTMLElement>(':scope > .layer-item:not(.layer-item-in-folder), :scope > .layer-folder-item'))
         .filter((element) => element.dataset.layerId !== draggedId && element.dataset.folderId !== draggedId);
       const rootDrop = resolveRootDrop(event, rootItems);
-      if (rootDrop.element) rootDrop.element.classList.add(rootDrop.position === 'before' ? 'drop-before' : 'drop-after');
-      else if (rootDrop.insideList) layersList.classList.add('is-root-drop-target');
-      if (!rootDrop.insideList) return { kind: 'none' };
+      if (!rootDrop.insideList) {
+        clearLayerDropHighlights();
+        return { kind: 'none' };
+      }
       if (rootDrop.element) {
         const targetId = rootDrop.element.dataset.folderId || rootDrop.element.dataset.layerId;
+        const key = `root:${targetId}:${rootDrop.position}`;
+        applyDropHighlight(key, rootDrop.element, rootDrop.position);
         return targetId
           ? { kind: 'layer', folderId: null, targetId, position: rootDrop.position }
           : { kind: 'none' };
       }
+      applyDropHighlight('root:end', layersList);
+      layersList.classList.add('is-root-drop-target');
       return { kind: 'layer', folderId: null };
+    };
+    const updateDragScroll = (): void => {
+      if (dragScrollFrame !== undefined) return;
+      const tick = (): void => {
+        dragScrollFrame = undefined;
+        if (dragScrollX === undefined || dragScrollY === undefined
+          || (!activeLayerDragPayload && !layersList.querySelector('.dragging'))) return;
+        const panelRect = layersPanel.getBoundingClientRect();
+        if (dragScrollX < panelRect.left || dragScrollX > panelRect.right
+          || dragScrollY < panelRect.top || dragScrollY > panelRect.bottom) return;
+        const edge = 34;
+        const topDistance = dragScrollY - panelRect.top;
+        const bottomDistance = panelRect.bottom - dragScrollY;
+        let delta = 0;
+        if (topDistance < edge) delta = -Math.ceil((edge - topDistance) / edge * 10);
+        else if (bottomDistance < edge) delta = Math.ceil((edge - bottomDistance) / edge * 10);
+        if (delta !== 0) {
+          layersPanel.scrollTop += delta;
+          const scrollEvent = new DragEvent('dragover', {
+            bubbles: true,
+            clientX: dragScrollX,
+            clientY: dragScrollY,
+            dataTransfer: null,
+          });
+          resolveDrop(scrollEvent);
+          dragScrollFrame = window.requestAnimationFrame(tick);
+        }
+      };
+      dragScrollFrame = window.requestAnimationFrame(tick);
+    };
+    const stopDragScroll = (): void => {
+      if (dragScrollFrame !== undefined) window.cancelAnimationFrame(dragScrollFrame);
+      dragScrollFrame = undefined;
+      dragScrollX = undefined;
+      dragScrollY = undefined;
     };
     layersList.addEventListener('dragover', (event) => {
       if (!activeLayerDragPayload && !event.dataTransfer?.getData('text/plain')) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      dragScrollX = event.clientX;
+      dragScrollY = event.clientY;
       resolveDrop(event);
+      updateDragScroll();
+    });
+    layersList.addEventListener('dragenter', (event) => {
+      if (!activeLayerDragPayload && !event.dataTransfer?.getData('text/plain')) return;
+      event.preventDefault();
+      resolveDrop(event);
+    });
+    layersList.addEventListener('dragleave', (event) => {
+      const related = event.relatedTarget;
+      if (related instanceof Node && layersList.contains(related)) return;
+      const rect = layersList.getBoundingClientRect();
+      if (event.clientX >= rect.left && event.clientX <= rect.right
+        && event.clientY >= rect.top && event.clientY <= rect.bottom) return;
+      clearLayerDropHighlights();
     });
     layersList.addEventListener('drop', (event) => {
       const target = resolveDrop(event);
-      if (target.kind === 'none') { clearLayerDropHighlights(); activeLayerDragPayload = undefined; return; }
+      if (target.kind === 'none') {
+        clearLayerDropHighlights();
+        stopDragScroll();
+        activeLayerDragPayload = undefined;
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       clearLayerDropHighlights();
+      stopDragScroll();
       const payload = activeLayerDragPayload ?? event.dataTransfer?.getData('text/plain') ?? '';
       if (target.kind === 'folder') {
         const draggedId = payload.startsWith('folder:') ? payload.slice(7) : '';
@@ -6436,9 +6644,13 @@ function renderLayerFolders(): void {
       }
       activeLayerDragPayload = undefined;
     });
-    window.addEventListener('dragend', clearLayerDropHighlights);
+    window.addEventListener('dragend', () => {
+      clearLayerDropHighlights();
+      stopDragScroll();
+    });
     window.addEventListener('drop', () => {
       clearLayerDropHighlights();
+      stopDragScroll();
       activeLayerDragPayload = undefined;
     });
   }

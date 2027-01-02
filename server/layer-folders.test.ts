@@ -72,6 +72,9 @@ test('layer folder UI and server commands are wired', () => {
   assert.match(app, /event\.stopPropagation\(\)/);
   assert.match(app, /dataset\.collapsed = String\(collapsed\.includes\(folder\.id\)\)/);
   assert.match(app, /folderElement\.dataset\.collapsed === 'true'/);
+  assert.match(app, /rect\.top \+ rect\.height \/ 2/);
+  assert.match(app, /headerRect\.height \/ 3/);
+  assert.match(app, /updateDragScroll/);
   assert.match(board, /case 'layer-folder:create'/);
   assert.match(board, /case 'layer-folder:update'/);
   assert.match(board, /case 'layer-folder:move'/);
